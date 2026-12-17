@@ -11,6 +11,7 @@
 	let error = $state('');
 	let envName = $state('');
 	let envValue = $state('');
+	let buildLog = $state<{ id: number; text: string } | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	async function load() {
@@ -69,6 +70,25 @@
 		await act(() => api.DELETE('/api/apps/{slug}/env/{name}', { params: { path: { slug, name } } }));
 	}
 
+	async function showLog(id: number) {
+		const { data, error: err } = await api.GET('/api/apps/{slug}/deployments/{id}/build-log', {
+			params: { path: { slug, id } }
+		});
+		if (data) buildLog = { id, text: data.log };
+		else error = message(err);
+	}
+
+	function sourceText(s: Schemas['SourceBody']): string {
+		switch (s.kind) {
+			case 'oci_image':
+				return s.image;
+			case 'git_dockerfile':
+				return `${s.url} (${s.branch}, ${s.dockerfile ?? 'Dockerfile'})`;
+			case 'static_site':
+				return `${s.url} (${s.branch}, static site)`;
+		}
+	}
+
 	async function remove() {
 		if (!confirm(`Delete ${slug}? Its containers and settings are removed.`)) return;
 		if (await act(() => api.DELETE('/api/apps/{slug}', path()))) await goto('/');
@@ -83,7 +103,7 @@
 {#if app}
 	<p>
 		<StatusBadge label={app.live ? 'live' : 'not deployed'} ok={app.live ? true : null} />
-		<code>{app.image}</code> on port {app.internal_port}
+		<code>{sourceText(app.source)}</code> on port {app.internal_port}
 	</p>
 	<p>{#each app.domains as d (d)}<a href={`https://${d}`} rel="noreferrer">{d}</a> {/each}</p>
 	<button onclick={deploy}>Deploy</button>
@@ -124,15 +144,27 @@
 
 	<h2>Deployments</h2>
 	<table>
-		<thead><tr><th>#</th><th>State</th><th>Image digest</th><th>Started</th></tr></thead>
+		<thead><tr><th>#</th><th>State</th><th>Commit</th><th>Image</th><th>Started</th><th>Error</th></tr></thead>
 		<tbody>
 			{#each app.deployments as d (d.id)}
 				<tr>
-					<td>{d.id}</td><td>{d.state}</td><td><code>{d.image_digest ?? ''}</code></td><td>{when(d.created_at)}</td>
+					<td>{d.id}</td><td>{d.state}</td>
+					<td>
+						{#if d.source_commit}
+							<code title={d.source_commit}>{d.source_commit.slice(0, 12)}</code>
+							<button onclick={() => showLog(d.id)}>Build log</button>
+						{/if}
+					</td>
+					<td><code>{d.image_digest ?? ''}</code></td><td>{when(d.created_at)}</td><td>{d.error ?? ''}</td>
 				</tr>
 			{/each}
 		</tbody>
 	</table>
+	{#if buildLog}
+		<h3>Build log of deployment {buildLog.id}</h3>
+		<pre class="log">{buildLog.text}</pre>
+		<button onclick={() => (buildLog = null)}>Close</button>
+	{/if}
 
 	<h2>Danger zone</h2>
 	<button onclick={remove}>Delete app</button>

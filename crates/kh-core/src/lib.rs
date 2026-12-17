@@ -8,6 +8,7 @@ mod error;
 mod job;
 pub mod net;
 mod plan;
+pub mod source;
 
 pub use app::{App, AppSlug, Deployment, DeploymentId, DeploymentState, Source};
 pub use error::CoreError;

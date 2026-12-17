@@ -5,6 +5,7 @@
 //!                   [--socket <path>] [--socket-gid <gid>]
 //!                   [--caddy-admin <path>] [--caddy-server <name>]
 //!                   [--docker-socket <path>] [--app-ports <first>-<last>]
+//!                   [--build-dir <path>] [--build-timeout-secs <n>]
 
 use std::path::PathBuf;
 
@@ -26,6 +27,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
             "--caddy-server" => config.caddy_server = value()?,
             "--docker-socket" => config.docker_socket = PathBuf::from(value()?),
             "--app-ports" => config.app_port_range = parse_port_range(&value()?)?,
+            "--build-dir" => config.build_dir = PathBuf::from(value()?),
+            "--build-timeout-secs" => {
+                let secs: u64 = value()?.parse().context("--build-timeout-secs")?;
+                if !(60..=7200).contains(&secs) {
+                    bail!("--build-timeout-secs must be between 60 and 7200");
+                }
+                config.build_timeout = std::time::Duration::from_secs(secs);
+            }
             other => bail!("unknown argument {other:?}"),
         }
     }
@@ -49,7 +58,10 @@ fn parse_port_range(s: &str) -> anyhow::Result<std::ops::RangeInclusive<u16>> {
 
 fn main() -> anyhow::Result<()> {
     let config = parse_args(std::env::args().skip(1))?;
-    let server = Server::new(config);
+    if !config.build_dir.is_absolute() {
+        bail!("--build-dir must be an absolute path");
+    }
+    let server = std::sync::Arc::new(Server::new(config));
     let listener = server
         .bind()
         .with_context(|| format!("binding {}", server.config().socket_path.display()))?;

@@ -14,4 +14,6 @@ pub enum CoreError {
     EmptyPlan,
     #[error("plan has {0} steps; the limit is {max}", max = crate::Plan::MAX_STEPS)]
     PlanTooLarge(usize),
+    #[error("{0}")]
+    InvalidSource(String),
 }

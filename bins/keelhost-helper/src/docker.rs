@@ -11,7 +11,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kh_protocol::{AppName, ContainerSample, ContainerState, ImageDigest, ImageRef, RunApp};
+use kh_protocol::{
+    AppName, BuildImage, ContainerSample, ContainerState, ImageDigest, ImageRef, OkDetail, RunApp,
+};
 use serde_json::{Value, json};
 
 use crate::http1::{self, HttpError};
@@ -25,18 +27,29 @@ pub const API_VERSION: &str = "v1.44";
 /// Image pulls stream progress; cap how much of it the helper buffers.
 pub const MAX_PULL_STREAM_BYTES: u64 = 32 * 1024 * 1024;
 
+/// Builds stream their output; cap how much of it the helper buffers.
+pub const MAX_BUILD_STREAM_BYTES: u64 = 16 * 1024 * 1024;
+
 const APP_LABEL: &str = "keelhost.app";
 const DEPLOYMENT_LABEL: &str = "keelhost.deployment";
 
 #[derive(Debug)]
 pub enum DockerError {
     Http(HttpError),
-    Status { status: u16, message: String },
+    Status {
+        status: u16,
+        message: String,
+    },
     BadJson(String),
     PullFailed(String),
     Conflict(String),
     NotManaged(String),
     VerifyFailed(String),
+    /// The build ran and failed; carries the last lines of its output.
+    BuildFailed {
+        message: String,
+        log: Vec<String>,
+    },
 }
 
 impl std::fmt::Display for DockerError {
@@ -51,6 +64,14 @@ impl std::fmt::Display for DockerError {
             DockerError::Conflict(m) => write!(f, "{m}"),
             DockerError::NotManaged(m) => write!(f, "{m} is not managed by Keelhost"),
             DockerError::VerifyFailed(m) => write!(f, "container verification failed: {m}"),
+            DockerError::BuildFailed { message, log } => {
+                write!(
+                    f,
+                    "image build failed: {message}{}{}",
+                    OkDetail::BUILD_LOG_MARKER,
+                    log.join("\n")
+                )
+            }
         }
     }
 }
@@ -282,6 +303,50 @@ impl DockerApi {
         };
         check_managed(info.get("Config").unwrap_or(&Value::Null), app, &name)?;
         Ok(parse_status(&info))
+    }
+
+    /// Builds `req` from an opened, checked context and returns the
+    /// pinned image name and the tail of the build output.
+    ///
+    /// The tag, network, limits and every other option are fixed here; the
+    /// request only chooses the Dockerfile inside the context. The classic
+    /// builder is used because BuildKit needs a session the helper does
+    /// not speak (ADR-0010).
+    pub fn build_image(
+        &self,
+        req: &BuildImage,
+        context: &mut dyn std::io::Read,
+        len: u64,
+        timeout: Duration,
+    ) -> Result<(ImageRef, Vec<String>), DockerError> {
+        let tag = ImageRef::built_tag(&req.app, req.build);
+        let path = format!("/{API_VERSION}{}", build_query(req));
+        let resp = http1::request_stream(
+            &self.socket,
+            "POST",
+            &path,
+            "application/x-tar",
+            context,
+            len,
+            timeout,
+            MAX_BUILD_STREAM_BYTES,
+        )?;
+        let out = parse_build_stream(&resp.body);
+        if !resp.is_success() {
+            return Err(DockerError::BuildFailed {
+                message: error_message(&resp.body),
+                log: out.log,
+            });
+        }
+        if let Some(message) = out.error {
+            return Err(DockerError::BuildFailed {
+                message,
+                log: out.log,
+            });
+        }
+        let info = self.call("GET", &format!("/images/{tag}/json"), None)?;
+        let id = built_image_id(&info, &req.app)?;
+        Ok((ImageRef::built(&req.app, &id), out.log))
     }
 
     /// Counters for every managed container, capped at
@@ -518,6 +583,121 @@ pub fn resolve_digest(info: &Value, image: &ImageRef) -> Result<ImageDigest, Doc
     )))
 }
 
+/// `POST /build` query for one request. Every option is fixed here.
+pub fn build_query(req: &BuildImage) -> String {
+    let memory = u64::from(req.limits.memory_mib) * 1024 * 1024;
+    // 100 ms period; 1000 millicores = one full period.
+    let quota = u64::from(req.limits.cpu_millis) * 100;
+    let labels = json!({ MANAGED_LABEL: "true", APP_LABEL: req.app.as_str() }).to_string();
+    format!(
+        "/build?t={}&dockerfile={}&labels={}&networkmode={}\
+         &memory={memory}&memswap={memory}&cpuperiod=100000&cpuquota={quota}\
+         &rm=1&forcerm=1&pull=1&q=0&version=1",
+        encode(&ImageRef::built_tag(&req.app, req.build)),
+        encode(req.dockerfile.as_str()),
+        encode(&labels),
+        encode(&network_name(&req.app)),
+    )
+}
+
+/// Percent-encodes everything but RFC 3986 unreserved characters.
+fn encode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// What a build output stream said.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BuildOutput {
+    /// Last lines of output, cleaned of control characters.
+    pub log: Vec<String>,
+    /// The first error the daemon reported, if any.
+    pub error: Option<String>,
+}
+
+/// Reads the build stream: one JSON object per line, with `stream` text,
+/// `error`/`errorDetail` on failure. Lines that are not JSON are ignored.
+pub fn parse_build_stream(body: &[u8]) -> BuildOutput {
+    let mut log: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut error = None;
+    let mut push = |text: &str| {
+        for line in text.lines() {
+            let clean = clean_line(line);
+            if clean.is_empty() {
+                continue;
+            }
+            if log.len() == OkDetail::MAX_LOG_LINES {
+                log.pop_front();
+            }
+            log.push_back(clean);
+        }
+    };
+    for raw in body.split(|b| *b == b'\n') {
+        let Ok(v) = serde_json::from_slice::<Value>(raw.trim_ascii()) else {
+            continue;
+        };
+        if let Some(text) = v.get("stream").and_then(Value::as_str) {
+            push(text);
+        }
+        let msg = v
+            .get("errorDetail")
+            .and_then(|d| d.get("message"))
+            .or_else(|| v.get("error"))
+            .and_then(Value::as_str);
+        if let Some(m) = msg {
+            push(m);
+            if error.is_none() {
+                error = Some(clean_line(m));
+            }
+        }
+    }
+    BuildOutput {
+        log: log.into_iter().collect(),
+        error,
+    }
+}
+
+/// Drops control characters (including terminal escapes' ESC) and caps
+/// the length, so build output is safe to store and show.
+fn clean_line(line: &str) -> String {
+    line.chars()
+        .filter(|c| !c.is_control())
+        .take(OkDetail::MAX_LOG_LINE)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+/// The image id of a fresh build, checked to carry this app's labels.
+pub fn built_image_id(info: &Value, app: &AppName) -> Result<ImageDigest, DockerError> {
+    check_managed(
+        info.get("Config").unwrap_or(&Value::Null),
+        app,
+        "built image",
+    )?;
+    let id = info
+        .get("Id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| DockerError::BadJson("image has no Id".into()))?;
+    ImageDigest::parse(id).map_err(DockerError::BadJson)
+}
+
+/// What `Image` says in the create body. A local build is named by its
+/// image id: `repo@digest` only works for images that came from a registry.
+pub fn run_image(req: &RunApp) -> String {
+    match req.image.digest() {
+        Some(id) if req.image.is_built() => id.as_str().to_owned(),
+        _ => req.image.as_str().to_owned(),
+    }
+}
+
 /// The container definition. Everything security-relevant is fixed here.
 pub fn container_config(req: &RunApp) -> Value {
     let port_key = format!("{}/tcp", req.container_port);
@@ -530,7 +710,7 @@ pub fn container_config(req: &RunApp) -> Value {
     let nano_cpus = i64::from(req.limits.cpu_millis) * 1_000_000;
     let network = network_name(&req.app);
     json!({
-        "Image": req.image.as_str(),
+        "Image": run_image(req),
         "Env": env,
         "ExposedPorts": { &port_key: {} },
         "Labels": {
@@ -643,6 +823,11 @@ pub fn verify_container(info: &Value, req: &RunApp) -> Result<(), DockerError> {
     let memory = hc.get("Memory").and_then(Value::as_i64).unwrap_or(0);
     if memory <= 0 || hc.get("PidsLimit").and_then(Value::as_i64).unwrap_or(0) <= 0 {
         return fail("resource limits are missing");
+    }
+    if let Some(id) = req.image.digest().filter(|_| req.image.is_built())
+        && info.get("Image").and_then(Value::as_str) != Some(id.as_str())
+    {
+        return fail("container does not run the built image");
     }
     Ok(())
 }
@@ -851,5 +1036,103 @@ mod tests {
         let other = json!({"Labels": {"keelhost.managed": "true", "keelhost.app": "shop"}});
         assert!(check_managed(&other, &app, "x").is_err());
         assert!(check_managed(&json!({}), &app, "x").is_err());
+    }
+
+    fn build_req() -> BuildImage {
+        BuildImage {
+            app: AppName::parse("blog").unwrap(),
+            build: 12,
+            dockerfile: kh_protocol::ContextPath::parse("docker/web.Dockerfile").unwrap(),
+            limits: kh_protocol::BuildLimits {
+                memory_mib: 512,
+                cpu_millis: 1500,
+            },
+        }
+    }
+
+    #[test]
+    fn build_query_fixes_every_option() {
+        let q = build_query(&build_req());
+        assert!(
+            q.starts_with("/build?t=keelhost.invalid%2Fblog%3Ab12&"),
+            "{q}"
+        );
+        for part in [
+            "dockerfile=docker%2Fweb.Dockerfile",
+            "networkmode=kh-net-blog",
+            "memory=536870912",
+            "memswap=536870912",
+            "cpuperiod=100000",
+            "cpuquota=150000",
+            "rm=1",
+            "forcerm=1",
+            "pull=1",
+            "version=1",
+            "labels=%7B%22keelhost.app%22%3A%22blog%22%2C%22keelhost.managed%22%3A%22true%22%7D",
+        ] {
+            assert!(q.contains(part), "{part} missing from {q}");
+        }
+        for absent in [
+            "remote",
+            "buildargs",
+            "host",
+            "privileged",
+            "extrahosts",
+            "target",
+        ] {
+            assert!(!q.contains(&format!("&{absent}=")), "{absent} in {q}");
+        }
+        // Nothing in the query can break out of its parameter.
+        assert!(!q.contains(' ') && q.matches('?').count() == 1);
+    }
+
+    #[test]
+    fn build_stream_keeps_a_clean_tail_and_the_first_error() {
+        let mut body = String::new();
+        for i in 0..100 {
+            body.push_str(&format!("{{\"stream\":\"Step {i}/100 : RUN x\\n\"}}\n"));
+        }
+        body.push_str("{\"stream\":\"\\u001b[31mred\\u001b[0m\\r\\n\"}\n");
+        body.push_str("not json\n");
+        body.push_str(
+            "{\"errorDetail\":{\"message\":\"exit code 1\"},\"error\":\"exit code 1\"}\n",
+        );
+        body.push_str("{\"error\":\"second\"}\n");
+        let out = parse_build_stream(body.as_bytes());
+        assert_eq!(out.error.as_deref(), Some("exit code 1"));
+        assert_eq!(out.log.len(), OkDetail::MAX_LOG_LINES);
+        assert_eq!(out.log.last().map(String::as_str), Some("second"));
+        assert!(out.log.iter().any(|l| l == "[31mred[0m"));
+        assert!(out.log.iter().all(|l| !l.chars().any(char::is_control)));
+        let long = format!("{{\"stream\":\"{}\"}}", "x".repeat(1000));
+        let out = parse_build_stream(long.as_bytes());
+        assert_eq!(out.log[0].len(), OkDetail::MAX_LOG_LINE);
+        assert_eq!(out.error, None);
+    }
+
+    #[test]
+    fn built_image_must_carry_the_apps_labels() {
+        let app = AppName::parse("blog").unwrap();
+        let ok = json!({"Id": DIGEST, "Config": {"Labels": {"keelhost.managed": "true", "keelhost.app": "blog"}}});
+        assert_eq!(built_image_id(&ok, &app).unwrap().as_str(), DIGEST);
+        let other = json!({"Id": DIGEST, "Config": {"Labels": {"keelhost.managed": "true", "keelhost.app": "shop"}}});
+        assert!(built_image_id(&other, &app).is_err());
+        let bad_id = json!({"Id": "sha256:zz", "Config": {"Labels": {"keelhost.managed": "true", "keelhost.app": "blog"}}});
+        assert!(built_image_id(&bad_id, &app).is_err());
+    }
+
+    #[test]
+    fn built_images_run_by_id_and_are_verified() {
+        let mut r = run();
+        assert_eq!(run_image(&r), format!("nginx@{DIGEST}"));
+        let id = ImageDigest::parse(DIGEST).unwrap();
+        r.image = ImageRef::built(&r.app, &id);
+        assert_eq!(run_image(&r), DIGEST);
+        assert_eq!(container_config(&r)["Image"], DIGEST);
+        let mut info = inspected();
+        info["Image"] = json!(DIGEST);
+        assert!(verify_container(&info, &r).is_ok());
+        info["Image"] = json!(format!("sha256:{}", "9".repeat(64)));
+        assert!(verify_container(&info, &r).is_err());
     }
 }

@@ -68,6 +68,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/deployments/{id}/build-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["build_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{slug}/env/{name}": {
         parameters: {
             query?: never;
@@ -466,12 +482,12 @@ export interface components {
         };
         AppView: {
             domains: string[];
-            image: string;
             /** Format: int32 */
             internal_port: number;
             limits: components["schemas"]["Limits"];
             live?: components["schemas"]["DeploymentView"] | null;
             slug: string;
+            source: components["schemas"]["SourceBody"];
         };
         AuditEventView: {
             action: string;
@@ -500,22 +516,26 @@ export interface components {
             /** @description True when every event's hash matches the chain. */
             intact: boolean;
         };
+        BuildLog: {
+            /** @description The last lines of the build output, as the image builder printed them. */
+            log: string;
+        };
         CloudflareToken: {
             /** @description API token with Zone:Read and Zone:DNS:Edit for the zones to manage. */
             token: string;
         };
         CreateApp: {
             domains: string[];
-            /** @description OCI image, e.g. `ghcr.io/acme/web:1.4` or pinned by `@sha256:...`. */
-            image: string;
             /**
              * Format: int32
-             * @description Port the app listens on inside its container.
+             * @description Port the app listens on inside its container. Static sites always
+             *     use 8080, so this is ignored for them.
              */
-            internal_port: number;
+            internal_port?: number | null;
             limits?: components["schemas"]["Limits"] | null;
             /** @description Lowercase letters, digits and single dashes; 1 to 32 characters. */
             slug: string;
+            source: components["schemas"]["SourceBody"];
         };
         DeploymentView: {
             /** Format: int64 */
@@ -526,7 +546,9 @@ export interface components {
             /** Format: int64 */
             id: number;
             image_digest?: string | null;
-            /** @description pending, starting, live, failed or rolled_back. */
+            /** @description Git commit that was built, for Git sources. */
+            source_commit?: string | null;
+            /** @description pending, building, starting, live, failed or rolled_back. */
             state: string;
         };
         EnvValueBody: {
@@ -665,6 +687,24 @@ export interface components {
         SetupStatus: {
             /** @description True until the first account exists. */
             needed: boolean;
+        };
+        /** @description Where an app's code comes from. */
+        SourceBody: {
+            image: string;
+            /** @enum {string} */
+            kind: "oci_image";
+        } | {
+            branch: string;
+            /** @description Path of the Dockerfile inside the repository. */
+            dockerfile?: string;
+            /** @enum {string} */
+            kind: "git_dockerfile";
+            url: string;
+        } | {
+            branch: string;
+            /** @enum {string} */
+            kind: "static_site";
+            url: string;
         };
         StepUp: {
             code: string;
@@ -867,6 +907,39 @@ export interface operations {
             };
             /** @description Step-up required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    build_log: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+                /** @description Deployment id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuildLog"];
+                };
+            };
+            /** @description No such deployment, or it was not built here */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

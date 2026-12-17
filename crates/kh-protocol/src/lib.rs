@@ -18,10 +18,11 @@ mod types;
 pub use error::ProtocolError;
 pub use frame::{FRAME_HEADER_LEN, MAX_FRAME_LEN, decode_len, encode_frame};
 pub use message::{
-    AppDeployment, AppRef, ApplyRoute, ContainerSample, ContainerState, ErrorCode, OkDetail,
-    Operation, Outcome, PROTOCOL_VERSION, PullImage, Request, Response, RouteChange, RunApp,
-    decode_request, decode_response,
+    AppDeployment, AppRef, ApplyRoute, BuildImage, ContainerSample, ContainerState, ErrorCode,
+    OkDetail, Operation, Outcome, PROTOCOL_VERSION, PullImage, Request, Response, RouteChange,
+    RunApp, decode_request, decode_response,
 };
 pub use types::{
-    AppName, EnvName, EnvValue, EnvVar, Hostname, ImageDigest, ImageRef, Limits, Upstream,
+    AppName, BUILT_IMAGE_REGISTRY, BuildLimits, ContextPath, EnvName, EnvValue, EnvVar, Hostname,
+    ImageDigest, ImageRef, Limits, Upstream,
 };

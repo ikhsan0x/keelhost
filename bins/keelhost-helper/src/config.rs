@@ -30,6 +30,16 @@ pub struct Config {
     pub pull_timeout: Duration,
     /// Requests served on one connection before it is closed.
     pub max_requests_per_connection: usize,
+    /// Where the panel leaves build contexts as `<app>/<build>.tar`. The
+    /// helper opens files here without following any symlink.
+    pub build_dir: PathBuf,
+    /// Largest build context the helper will send to Docker.
+    pub max_build_context_bytes: u64,
+    /// Per-read timeout while Docker streams a build.
+    pub build_timeout: Duration,
+    /// Connections served at the same time. Builds are long, so they run
+    /// beside other requests; everything else is still one at a time.
+    pub max_connections: usize,
 }
 
 /// Default range for app ports on 127.0.0.1.
@@ -50,6 +60,10 @@ impl Default for Config {
             io_timeout: Duration::from_secs(5),
             pull_timeout: Duration::from_secs(120),
             max_requests_per_connection: 32,
+            build_dir: PathBuf::from("/var/lib/keelhost/builds"),
+            max_build_context_bytes: 512 * 1024 * 1024,
+            build_timeout: Duration::from_secs(20 * 60),
+            max_connections: 8,
         }
     }
 }

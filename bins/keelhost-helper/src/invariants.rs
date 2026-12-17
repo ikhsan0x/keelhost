@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use kh_protocol::{AppName, ApplyRoute, ImageRef, RunApp, Upstream};
+use kh_protocol::{AppName, ApplyRoute, BuildImage, ImageRef, RunApp, Upstream};
 
 /// App names that would be confusing or collide with Keelhost's own routes.
 pub const RESERVED_APP_NAMES: &[&str] = &["keelhost", "caddy", "helper", "panel", "admin"];
@@ -96,9 +96,34 @@ pub fn check_apply_route(
 }
 
 pub fn check_pull(image: &ImageRef) -> Result<(), Violation> {
-    // Parsing already refused IP-literal and loopback registries. Nothing
-    // else to enforce: pulling is side-effect free apart from disk use.
-    let _ = image;
+    // Parsing already refused IP-literal and loopback registries. The only
+    // other rule: the local build namespace is never pulled, so nothing
+    // from outside can be made to look like one of our builds.
+    if image.is_built() {
+        return violation("local build images cannot be pulled");
+    }
+    Ok(())
+}
+
+/// Builds may use less than containers: a build on a 1 GB VPS must leave
+/// room for the apps that keep running beside it.
+pub const BUILD_MEMORY_MIB: RangeInclusive<u32> = 128..=16_384;
+
+pub fn check_build(req: &BuildImage) -> Result<(), Violation> {
+    check_app(&req.app)?;
+    check_deployment(req.build)?;
+    if !BUILD_MEMORY_MIB.contains(&req.limits.memory_mib) {
+        return violation(format!(
+            "build memory limit {} MiB is out of range",
+            req.limits.memory_mib
+        ));
+    }
+    if !CPU_MILLIS.contains(&req.limits.cpu_millis) {
+        return violation(format!(
+            "build CPU limit {} millicores is out of range",
+            req.limits.cpu_millis
+        ));
+    }
     Ok(())
 }
 
@@ -119,6 +144,10 @@ pub fn check_run_app(req: &RunApp, app_ports: &RangeInclusive<u16>) -> Result<()
     check_deployment(req.deployment)?;
     if !req.image.is_pinned() {
         return violation("image must be pinned by digest (pull it first)");
+    }
+    // An app may run its own builds, never another app's.
+    if req.image.is_built() && req.image.repository() != ImageRef::built_repository(&req.app) {
+        return violation("an app can only run images built for it");
     }
     if req.container_port == 0 {
         return violation("container port must be non-zero");
@@ -369,6 +398,49 @@ mod tests {
         for c in cases {
             assert!(check_run_app(&c, &PORTS).is_err(), "{c:?}");
         }
+    }
+
+    #[test]
+    fn built_images_stay_with_their_app() {
+        let id = kh_protocol::ImageDigest::parse(&format!("sha256:{}", "c".repeat(64))).unwrap();
+        let blog = AppName::parse("blog").unwrap();
+        let shop = AppName::parse("shop").unwrap();
+        let mut r = run("blog");
+        r.image = ImageRef::built(&blog, &id);
+        assert_eq!(check_run_app(&r, &PORTS), Ok(()));
+        r.image = ImageRef::built(&shop, &id);
+        assert!(check_run_app(&r, &PORTS).is_err());
+        // A built name is never pulled, pinned or not.
+        assert!(check_pull(&ImageRef::built(&blog, &id)).is_err());
+        assert!(check_pull(&ImageRef::parse("keelhost.invalid/blog:b1").unwrap()).is_err());
+        assert_eq!(check_pull(&ImageRef::parse("nginx:1.27").unwrap()), Ok(()));
+    }
+
+    #[test]
+    fn build_limits_and_numbers() {
+        use kh_protocol::{BuildLimits, ContextPath};
+        let ok = BuildImage {
+            app: AppName::parse("blog").unwrap(),
+            build: 3,
+            dockerfile: ContextPath::parse("Dockerfile").unwrap(),
+            limits: BuildLimits {
+                memory_mib: 1024,
+                cpu_millis: 1000,
+            },
+        };
+        assert_eq!(check_build(&ok), Ok(()));
+        let mut bad = ok.clone();
+        bad.build = 0;
+        assert!(check_build(&bad).is_err());
+        let mut bad = ok.clone();
+        bad.limits.memory_mib = 64;
+        assert!(check_build(&bad).is_err());
+        let mut bad = ok.clone();
+        bad.limits.cpu_millis = 0;
+        assert!(check_build(&bad).is_err());
+        let mut bad = ok;
+        bad.app = AppName::parse("keelhost").unwrap();
+        assert!(check_build(&bad).is_err());
     }
 
     #[test]

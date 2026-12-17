@@ -27,6 +27,15 @@ app container ──(no access to /run/keelhost, not mounted)
 | Malicious/malformed Caddy response | Small HTTP parser with a 1 MiB limit, fuzz target | Done |
 | Compromised panel forges approval of a destructive operation | Passkey assertion over the operation hash, verified by the helper | Not yet (phase 4) |
 | Compromised panel reads other containers' stats through `docker.stats` | The operation takes no arguments; the helper lists only containers with the `keelhost.managed` label and returns at most 128 samples, no names, env or labels | Done + tests (fake Docker only) |
+| Compromised panel builds from a root-owned file (`/etc/shadow`) via `docker.build_image` | Request has no path; the helper derives `<build dir>/<app>/<build>.tar`, opens it with `openat2` (no symlinks or magic links) and checks owner, file type, link count and size on the open file | Done + tests (fake Docker only) |
+| Compromised panel builds with host networking, build args or a remote context | Fixed `/build` query: the app's own network, no `buildargs`, `remote`, `extrahosts` or `target`; memory, swap and CPU capped | Done + tests (fake Docker only) |
+| One app runs another app's build, or a pulled image poses as a build | Built names live under `keelhost.invalid/<app>`; `run_app` refuses another app's repository, `pull_image` refuses the namespace, run checks the container's image ID | Done + tests (fake Docker only) |
+| Repository makes the panel clone from an internal address (SSRF) | https only, public DNS names only, every resolved address must be public, Git pinned to the checked address, no redirects, no other protocols | Done + tests (local `file://` repos and unit tests; not against a real https host) |
+| Repository abuses Git (hooks, submodules, LFS, config) | Cleared env, no system/global config, `core.hooksPath=/dev/null`, no submodules, LFS smudge off, `fsckObjects`, depth 1, time limit | Done + tests (local repos) |
+| Repository smuggles files out of the checkout (symlinks) | The tar writer skips symlinks and special files and never follows them; the Dockerfile is read without following symlinks | Done + tests |
+| Dockerfile fetches from the host network (ADD URL, variable base images) | Panel lint refuses `ADD` from URLs, `$` in `ADD`/`FROM`/`--from`, `ONBUILD`, odd escape directives | Done + tests. Residual: `ONBUILD` in a base image, and the base-image pull itself, run on the daemon's host network |
+| Build output leaks secrets | No env values or build args reach the build; the log is stored per deployment and only shown in the panel, never sent to the AI | By design |
+| A long build blocks other helper operations | Thread per connection (at most 8), separate build lock | Done + test |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Out of scope for phase 0
