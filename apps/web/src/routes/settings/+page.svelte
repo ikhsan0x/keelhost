@@ -39,6 +39,21 @@
 		if (await act(() => api.PUT('/api/settings/cloudflare', { body: { token } }), 'Cloudflare token saved.')) token = '';
 	}
 
+	let webhook = $state('');
+
+	async function saveWebhook(e: SubmitEvent) {
+		e.preventDefault();
+		if (await act(() => api.PUT('/api/settings/alerts/webhook', { body: { url: webhook } }), 'Alert webhook saved.')) webhook = '';
+	}
+
+	async function testWebhook() {
+		await act(() => api.POST('/api/settings/alerts/webhook/test'), 'Test alert sent. Check where your webhook posts.');
+	}
+
+	async function removeWebhook() {
+		await act(() => api.DELETE('/api/settings/alerts/webhook'), 'Alert webhook removed.');
+	}
+
 	async function removeToken() {
 		await act(() => api.DELETE('/api/settings/cloudflare'), 'Cloudflare token removed.');
 	}
@@ -66,4 +81,14 @@
 <form class="card" onsubmit={saveToken}>
 	<label>API token <input type="password" bind:value={token} autocomplete="off" required /></label>
 	<button type="submit">{settings?.cloudflare_configured ? 'Replace token' : 'Save token'}</button>
+</form>
+
+<h2>Alert webhook</h2>
+{#if settings?.alerts_webhook_configured}
+	<p>A webhook is stored (encrypted). <button onclick={testWebhook}>Send a test</button> <button onclick={removeWebhook}>Remove</button></p>
+{/if}
+<p class="muted">Keelhost posts JSON to this HTTPS URL when an alert opens or resolves. Slack and Discord incoming webhooks work as they are. Private and local addresses are refused.</p>
+<form class="card" onsubmit={saveWebhook}>
+	<label>Webhook URL <input type="password" bind:value={webhook} autocomplete="off" placeholder="https://hooks.slack.com/services/…" required /></label>
+	<button type="submit">{settings?.alerts_webhook_configured ? 'Replace webhook' : 'Save webhook'}</button>
 </form>
