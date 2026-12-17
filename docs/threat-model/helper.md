@@ -9,7 +9,7 @@ kedua yang independen.
 ```text
 browser ──HTTPS──> keelhost (non-root) ──/run/keelhost/helper.sock──> keelhost-helper (root)
                                                                         │
-                                       /run/keelhost/caddy-admin.sock <─┘ (0600, caddy/root saja)
+                                       /run/caddy/admin.sock <─┘ (0600, caddy/root saja)
 container app ──(tidak punya akses ke /run/keelhost, tidak di-mount)
 ```
 
