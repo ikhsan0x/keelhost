@@ -1,37 +1,37 @@
 # Keelhost
 
-Panel hosting self-hosted yang ringan dan aman untuk VPS kecil (target: panel +
-helper < 100 MB RSS di VPS 1 GB), dengan AI ops yang tidak bisa melewati approval.
+A lightweight, secure, self-hosted hosting panel for small VPSes (target: panel +
+helper < 100 MB RSS on a 1 GB VPS), with AI ops that can never bypass approval.
 
-> Status: **fase 0** (kerangka repo + spike helper). Belum siap dipakai.
+> Status: **phase 0** (repo skeleton + helper spike). Not ready for use.
 
-## Arsitektur singkat
+## Architecture at a glance
 
-- `keelhost`: control plane non-root (API, UI, job engine).
-- `keelhost-helper`: helper root minimal. Satu-satunya proses yang menyentuh
-  Docker, Caddy dan firewall. Menerima operasi bertipe dari allowlist lewat
-  Unix socket yang dicek dengan `SO_PEERCRED`.
-- `keel`: CLI break-glass (`recover`, `lockdown`, `ai off`).
-- `keelhost-agent`: agent node remote (P2).
+- `keelhost`: non-root control plane (API, UI, job engine).
+- `keelhost-helper`: minimal root helper. The only process that touches
+  Docker, Caddy and the firewall. It accepts typed operations from an allowlist
+  over a Unix socket checked with `SO_PEERCRED`.
+- `keel`: break-glass CLI (`recover`, `lockdown`, `ai off`).
+- `keelhost-agent`: remote node agent (P2).
 
-Lihat `docs/adr/` untuk keputusan arsitektur dan `docs/threat-model/` untuk
-model ancaman.
+See `docs/adr/` for architecture decisions and `docs/threat-model/` for the
+threat model.
 
-## Pengembangan
+## Development
 
 ```bash
 cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo xtask lint-arch          # aturan dependensi antar crate
-cargo deny check               # lisensi, advisory, sumber
+cargo xtask lint-arch          # dependency rules between crates
+cargo deny check               # licenses, advisories, sources
 bun install && bun run build   # UI (apps/web)
 ```
 
-Struktur repo mengikuti blueprint v2: `crates/` (library), `bins/` (biner),
+The repo layout follows blueprint v2: `crates/` (libraries), `bins/` (binaries),
 `apps/web` (SvelteKit SPA), `migrations/`, `packaging/`, `tests/`, `fuzz/`,
 `docs/`, `xtask/`.
 
-## Lisensi
+## License
 
-Belum ditentukan (lihat ADR-0002).
+Not decided yet (see ADR-0002).
