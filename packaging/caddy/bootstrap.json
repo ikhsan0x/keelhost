@@ -1,0 +1,15 @@
+{
+  "admin": {
+    "listen": "unix//run/keelhost/caddy-admin.sock|0600"
+  },
+  "apps": {
+    "http": {
+      "servers": {
+        "keelhost": {
+          "listen": [":443", ":80"],
+          "routes": []
+        }
+      }
+    }
+  }
+}
