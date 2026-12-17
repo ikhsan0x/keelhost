@@ -9,12 +9,15 @@
 
 mod dns;
 mod helper;
+pub mod monitor;
+pub mod notify;
 mod probe;
 mod workflow;
 
 pub use dns::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, CloudflareDns, Dns, DnsError, NoDns};
 pub use helper::{Helper, HelperClient, HelperError};
-pub use probe::{HttpProbe, Probe};
+pub use monitor::{Monitor, MonitorConfig, Notifier, WEBHOOK_NAME, WEBHOOK_SCOPE, WebhookNotifier};
+pub use probe::{HttpProbe, Probe, check_once};
 pub use workflow::{Deployer, DeployerConfig, env_scope, settings};
 
 use kh_core::AppSlug;
