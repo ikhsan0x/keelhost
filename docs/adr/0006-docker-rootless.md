@@ -1,40 +1,42 @@
-# ADR-0006: Docker rootful vs rootless
+# ADR-0006: Rootful vs rootless Docker
 
 - Status: proposed
-- Tanggal: 2026-12-17
-- Pengambil keputusan: Kevin
+- Date: 2026-12-17
+- Decision maker: Kevin
 
-## Konteks
+## Context
 
-Docker rootless lebih aman, tetapi port < 1024, cgroup limits dan performa
-I/O lebih rumit. Selain itu, port yang di-publish Docker melewati UFW karena
-NAT terjadi sebelum aturan UFW (dokumentasi Docker, "Packet filtering and
-firewalls").
+Rootless Docker is more secure, but ports < 1024, cgroup limits and I/O
+performance are more complicated. In addition, ports published by Docker
+bypass UFW because NAT happens before the UFW rules (Docker documentation,
+"Packet filtering and firewalls").
 
-## Opsi
+## Options
 
-1. **Rootful + aturan v2** untuk MVP.
-2. **Rootless** sebagai default.
+1. **Rootful + v2 rules** for the MVP.
+2. **Rootless** as the default.
 
-## Rekomendasi
+## Recommendation
 
-Opsi 1 untuk MVP, rootless sebagai opsi eksperimental (rekomendasi blueprint).
-Aturan v2 yang wajib menyertai rootful:
+Option 1 for the MVP, with rootless as an experimental option (the blueprint
+recommendation). The v2 rules that must come with rootful:
 
-- Container hanya publish ke `127.0.0.1`; trafik publik selalu lewat Caddy.
-  Helper menolak `0.0.0.0:*` kecuali disetujui.
-- Helper menulis aturan di chain `DOCKER-USER` (nftables), termasuk drop ke
-  `169.254.169.254` / `fd00:ec2::254` dan ke IP host.
-- `userns-remap`, `icc=false`, `cap_drop: ALL`, `no-new-privileges`, rootfs
-  read-only, limit CPU/RAM/pids/log.
-- Port scan eksternal sebagai tes E2E setiap rilis
+- Containers only publish to `127.0.0.1`; public traffic always goes through
+  Caddy. The helper rejects `0.0.0.0:*` unless approved.
+- The helper writes rules in the `DOCKER-USER` chain (nftables), including
+  drops to `169.254.169.254` / `fd00:ec2::254` and to the host IP.
+- `userns-remap`, `icc=false`, `cap_drop: ALL`, `no-new-privileges`, read-only
+  rootfs, CPU/RAM/pids/log limits.
+- An external port scan as an E2E test on every release
   (`tests/security/docker-ufw-portscan.sh`, runbook
   `docs/runbooks/docker-vs-ufw-port-scan.md`).
 
-## Keputusan
+## Decision
 
-(Diisi saat status menjadi `accepted`, setelah hasil port scan di VPS 1 GB.)
+(Filled in when the status becomes `accepted`, after the port scan results on
+a 1 GB VPS.)
 
-## Konsekuensi
+## Consequences
 
-- Hasil spike port scan (belum dijalankan) menjadi bukti untuk keputusan ini.
+- The port scan spike results (not run yet) become the evidence for this
+  decision.

@@ -1,32 +1,32 @@
 # ADR-0005: PHP/WordPress
 
 - Status: proposed
-- Tanggal: 2026-12-17
-- Pengambil keputusan: Kevin
+- Date: 2026-12-17
+- Decision maker: Kevin
 
-## Konteks
+## Context
 
-Banyak klien freelancer masih memakai WordPress/PHP. Keelhost container-first.
+Many freelancer clients still use WordPress/PHP. Keelhost is container-first.
 
-## Opsi
+## Options
 
-1. **Template container** (P1): WordPress/PHP sebagai template Docker biasa,
-   memakai semua kontrol isolasi P0 yang sudah ada.
-2. **PHP-FPM native per user** seperti CloudPanel: lebih ringan per situs,
-   tetapi butuh isolasi filesystem per user, kuota dan pengelolaan versi PHP
-   sendiri. Perkiraan +4 minggu.
+1. **Container template** (P1): WordPress/PHP as a regular Docker template,
+   using all the P0 isolation controls that already exist.
+2. **Native per-user PHP-FPM**, like CloudPanel: lighter per site, but needs
+   per-user filesystem isolation, quotas and its own PHP version management.
+   Estimated +4 weeks.
 
-## Rekomendasi
+## Recommendation
 
-Blueprint menyebut kedua opsi beserta biayanya. Opsi 1 menjaga satu model
-isolasi (container) dan tidak menambah operasi helper baru; opsi 2 menambah
-permukaan helper (user Linux, pool FPM, kuota).
+The blueprint lists both options with their costs. Option 1 keeps a single
+isolation model (containers) and adds no new helper operations; option 2 adds
+helper surface (Linux users, FPM pools, quotas).
 
-## Keputusan
+## Decision
 
-(Diisi saat status menjadi `accepted`.)
+(Filled in when the status becomes `accepted`.)
 
-## Konsekuensi
+## Consequences
 
-- Opsi 2 berarti operasi helper baru (`php.create_pool`, `user.create`, …)
-  yang masing-masing butuh invarian, tes keamanan dan target fuzz.
+- Option 2 means new helper operations (`php.create_pool`, `user.create`, …),
+  each needing invariants, security tests and a fuzz target.
