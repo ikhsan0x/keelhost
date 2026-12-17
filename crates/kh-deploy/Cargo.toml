@@ -19,12 +19,12 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "time", "sync"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "process", "rt"] }
 tracing.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "process", "macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

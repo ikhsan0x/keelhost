@@ -12,6 +12,7 @@ mod helper;
 pub mod monitor;
 pub mod notify;
 mod probe;
+pub mod source;
 mod workflow;
 
 pub use dns::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, CloudflareDns, Dns, DnsError, NoDns};

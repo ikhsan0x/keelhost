@@ -49,6 +49,8 @@ pub struct NewApp<'a> {
 /// Deployment states as stored (`kh_core::DeploymentState`, snake_case).
 pub mod state {
     pub const PENDING: &str = "pending";
+    /// Cloning the source and building the image.
+    pub const BUILDING: &str = "building";
     pub const STARTING: &str = "starting";
     pub const LIVE: &str = "live";
     pub const FAILED: &str = "failed";
@@ -65,6 +67,8 @@ pub struct DeploymentRow {
     pub error: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+    /// The Git commit a build deployment was made from.
+    pub source_commit: Option<String>,
 }
 
 fn deployment(r: &Row<'_>) -> rusqlite::Result<DeploymentRow> {
@@ -77,11 +81,12 @@ fn deployment(r: &Row<'_>) -> rusqlite::Result<DeploymentRow> {
         error: r.get(5)?,
         created_at: r.get(6)?,
         finished_at: r.get(7)?,
+        source_commit: r.get(8)?,
     })
 }
 
 const DEPLOYMENT_COLS: &str =
-    "id, app_slug, state, image_digest, host_port, error, created_at, finished_at";
+    "id, app_slug, state, image_digest, host_port, error, created_at, finished_at, source_commit";
 
 fn is_unique_violation(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, _)
@@ -264,6 +269,36 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(previous)
+    }
+
+    /// Marks a deployment as building from `commit`.
+    pub fn start_build(&self, id: i64, commit: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE deployments SET state = ?2, source_commit = ?3 WHERE id = ?1",
+            (id, state::BUILDING, commit),
+        )?;
+        Ok(())
+    }
+
+    pub fn set_build_log(&self, id: i64, log: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE deployments SET build_log = ?2 WHERE id = ?1",
+            (id, log),
+        )?;
+        Ok(())
+    }
+
+    /// The build output of a deployment, if it was built here.
+    pub fn build_log(&self, app: &str, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT build_log FROM deployments WHERE id = ?1 AND app_slug = ?2",
+                (id, app),
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     pub fn fail_deployment(&self, id: i64, error: &str, now: i64) -> Result<()> {
