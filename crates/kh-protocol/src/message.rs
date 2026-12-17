@@ -278,6 +278,11 @@ impl OkDetail {
     pub const MAX_LOG_LINES: usize = 60;
     /// Characters kept per build output line.
     pub const MAX_LOG_LINE: usize = 240;
+    /// Separates the reason from the build output in the message of a
+    /// failed build. Its presence also tells the panel that the build
+    /// itself failed (a problem in the source, not worth a retry), as
+    /// opposed to the daemon being unreachable.
+    pub const BUILD_LOG_MARKER: &'static str = "\n--- last build output ---\n";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

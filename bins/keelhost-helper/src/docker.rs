@@ -65,11 +65,12 @@ impl std::fmt::Display for DockerError {
             DockerError::NotManaged(m) => write!(f, "{m} is not managed by Keelhost"),
             DockerError::VerifyFailed(m) => write!(f, "container verification failed: {m}"),
             DockerError::BuildFailed { message, log } => {
-                write!(f, "image build failed: {message}")?;
-                if !log.is_empty() {
-                    write!(f, "\n--- last build output ---\n{}", log.join("\n"))?;
-                }
-                Ok(())
+                write!(
+                    f,
+                    "image build failed: {message}{}{}",
+                    OkDetail::BUILD_LOG_MARKER,
+                    log.join("\n")
+                )
             }
         }
     }
