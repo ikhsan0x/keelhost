@@ -136,7 +136,9 @@ impl CaddyAdmin {
             self.call("PATCH", &format!("/id/{id}"), Some(&desired))?;
             RouteChange::Replaced
         } else {
-            self.call("POST", &self.routes_path(), Some(&desired))?;
+            // Insert at the front: the bootstrap config ends with a catch-all
+            // 404 route that must stay last.
+            self.call("PUT", &format!("{}/0", self.routes_path()), Some(&desired))?;
             RouteChange::Created
         };
 

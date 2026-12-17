@@ -100,6 +100,7 @@ checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body",
@@ -115,6 +116,7 @@ dependencies = [
  "serde_core",
  "serde_json",
  "serde_path_to_error",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tower",
@@ -1032,6 +1034,7 @@ dependencies = [
  "kh-cloudflare",
  "kh-deploy",
  "kh-jobs",
+ "kh-metrics",
  "kh-secrets",
  "kh-store",
  "tokio",
@@ -1085,6 +1088,7 @@ dependencies = [
  "kh-cloudflare",
  "kh-core",
  "kh-deploy",
+ "kh-metrics",
  "kh-policy",
  "kh-protocol",
  "kh-secrets",
@@ -1132,11 +1136,14 @@ dependencies = [
  "kh-cloudflare",
  "kh-core",
  "kh-jobs",
+ "kh-metrics",
  "kh-protocol",
  "kh-secrets",
  "kh-store",
+ "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -1166,6 +1173,9 @@ dependencies = [
 name = "kh-metrics"
 version = "0.0.1"
 dependencies = [
+ "rustix",
+ "serde",
+ "tempfile",
  "thiserror",
 ]
 
@@ -1213,6 +1223,7 @@ name = "kh-store"
 version = "0.0.1"
 dependencies = [
  "hex",
+ "kh-metrics",
  "rusqlite",
  "serde",
  "serde_json",

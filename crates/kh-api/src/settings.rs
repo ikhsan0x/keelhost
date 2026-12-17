@@ -28,6 +28,8 @@ pub(crate) struct Settings {
     pub(crate) addresses: ServerAddresses,
     /// True when a Cloudflare token is stored. The token is never returned.
     pub(crate) cloudflare_configured: bool,
+    /// True when an alert webhook is stored. The URL is never returned.
+    pub(crate) alerts_webhook_configured: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -51,6 +53,10 @@ pub(crate) async fn get_settings(
         cloudflare_configured: state
             .store
             .secret(CLOUDFLARE_SCOPE, CLOUDFLARE_NAME)?
+            .is_some(),
+        alerts_webhook_configured: state
+            .store
+            .secret(kh_deploy::WEBHOOK_SCOPE, kh_deploy::WEBHOOK_NAME)?
             .is_some(),
     }))
 }

@@ -83,7 +83,61 @@ fn creates_then_replaces_a_route() {
     let seen = h.caddy.requests();
     assert!(seen.iter().all(|r| r.host == "localhost"));
     let methods: Vec<_> = seen.iter().map(|r| r.method.as_str()).collect();
-    assert_eq!(methods, ["GET", "POST", "GET", "GET", "PATCH", "GET"]);
+    assert_eq!(methods, ["GET", "PUT", "GET", "GET", "PATCH", "GET"]);
+}
+
+/// The routes array the installer bootstraps Caddy with.
+fn bootstrap_routes() -> Vec<serde_json::Value> {
+    let raw = include_str!("../../packaging/caddy/bootstrap.json");
+    let cfg: serde_json::Value = serde_json::from_str(raw).unwrap();
+    cfg["apps"]["http"]["servers"]["keelhost"]["routes"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn unrouted_hosts_get_404_and_app_routes_stay_in_front() {
+    let initial = bootstrap_routes();
+    let fallback = initial.last().unwrap().clone();
+    assert_eq!(fallback["@id"], "keelhost-fallback");
+    assert!(
+        fallback.get("match").is_none(),
+        "fallback must match every host"
+    );
+    assert_eq!(fallback["handle"][0]["handler"], "static_response");
+    assert_eq!(fallback["handle"][0]["status_code"], 404);
+
+    let h = Harness::start(None, initial);
+    for (app, host) in [("blog", "blog.example.com"), ("shop", "shop.example.com")] {
+        let resp = h
+            .call(&apply(app, &[host], Upstream::Loopback { port: 20001 }))
+            .unwrap();
+        assert!(matches!(resp.outcome, Outcome::Ok(_)), "{resp:?}");
+    }
+    let ids = |h: &Harness| -> Vec<String> {
+        h.caddy
+            .routes()
+            .iter()
+            .map(|r| r["@id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        ids(&h),
+        ["kh-route-shop", "kh-route-blog", "keelhost-fallback"]
+    );
+
+    let resp = h
+        .call(&Request::new(
+            43,
+            Operation::CaddyRemoveRoute(kh_protocol::AppRef {
+                app: AppName::parse("blog").unwrap(),
+            }),
+        ))
+        .unwrap();
+    assert!(matches!(resp.outcome, Outcome::Ok(_)), "{resp:?}");
+    assert_eq!(ids(&h), ["kh-route-shop", "keelhost-fallback"]);
+    assert_eq!(h.caddy.routes().last().unwrap(), &fallback);
 }
 
 #[test]

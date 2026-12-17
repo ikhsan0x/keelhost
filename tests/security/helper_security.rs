@@ -138,28 +138,39 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":2,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":3,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
             frame(r#"{"version":9,"id":1,"op":{"name":"helper.ping"}}"#),
             ErrorCode::UnsupportedVersion,
         ),
-        // A v1 panel talking to a v2 helper gets a clear answer.
+        // An older panel talking to a v3 helper gets a clear answer.
         (
             frame(r#"{"version":1,"id":1,"op":{"name":"helper.ping"}}"#),
             ErrorCode::UnsupportedVersion,
         ),
+        (
+            frame(r#"{"version":2,"id":1,"op":{"name":"docker.stats"}}"#),
+            ErrorCode::UnsupportedVersion,
+        ),
+        // docker.stats takes no arguments: no filter, no container name.
+        (
+            frame(
+                r#"{"version":3,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
+            ),
+            ErrorCode::Malformed,
+        ),
         // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":2,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+                r#"{"version":3,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
+                r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -293,4 +304,39 @@ fn pull_errors_inside_the_stream_are_reported() {
         resp.outcome,
         Outcome::Ok(OkDetail::ImagePulled { .. })
     ));
+}
+
+#[test]
+fn stats_never_report_or_touch_foreign_containers() {
+    let h = Harness::start(None, vec![]);
+    // Unlabelled, but with a name the helper would use.
+    h.docker.add_foreign_container("kh-app-blog-d1");
+    // Claims to be managed, but its name is not the derived one.
+    h.docker.add_labelled_container(
+        "portainer",
+        json!({"keelhost.managed": "true", "keelhost.app": "blog", "keelhost.deployment": "2"}),
+    );
+    // Claims to be managed under an invalid app name.
+    h.docker.add_labelled_container(
+        "kh-app-KEELHOST-d1",
+        json!({"keelhost.managed": "true", "keelhost.app": "KEELHOST", "keelhost.deployment": "1"}),
+    );
+    let resp = h.call(&Request::new(8, Operation::DockerStats)).unwrap();
+    let Outcome::Ok(OkDetail::ContainerStats {
+        containers,
+        truncated,
+    }) = resp.outcome
+    else {
+        panic!("expected ContainerStats, got {resp:?}");
+    };
+    assert!(containers.is_empty(), "{containers:?}");
+    assert!(!truncated);
+    // Only the filtered list was read; no foreign container was inspected.
+    for r in h.docker.requests() {
+        assert!(
+            r.path.starts_with("/v1.44/containers/json?"),
+            "unexpected request {}",
+            r.path
+        );
+    }
 }

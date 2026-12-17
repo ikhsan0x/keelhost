@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use kh_secrets::MasterKey;
-use kh_store::Store;
+use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
 
 /// Seconds since the Unix epoch. Injected so tests can move time.
@@ -30,6 +30,8 @@ impl Default for ApiConfig {
 /// What [`AppState`] dereferences to. Fields stay crate-private.
 pub struct Inner {
     pub(crate) store: Arc<Store>,
+    /// Samples written by the monitor (`metrics.db`).
+    pub(crate) metrics: Arc<MetricsDb>,
     pub(crate) key: Arc<MasterKey>,
     pub(crate) clock: Clock,
     /// Wakes the job worker when a job is queued.
@@ -64,6 +66,7 @@ impl std::ops::Deref for AppState {
 impl AppState {
     pub fn new(
         store: Arc<Store>,
+        metrics: Arc<MetricsDb>,
         key: Arc<MasterKey>,
         clock: Clock,
         jobs: Arc<Notify>,
@@ -71,6 +74,7 @@ impl AppState {
     ) -> Self {
         Self(Arc::new(Inner {
             store,
+            metrics,
             key,
             clock,
             jobs,
