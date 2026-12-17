@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_alerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps": {
         parameters: {
             query?: never;
@@ -63,6 +79,38 @@ export interface paths {
         put: operations["put_env"];
         post?: never;
         delete: operations["delete_env"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["audit_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["verify_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -180,6 +228,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metrics/apps/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["app_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metrics/host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["host_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -206,6 +302,38 @@ export interface paths {
         get?: never;
         put: operations["put_addresses"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/alerts/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_webhook"];
+        post?: never;
+        delete: operations["delete_webhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/alerts/webhook/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test_webhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -280,6 +408,25 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AlertView: {
+            /** Format: int64 */
+            id: number;
+            kind: string;
+            message: string;
+            /** Format: int64 */
+            opened_at: number;
+            /** Format: int64 */
+            resolved_at?: number | null;
+            /** @description The app, or `host`. */
+            subject: string;
+        };
+        AlertWebhook: {
+            /**
+             * @description An `https://` URL that accepts a JSON POST (Slack and Discord
+             *     incoming webhooks work as is).
+             */
+            url: string;
+        };
         AppDetail: components["schemas"]["AppView"] & {
             /** @description Newest first. */
             deployments: components["schemas"]["DeploymentView"][];
@@ -287,6 +434,35 @@ export interface components {
             env: string[];
             /** @description Recent jobs for this app, newest first. */
             jobs: components["schemas"]["JobView"][];
+        };
+        AppHealth: {
+            /** Format: double */
+            cpu_pct?: number | null;
+            /** Format: int32 */
+            latency_ms?: number | null;
+            /** Format: int64 */
+            mem_bytes?: number | null;
+            /** Format: int64 */
+            mem_limit_bytes?: number | null;
+            /** Format: int32 */
+            restart_count?: number | null;
+            slug: string;
+            /** @description Container state from the last sample, if a container exists. */
+            state?: string | null;
+            /** Format: int32 */
+            status?: number | null;
+            /** @description Result of the last uptime probe, if the app has a live deployment. */
+            up?: boolean | null;
+        };
+        AppPointView: {
+            /** Format: int64 */
+            at: number;
+            /** Format: double */
+            cpu_pct: number;
+            /** Format: int64 */
+            mem_bytes: number;
+            /** Format: double */
+            uptime_pct?: number | null;
         };
         AppView: {
             domains: string[];
@@ -296,6 +472,33 @@ export interface components {
             limits: components["schemas"]["Limits"];
             live?: components["schemas"]["DeploymentView"] | null;
             slug: string;
+        };
+        AuditEventView: {
+            action: string;
+            actor: string;
+            /** Format: int64 */
+            at: number;
+            detail: string;
+            /** Format: int64 */
+            seq: number;
+            target: string;
+        };
+        AuditPage: {
+            events: components["schemas"]["AuditEventView"][];
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next (older) page; absent on the last page.
+             */
+            next_before?: number | null;
+        };
+        AuditVerification: {
+            /**
+             * Format: int64
+             * @description The first event whose hash does not match, if any.
+             */
+            broken_at?: number | null;
+            /** @description True when every event's hash matches the chain. */
+            intact: boolean;
         };
         CloudflareToken: {
             /** @description API token with Zone:Read and Zone:DNS:Edit for the zones to manage. */
@@ -338,6 +541,44 @@ export interface components {
         Health: {
             status: string;
             version: string;
+        };
+        HostNow: {
+            /** Format: int64 */
+            at: number;
+            /** Format: double */
+            cpu_pct: number;
+            /** Format: int64 */
+            disk_total: number;
+            /** Format: int64 */
+            disk_used: number;
+            /** Format: double */
+            load1: number;
+            /** Format: int64 */
+            mem_total: number;
+            /** Format: int64 */
+            mem_used: number;
+            /** Format: int64 */
+            swap_used: number;
+        };
+        HostPointView: {
+            /** Format: int64 */
+            at: number;
+            /** Format: double */
+            cpu_pct: number;
+            /** Format: int64 */
+            disk_total: number;
+            /** Format: int64 */
+            disk_used: number;
+            /** Format: double */
+            load1: number;
+            /** Format: int64 */
+            mem_total: number;
+            /** Format: int64 */
+            mem_used: number;
+            /** Format: double */
+            net_rx_bps: number;
+            /** Format: double */
+            net_tx_bps: number;
         };
         JobView: {
             app?: string | null;
@@ -388,12 +629,19 @@ export interface components {
             step_up_until?: number | null;
             username: string;
         };
+        Overview: {
+            apps: components["schemas"]["AppHealth"][];
+            host?: components["schemas"]["HostNow"] | null;
+            open_alerts: components["schemas"]["AlertView"][];
+        };
         ServerAddresses: {
             /** @description Public IPv4 that app domains should point to. */
             public_ipv4?: string | null;
             public_ipv6?: string | null;
         };
         Settings: components["schemas"]["ServerAddresses"] & {
+            /** @description True when an alert webhook is stored. The URL is never returned. */
+            alerts_webhook_configured: boolean;
             /** @description True when a Cloudflare token is stored. The token is never returned. */
             cloudflare_configured: boolean;
         };
@@ -436,6 +684,38 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_alerts: {
+        parameters: {
+            query?: {
+                /** @description Only open alerts. */
+                open?: boolean;
+                /** @description At most this many (default 50, max 200). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertView"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_apps: {
         parameters: {
             query?: never;
@@ -658,6 +938,75 @@ export interface operations {
             };
         };
     };
+    audit_log: {
+        parameters: {
+            query?: {
+                /** @description Only events older than this sequence number. */
+                before?: number;
+                /** @description Only actions starting with this, for example `app.` or `auth.`. */
+                action?: string;
+                /** @description Page size (default 50, max 200). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    verify_audit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditVerification"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     login: {
         parameters: {
             query?: never;
@@ -850,6 +1199,103 @@ export interface operations {
             };
         };
     };
+    app_metrics: {
+        parameters: {
+            query?: {
+                /** @description `1h` (default), `6h`, `24h` or `7d`. */
+                range?: string;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppPointView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    host_metrics: {
+        parameters: {
+            query?: {
+                /** @description `1h` (default), `6h`, `24h` or `7d`. */
+                range?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostPointView"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_settings: {
         parameters: {
             query?: never;
@@ -905,6 +1351,111 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertWebhook"];
+            };
+        };
+        responses: {
+            /** @description Stored encrypted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Test message delivered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

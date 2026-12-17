@@ -121,7 +121,7 @@ pub(crate) struct EnvValueBody {
     pub(crate) value: String,
 }
 
-fn slug(raw: &str) -> ApiResult<AppSlug> {
+pub(crate) fn slug(raw: &str) -> ApiResult<AppSlug> {
     AppSlug::parse(raw).map_err(|e| ApiError::bad(e.to_string()))
 }
 

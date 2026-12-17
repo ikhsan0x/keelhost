@@ -21,9 +21,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use kh_deploy::{CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe};
+use kh_deploy::{
+    CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe, Monitor, MonitorConfig,
+    WebhookNotifier,
+};
+use kh_metrics::HostCollector;
 use kh_secrets::MasterKey;
-use kh_store::Store;
+use kh_store::{MetricsDb, Store};
 use tokio::sync::{Notify, watch};
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:8470";
@@ -32,6 +36,8 @@ const DEFAULT_WEB_DIR: &str = "/usr/share/keelhost/web";
 const DEFAULT_HELPER_SOCKET: &str = "/run/keelhost/helper.sock";
 /// Image pulls can be slow on a small VPS; every other helper call is quick.
 const HELPER_TIMEOUT: Duration = Duration::from_secs(600);
+/// At or below this much RAM the monitor samples half as often.
+const LOW_MEMORY_BYTES: u64 = 1100 * 1024 * 1024;
 
 struct Config {
     listen: SocketAddr,
@@ -90,12 +96,18 @@ async fn main() -> anyhow::Result<()> {
     );
     let db = cfg.state_dir.join("state.db");
     let store = Arc::new(Store::open(&db).with_context(|| format!("opening {}", db.display()))?);
+    let metrics_path = cfg.state_dir.join("metrics.db");
+    let metrics = Arc::new(
+        MetricsDb::open(&metrics_path)
+            .with_context(|| format!("opening {}", metrics_path.display()))?,
+    );
     let jobs = Arc::new(Notify::new());
+    let helper = Arc::new(HelperClient::new(cfg.helper_socket.clone(), HELPER_TIMEOUT));
 
     let deployer = Deployer {
         store: store.clone(),
         key: key.clone(),
-        helper: Arc::new(HelperClient::new(cfg.helper_socket.clone(), HELPER_TIMEOUT)),
+        helper: helper.clone(),
         dns: CloudflareDns {
             store: store.clone(),
             key: key.clone(),
@@ -111,9 +123,26 @@ async fn main() -> anyhow::Result<()> {
         web_dir: cfg.web_dir.clone(),
         ..kh_api::ApiConfig::default()
     };
-    let state = kh_api::AppState::new(store, key, clock(), jobs, config);
+    let monitor = Monitor::new(
+        store.clone(),
+        metrics.clone(),
+        helper,
+        Arc::new(WebhookNotifier {
+            store: store.clone(),
+            key: key.clone(),
+        }),
+        clock(),
+        monitor_config(),
+        HostCollector::new("/proc", cfg.state_dir.clone()),
+    )
+    .context("starting the monitor")?;
+    let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config);
 
     let (stop_tx, stop_rx) = watch::channel(false);
+    let mut monitor_stop = stop_rx.clone();
+    let monitor_task = tokio::spawn(monitor.run(async move {
+        while monitor_stop.changed().await.is_ok() && !*monitor_stop.borrow() {}
+    }));
     let worker_task = tokio::spawn(async move {
         let mut stop = stop_rx;
         if let Err(e) = worker
@@ -134,7 +163,21 @@ async fn main() -> anyhow::Result<()> {
 
     let _ = stop_tx.send(true);
     let _ = worker_task.await;
+    let _ = monitor_task.await;
     Ok(())
+}
+
+/// Samples less often on hosts with about 1 GiB of RAM or less.
+fn monitor_config() -> MonitorConfig {
+    let total = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|t| kh_metrics::host::parse_meminfo(&t))
+        .map_or(u64::MAX, |m| m.total);
+    if total <= LOW_MEMORY_BYTES {
+        MonitorConfig::default().low_memory()
+    } else {
+        MonitorConfig::default()
+    }
 }
 
 #[allow(clippy::print_stdout, reason = "the document is this command's output")]
