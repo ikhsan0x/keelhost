@@ -2,22 +2,38 @@
 //! This is the only crate allowed to depend on HTTP server crates
 //! (`cargo xtask lint-arch` enforces it).
 
-use axum::{Json, Router, routing::get};
+mod apps;
+mod auth;
+mod error;
+mod jobs;
+mod security;
+mod session;
+mod settings;
+mod state;
+mod throttle;
+
+use std::future::Future;
+
+use axum::http::HeaderValue;
+use axum::routing::any;
+use axum::{Json, Router, middleware};
 use serde::Serialize;
-use thiserror::Error;
+use tower_http::services::{ServeDir, ServeFile};
+use utoipa::{OpenApi, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-#[derive(Debug, Error)]
-pub enum ApiError {
-    #[error("not implemented yet: {0}")]
-    NotImplemented(&'static str),
+pub use error::{ApiError, ApiResult, ErrorBody};
+pub use session::{COOKIE_NAME, IDLE_SECS, STEP_UP_SECS};
+pub use state::{ApiConfig, AppState, Clock, Inner};
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Health {
+    pub status: &'static str,
+    pub version: &'static str,
 }
 
-#[derive(Debug, Serialize)]
-struct Health {
-    status: &'static str,
-    version: &'static str,
-}
-
+#[utoipa::path(get, path = "/api/healthz", tag = "system", responses((status = 200, body = Health)))]
 async fn healthz() -> Json<Health> {
     Json(Health {
         status: "ok",
@@ -25,19 +41,77 @@ async fn healthz() -> Json<Health> {
     })
 }
 
-/// The panel's router. Auth, sessions and the OpenAPI routes land here in
-/// the MVP phase.
-pub fn router() -> Router {
-    Router::new().route("/api/healthz", get(healthz))
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "Keelhost panel API", description = "Session-cookie API used by the Keelhost web UI."),
+    tags(
+        (name = "auth", description = "Setup, login and step-up"),
+        (name = "apps", description = "Apps, deploys and environment"),
+        (name = "jobs", description = "Background jobs"),
+        (name = "settings", description = "Server settings and integrations"),
+        (name = "system")
+    )
+)]
+struct ApiDoc;
+
+fn api() -> OpenApiRouter<AppState> {
+    OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(healthz))
+        .routes(routes!(auth::setup_status))
+        .routes(routes!(auth::setup_begin))
+        .routes(routes!(auth::setup_complete))
+        .routes(routes!(auth::login))
+        .routes(routes!(auth::logout))
+        .routes(routes!(auth::whoami))
+        .routes(routes!(auth::step_up))
+        .routes(routes!(apps::list_apps, apps::create_app))
+        .routes(routes!(apps::get_app, apps::delete_app))
+        .routes(routes!(apps::deploy_app))
+        .routes(routes!(apps::put_env, apps::delete_env))
+        .routes(routes!(jobs::list_jobs))
+        .routes(routes!(jobs::get_job))
+        .routes(routes!(settings::get_settings))
+        .routes(routes!(settings::put_addresses))
+        .routes(routes!(
+            settings::put_cloudflare,
+            settings::delete_cloudflare
+        ))
+}
+
+/// The OpenAPI document, for `cargo xtask openapi` and the web client.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api().split_for_parts().1
+}
+
+/// The panel's router: the API, security middleware and, when configured,
+/// the built web UI with SPA fallback.
+pub fn router(state: AppState) -> Router {
+    let shell = state
+        .config
+        .web_dir
+        .as_ref()
+        .and_then(|d| std::fs::read_to_string(d.join("200.html")).ok());
+    let csp = security::content_security_policy(shell.as_deref());
+    let csp = HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static("default-src 'none'"));
+    let (api, _) = api().split_for_parts();
+    let mut app = api.route("/api/{*rest}", any(security::api_not_found));
+    if let Some(dir) = state.config.web_dir.clone() {
+        let spa = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("200.html")));
+        app = app.fallback_service(spa);
+    }
+    app.with_state(state)
+        .layer(middleware::from_fn(security::origin_guard))
+        .layer(middleware::from_fn_with_state(csp, security::headers))
 }
 
 /// Serves [`router`] on an already-bound listener until `shutdown` resolves.
 /// Keeping `axum::serve` here means the binary never depends on axum itself.
 pub async fn serve(
     listener: tokio::net::TcpListener,
-    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+    state: AppState,
+    shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router())
+    axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown)
         .await
 }

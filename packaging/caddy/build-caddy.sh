@@ -13,5 +13,5 @@ go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
 "$(go env GOPATH)/bin/xcaddy" build "$CADDY_VERSION" \
   --with "github.com/caddy-dns/cloudflare@${CLOUDFLARE_DNS_VERSION}" \
   --output "$OUT_DIR/caddy"
-"$OUT_DIR/caddy" list-modules | grep -q '^dns.providers.cloudflare$'
+grep -qx 'dns.providers.cloudflare' <<<"$("$OUT_DIR/caddy" list-modules)"
 echo "built $OUT_DIR/caddy ($CADDY_VERSION + caddy-dns/cloudflare $CLOUDFLARE_DNS_VERSION)"

@@ -27,6 +27,13 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo xtask lint-arch
 
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # shellcheck ships with the ubuntu-24.04 runner image.
+      - run: shellcheck --version && git ls-files '*.sh' | xargs shellcheck
+
   web:
     runs-on: ubuntu-24.04
     steps:
@@ -35,5 +42,9 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      # The client types must match the committed OpenAPI document, which a
+      # kh-api test keeps in step with the Rust handlers.
+      - run: bun run gen:api && git diff --exit-code src/lib/api/
+        working-directory: apps/web
       - run: bun run check
       - run: bun run build

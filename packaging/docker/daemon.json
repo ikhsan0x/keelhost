@@ -1,0 +1,9 @@
+{
+  "userns-remap": "default",
+  "icc": false,
+  "ip": "127.0.0.1",
+  "no-new-privileges": true,
+  "live-restore": true,
+  "log-driver": "local",
+  "log-opts": { "max-size": "10m", "max-file": "3" }
+}

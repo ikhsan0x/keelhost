@@ -1,35 +1,64 @@
 <script lang="ts">
-	import { getHealth, type Health } from '#lib/api/client.ts';
+	import { goto } from '$app/navigation';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import { api, guarded, message, type Schemas } from '#lib/panel.svelte.ts';
 
-	let health = $state<Health | null>(null);
-	let failed = $state(false);
+	let apps = $state<Schemas['AppView'][]>([]);
+	let slug = $state('');
+	let image = $state('');
+	let port = $state(8080);
+	let domains = $state('');
+	let error = $state('');
+
+	async function load() {
+		const { data } = await api.GET('/api/apps');
+		apps = data ?? [];
+	}
 
 	$effect(() => {
-		getHealth()
-			.then((h) => (health = h))
-			.catch(() => (failed = true));
+		void load();
 	});
+
+	async function create(e: SubmitEvent) {
+		e.preventDefault();
+		const body = {
+			slug,
+			image,
+			internal_port: port,
+			domains: domains.split(/[\s,]+/).filter(Boolean)
+		};
+		const { data, error: err } = await guarded(() => api.POST('/api/apps', { body }));
+		if (!data) return (error = message(err));
+		await goto(`/apps/${data.slug}`);
+	}
 </script>
 
-<svelte:head><title>Keelhost</title></svelte:head>
+<svelte:head><title>Apps · Keelhost</title></svelte:head>
 
-<main>
-	<h1>Keelhost</h1>
-	<p>A lightweight hosting panel for small VPSes.</p>
-	{#if health}
-		<StatusBadge label={`panel ${health.version}: ${health.status}`} ok={true} />
-	{:else if failed}
-		<StatusBadge label="panel unreachable" ok={false} />
-	{:else}
-		<StatusBadge label="checking panel…" ok={null} />
-	{/if}
-</main>
+<h1>Apps</h1>
+{#if apps.length}
+	<table>
+		<thead><tr><th>App</th><th>Domains</th><th>Status</th></tr></thead>
+		<tbody>
+			{#each apps as app (app.slug)}
+				<tr>
+					<td><a href={`/apps/${app.slug}`}>{app.slug}</a></td>
+					<td>{app.domains.join(', ')}</td>
+					<td><StatusBadge label={app.live ? 'live' : 'not deployed'} ok={app.live ? true : null} /></td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+{:else}
+	<p class="muted">No apps yet.</p>
+{/if}
 
-<style>
-	main {
-		max-width: 40rem;
-		margin: 4rem auto;
-		font-family: system-ui, sans-serif;
-	}
-</style>
+<h2>New app</h2>
+<form class="card" onsubmit={create}>
+	<label>Name (lowercase, digits, dashes) <input bind:value={slug} required /></label>
+	<label>Container image <input bind:value={image} placeholder="ghcr.io/acme/web:1.0" required /></label>
+	<label>Port the app listens on <input type="number" bind:value={port} min="1" max="65535" required /></label>
+	<label>Domains (comma separated) <input bind:value={domains} placeholder="app.example.com" required /></label>
+	{#if error}<p class="error">{error}</p>{/if}
+	<button type="submit">Create</button>
+</form>

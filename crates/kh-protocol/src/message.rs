@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppName, Hostname, ProtocolError, Upstream};
+use crate::{AppName, EnvVar, Hostname, ImageDigest, ImageRef, Limits, ProtocolError, Upstream};
 
 /// Bumped on any incompatible change. Both sides must match exactly.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Panel -> helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +36,24 @@ pub enum Operation {
     /// Create or replace the Caddy route for one app.
     #[serde(rename = "caddy.apply_route")]
     CaddyApplyRoute(ApplyRoute),
+    /// Remove one app's Caddy route.
+    #[serde(rename = "caddy.remove_route")]
+    CaddyRemoveRoute(AppRef),
+    /// Pull an image and report the digest it resolved to.
+    #[serde(rename = "docker.pull_image")]
+    DockerPullImage(PullImage),
+    /// Create the app's own bridge network if it does not exist.
+    #[serde(rename = "docker.ensure_network")]
+    DockerEnsureNetwork(AppRef),
+    /// Create and start one deployment's container with the P0 hardening.
+    #[serde(rename = "docker.run_app")]
+    DockerRunApp(RunApp),
+    /// Stop and remove one deployment's container (never volumes).
+    #[serde(rename = "docker.remove_app_container")]
+    DockerRemoveAppContainer(AppDeployment),
+    /// Read one deployment container's state.
+    #[serde(rename = "docker.app_status")]
+    DockerAppStatus(AppDeployment),
 }
 
 impl Operation {
@@ -43,6 +61,12 @@ impl Operation {
         match self {
             Operation::Ping => "helper.ping",
             Operation::CaddyApplyRoute(_) => "caddy.apply_route",
+            Operation::CaddyRemoveRoute(_) => "caddy.remove_route",
+            Operation::DockerPullImage(_) => "docker.pull_image",
+            Operation::DockerEnsureNetwork(_) => "docker.ensure_network",
+            Operation::DockerRunApp(_) => "docker.run_app",
+            Operation::DockerRemoveAppContainer(_) => "docker.remove_app_container",
+            Operation::DockerAppStatus(_) => "docker.app_status",
         }
     }
 }
@@ -58,6 +82,63 @@ pub struct ApplyRoute {
 impl ApplyRoute {
     /// Upper bound on hostnames per app route.
     pub const MAX_HOSTS: usize = 16;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppRef {
+    pub app: AppName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppDeployment {
+    pub app: AppName,
+    /// Deployment number, unique per app and never reused.
+    pub deployment: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullImage {
+    pub image: ImageRef,
+}
+
+/// Everything the helper needs to start one deployment. There is no field
+/// for mounts, capabilities, privileged mode, host networking or a bind
+/// address: the helper fixes those itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunApp {
+    pub app: AppName,
+    pub deployment: u64,
+    /// Must be pinned by digest (the result of `docker.pull_image`).
+    pub image: ImageRef,
+    /// Port the app listens on inside the container.
+    pub container_port: u16,
+    /// Port published on 127.0.0.1 for Caddy. Never on 0.0.0.0.
+    pub host_port: u16,
+    pub limits: Limits,
+    pub env: Vec<EnvVar>,
+}
+
+impl RunApp {
+    pub const MAX_ENV: usize = 64;
+}
+
+/// Coarse container state, as Docker reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerState {
+    Created,
+    Running,
+    Restarting,
+    Paused,
+    Exited,
+    Dead,
+    /// No such container.
+    Missing,
+    Other,
 }
 
 /// Helper -> panel.
@@ -104,6 +185,28 @@ pub enum OkDetail {
     RouteApplied {
         route_id: String,
         change: RouteChange,
+    },
+    RouteRemoved {
+        existed: bool,
+    },
+    ImagePulled {
+        digest: ImageDigest,
+    },
+    NetworkReady {
+        network: String,
+        created: bool,
+    },
+    AppStarted {
+        container: String,
+        container_id: String,
+    },
+    AppRemoved {
+        existed: bool,
+    },
+    AppStatus {
+        state: ContainerState,
+        restart_count: u32,
+        oom_killed: bool,
     },
 }
 
@@ -190,18 +293,18 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":1,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
+            r#"{"version":2,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
         );
     }
 
     #[test]
     fn rejects_other_versions_before_parsing_the_rest() {
-        let body = br#"{"version":2,"id":1,"op":{"name":"future.op"}}"#;
+        let body = br#"{"version":3,"id":1,"op":{"name":"future.op"}}"#;
         assert!(matches!(
             decode_request(body),
             Err(ProtocolError::UnsupportedVersion {
-                got: 2,
-                supported: 1
+                got: 3,
+                supported: 2
             })
         ));
     }
@@ -209,14 +312,46 @@ mod tests {
     #[test]
     fn rejects_unknown_operations_and_fields() {
         for body in [
-            r#"{"version":1,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
-            r#"{"version":1,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
-            r#"{"version":1,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
-            r#"{"version":1,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
-            r#"{"version":1,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":2,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
+            r#"{"version":2,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
+            r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
+            r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
         ] {
             assert!(decode_request(body.as_bytes()).is_err(), "{body}");
         }
+    }
+
+    #[test]
+    fn run_app_rejects_unsafe_extras() {
+        let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
+        let wrap = |args: &str| {
+            format!(r#"{{"version":2,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+        };
+        let ok = wrap(&format!("{base}}}"));
+        assert!(decode_request(ok.as_bytes()).is_ok(), "{ok}");
+        for extra in [
+            r#","privileged":true"#,
+            r#","binds":["/:/host"]"#,
+            r#","network_mode":"host""#,
+            r#","host_ip":"0.0.0.0""#,
+            r#","cap_add":["SYS_ADMIN"]"#,
+        ] {
+            let body = wrap(&format!("{base}{extra}}}"));
+            assert!(decode_request(body.as_bytes()).is_err(), "{extra}");
+        }
+        let bad_env = wrap(&format!(
+            "{}}}",
+            base.replace(r#""env":[]"#, r#""env":[{"name":"A=B","value":"x"}]"#)
+        ));
+        assert!(decode_request(bad_env.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn debug_output_redacts_env_values() {
+        let body = r#"{"version":2,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
+        let req = decode_request(body.as_bytes()).unwrap();
+        assert!(!format!("{req:?}").contains("canary-7f3a"));
     }
 
     #[test]

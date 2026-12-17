@@ -11,12 +11,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "gen:api": "openapi-typescript ../../target/openapi.json -o src/lib/api/schema.d.ts"
+    "gen:api": "openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.d.ts"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "4.0.1",
     "@sveltejs/kit": "3.5.3",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "openapi-fetch": "0.17.0",
     "openapi-typescript": "7.13.0",
     "svelte": "5.61.1",
     "svelte-check": "4.8.1",

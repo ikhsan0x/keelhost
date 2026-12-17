@@ -5,19 +5,31 @@
 //! hold even if a compromised panel sends well-formed requests.
 
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 
-use kh_protocol::{ApplyRoute, Upstream};
-
-/// Loopback ports a route may never target: the Caddy admin default and the
-/// panel itself.
-pub const RESERVED_LOOPBACK_PORTS: &[u16] = &[2019, 8470];
+use kh_protocol::{AppName, ApplyRoute, ImageRef, RunApp, Upstream};
 
 /// App names that would be confusing or collide with Keelhost's own routes.
 pub const RESERVED_APP_NAMES: &[&str] = &["keelhost", "caddy", "helper", "panel", "admin"];
 
 /// Prefix of every route id the helper manages. The helper never creates,
-/// replaces or reads back a route outside this namespace.
+/// replaces, removes or reads back a route outside this namespace.
 pub const ROUTE_ID_PREFIX: &str = "kh-route-";
+
+/// Prefix of every container the helper creates or removes.
+pub const CONTAINER_PREFIX: &str = "kh-app-";
+
+/// Prefix of every network the helper creates.
+pub const NETWORK_PREFIX: &str = "kh-net-";
+
+/// Label that marks a Docker object as created by the helper.
+pub const MANAGED_LABEL: &str = "keelhost.managed";
+
+pub const MEMORY_MIB: RangeInclusive<u32> = 32..=65_536;
+pub const CPU_MILLIS: RangeInclusive<u32> = 10..=64_000;
+pub const PIDS: RangeInclusive<u32> = 16..=32_768;
+/// Total bytes of environment names and values per container.
+pub const MAX_ENV_BYTES: usize = 48 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Violation(pub String);
@@ -32,10 +44,19 @@ fn violation(msg: impl Into<String>) -> Result<(), Violation> {
     Err(Violation(msg.into()))
 }
 
-pub fn check_apply_route(req: &ApplyRoute, allow_wildcard_hosts: bool) -> Result<(), Violation> {
-    if RESERVED_APP_NAMES.contains(&req.app.as_str()) {
-        return violation(format!("app name {:?} is reserved", req.app.as_str()));
+pub fn check_app(app: &AppName) -> Result<(), Violation> {
+    if RESERVED_APP_NAMES.contains(&app.as_str()) {
+        return violation(format!("app name {:?} is reserved", app.as_str()));
     }
+    Ok(())
+}
+
+pub fn check_apply_route(
+    req: &ApplyRoute,
+    allow_wildcard_hosts: bool,
+    app_ports: &RangeInclusive<u16>,
+) -> Result<(), Violation> {
+    check_app(&req.app)?;
     if req.hosts.is_empty() {
         return violation("a route needs at least one host");
     }
@@ -55,11 +76,14 @@ pub fn check_apply_route(req: &ApplyRoute, allow_wildcard_hosts: bool) -> Result
     }
     match req.upstream {
         Upstream::Loopback { port } => {
-            if port < 1024 {
-                return violation(format!("loopback upstream port {port} is privileged"));
-            }
-            if RESERVED_LOOPBACK_PORTS.contains(&port) {
-                return violation(format!("loopback upstream port {port} is reserved"));
+            // Only app ports: a route may never expose the panel, SSH, the
+            // Caddy admin API or any other local service.
+            if !app_ports.contains(&port) {
+                return violation(format!(
+                    "loopback upstream port {port} is outside the app port range {}-{}",
+                    app_ports.start(),
+                    app_ports.end()
+                ));
             }
         }
         Upstream::AppContainer { port } => {
@@ -71,30 +95,126 @@ pub fn check_apply_route(req: &ApplyRoute, allow_wildcard_hosts: bool) -> Result
     Ok(())
 }
 
+pub fn check_pull(image: &ImageRef) -> Result<(), Violation> {
+    // Parsing already refused IP-literal and loopback registries. Nothing
+    // else to enforce: pulling is side-effect free apart from disk use.
+    let _ = image;
+    Ok(())
+}
+
+pub fn check_deployment(deployment: u64) -> Result<(), Violation> {
+    if deployment == 0 || deployment > 999_999_999 {
+        return violation("deployment number must be between 1 and 999999999");
+    }
+    Ok(())
+}
+
+pub fn check_run_app(req: &RunApp, app_ports: &RangeInclusive<u16>) -> Result<(), Violation> {
+    check_app(&req.app)?;
+    check_deployment(req.deployment)?;
+    if !req.image.is_pinned() {
+        return violation("image must be pinned by digest (pull it first)");
+    }
+    if req.container_port == 0 {
+        return violation("container port must be non-zero");
+    }
+    if !app_ports.contains(&req.host_port) {
+        return violation(format!(
+            "host port {} is outside the app port range {}-{}",
+            req.host_port,
+            app_ports.start(),
+            app_ports.end()
+        ));
+    }
+    let l = req.limits;
+    if !MEMORY_MIB.contains(&l.memory_mib) {
+        return violation(format!("memory limit {} MiB is out of range", l.memory_mib));
+    }
+    if !CPU_MILLIS.contains(&l.cpu_millis) {
+        return violation(format!(
+            "CPU limit {} millicores is out of range",
+            l.cpu_millis
+        ));
+    }
+    if !PIDS.contains(&l.pids) {
+        return violation(format!("pids limit {} is out of range", l.pids));
+    }
+    if req.env.len() > RunApp::MAX_ENV {
+        return violation(format!(
+            "{} environment variables exceeds the limit of {}",
+            req.env.len(),
+            RunApp::MAX_ENV
+        ));
+    }
+    let names: BTreeSet<_> = req.env.iter().map(|e| e.name.as_str()).collect();
+    if names.len() != req.env.len() {
+        return violation("duplicate environment variable name");
+    }
+    let total: usize = req
+        .env
+        .iter()
+        .map(|e| e.name.as_str().len() + e.value.expose().len())
+        .sum();
+    if total > MAX_ENV_BYTES {
+        return violation("environment is too large");
+    }
+    Ok(())
+}
+
 /// Caddy route id for an app. Derived here, never taken from the request.
-pub fn route_id(app: &kh_protocol::AppName) -> String {
+pub fn route_id(app: &AppName) -> String {
     format!("{ROUTE_ID_PREFIX}{}", app.as_str())
+}
+
+/// Container name for one deployment. Derived here, never taken from the
+/// request, so the helper can only ever touch its own containers.
+pub fn container_name(app: &AppName, deployment: u64) -> String {
+    format!("{CONTAINER_PREFIX}{}-d{deployment}", app.as_str())
+}
+
+/// The app's own bridge network.
+pub fn network_name(app: &AppName) -> String {
+    format!("{NETWORK_PREFIX}{}", app.as_str())
 }
 
 /// Dial target for an upstream. Containers are reached by their name on the
 /// app's own network; loopback targets are always 127.0.0.1, never 0.0.0.0.
-pub fn dial_target(app: &kh_protocol::AppName, upstream: &Upstream) -> String {
+pub fn dial_target(app: &AppName, upstream: &Upstream) -> String {
     match upstream {
         Upstream::Loopback { port } => format!("127.0.0.1:{port}"),
-        Upstream::AppContainer { port } => format!("kh-app-{}:{port}", app.as_str()),
+        Upstream::AppContainer { port } => format!("{CONTAINER_PREFIX}{}:{port}", app.as_str()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kh_protocol::{AppName, Hostname};
+    use crate::config::DEFAULT_APP_PORT_RANGE as PORTS;
+    use kh_protocol::{EnvName, EnvValue, EnvVar, Hostname, Limits};
 
     fn req(app: &str, hosts: &[&str], upstream: Upstream) -> ApplyRoute {
         ApplyRoute {
             app: AppName::parse(app).unwrap(),
             hosts: hosts.iter().map(|h| Hostname::parse(h).unwrap()).collect(),
             upstream,
+        }
+    }
+
+    const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn run(app: &str) -> RunApp {
+        RunApp {
+            app: AppName::parse(app).unwrap(),
+            deployment: 1,
+            image: ImageRef::parse(&format!("nginx@{DIGEST}")).unwrap(),
+            container_port: 8080,
+            host_port: 20001,
+            limits: Limits {
+                memory_mib: 256,
+                cpu_millis: 500,
+                pids: 256,
+            },
+            env: vec![],
         }
     }
 
@@ -105,13 +225,13 @@ mod tests {
             &["blog.example.com"],
             Upstream::AppContainer { port: 80 },
         );
-        assert_eq!(check_apply_route(&r, false), Ok(()));
+        assert_eq!(check_apply_route(&r, false, &PORTS), Ok(()));
         let r = req(
             "blog",
             &["blog.example.com"],
-            Upstream::Loopback { port: 3000 },
+            Upstream::Loopback { port: 20001 },
         );
-        assert_eq!(check_apply_route(&r, false), Ok(()));
+        assert_eq!(check_apply_route(&r, false, &PORTS), Ok(()));
     }
 
     #[test]
@@ -120,18 +240,18 @@ mod tests {
             req(
                 "keelhost",
                 &["a.example.com"],
-                Upstream::Loopback { port: 3000 },
+                Upstream::Loopback { port: 20001 },
             ),
-            req("blog", &[], Upstream::Loopback { port: 3000 }),
+            req("blog", &[], Upstream::Loopback { port: 20001 }),
             req(
                 "blog",
                 &["a.example.com", "a.example.com"],
-                Upstream::Loopback { port: 3000 },
+                Upstream::Loopback { port: 20001 },
             ),
             req(
                 "blog",
                 &["*.example.com"],
-                Upstream::Loopback { port: 3000 },
+                Upstream::Loopback { port: 20001 },
             ),
             req("blog", &["a.example.com"], Upstream::Loopback { port: 22 }),
             req(
@@ -147,11 +267,16 @@ mod tests {
             req(
                 "blog",
                 &["a.example.com"],
+                Upstream::Loopback { port: 3000 },
+            ),
+            req(
+                "blog",
+                &["a.example.com"],
                 Upstream::AppContainer { port: 0 },
             ),
         ];
         for c in cases {
-            assert!(check_apply_route(&c, false).is_err(), "{c:?}");
+            assert!(check_apply_route(&c, false, &PORTS).is_err(), "{c:?}");
         }
     }
 
@@ -159,8 +284,8 @@ mod tests {
     fn too_many_hosts_is_rejected() {
         let hosts: Vec<String> = (0..17).map(|i| format!("h{i}.example.com")).collect();
         let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
-        let r = req("blog", &refs, Upstream::Loopback { port: 3000 });
-        assert!(check_apply_route(&r, false).is_err());
+        let r = req("blog", &refs, Upstream::Loopback { port: 20001 });
+        assert!(check_apply_route(&r, false, &PORTS).is_err());
     }
 
     #[test]
@@ -168,22 +293,92 @@ mod tests {
         let r = req(
             "blog",
             &["*.example.com"],
-            Upstream::Loopback { port: 3000 },
+            Upstream::Loopback { port: 20001 },
         );
-        assert_eq!(check_apply_route(&r, true), Ok(()));
+        assert_eq!(check_apply_route(&r, true, &PORTS), Ok(()));
     }
 
     #[test]
-    fn dial_targets_never_bind_all_interfaces() {
+    fn run_app_accepts_a_normal_request() {
+        assert_eq!(check_run_app(&run("blog"), &PORTS), Ok(()));
+    }
+
+    #[test]
+    fn run_app_rejects_policy_violations() {
+        let mut cases = Vec::new();
+        cases.push(run("keelhost"));
+        let mut r = run("blog");
+        r.image = ImageRef::parse("nginx:latest").unwrap();
+        cases.push(r);
+        let mut r = run("blog");
+        r.deployment = 0;
+        cases.push(r);
+        let mut r = run("blog");
+        r.container_port = 0;
+        cases.push(r);
+        for port in [22, 80, 443, 2019, 8470, 19999, 30000] {
+            let mut r = run("blog");
+            r.host_port = port;
+            cases.push(r);
+        }
+        for limits in [
+            Limits {
+                memory_mib: 0,
+                cpu_millis: 500,
+                pids: 256,
+            },
+            Limits {
+                memory_mib: 256,
+                cpu_millis: 0,
+                pids: 256,
+            },
+            Limits {
+                memory_mib: 256,
+                cpu_millis: 500,
+                pids: 0,
+            },
+            Limits {
+                memory_mib: u32::MAX,
+                cpu_millis: 500,
+                pids: 256,
+            },
+        ] {
+            let mut r = run("blog");
+            r.limits = limits;
+            cases.push(r);
+        }
+        let var = |n: &str, v: &str| EnvVar {
+            name: EnvName::parse(n).unwrap(),
+            value: EnvValue::parse(v).unwrap(),
+        };
+        let mut r = run("blog");
+        r.env = vec![var("A", "1"), var("A", "2")];
+        cases.push(r);
+        let mut r = run("blog");
+        r.env = (0..65).map(|i| var(&format!("V{i}"), "x")).collect();
+        cases.push(r);
+        let mut r = run("blog");
+        let big = "x".repeat(EnvValue::MAX_LEN);
+        r.env = (0..7).map(|i| var(&format!("V{i}"), &big)).collect();
+        cases.push(r);
+        for c in cases {
+            assert!(check_run_app(&c, &PORTS).is_err(), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn derived_names_stay_in_namespace() {
         let app = AppName::parse("blog").unwrap();
         assert_eq!(
-            dial_target(&app, &Upstream::Loopback { port: 3000 }),
-            "127.0.0.1:3000"
+            dial_target(&app, &Upstream::Loopback { port: 20001 }),
+            "127.0.0.1:20001"
         );
         assert_eq!(
             dial_target(&app, &Upstream::AppContainer { port: 80 }),
             "kh-app-blog:80"
         );
         assert_eq!(route_id(&app), "kh-route-blog");
+        assert_eq!(container_name(&app, 7), "kh-app-blog-d7");
+        assert_eq!(network_name(&app), "kh-net-blog");
     }
 }

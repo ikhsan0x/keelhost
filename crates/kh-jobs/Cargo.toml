@@ -1,6 +1,6 @@
 [package]
 name = "kh-jobs"
-description = "Durable job queue, state machine and reconcile loop."
+description = "Durable job engine: claims jobs from the state store and runs them one app at a time."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,13 @@ publish.workspace = true
 
 [dependencies]
 kh-core.workspace = true
+kh-store.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

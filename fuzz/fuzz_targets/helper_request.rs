@@ -3,6 +3,7 @@
 //! a decoded request must survive an encode/decode round trip unchanged.
 #![no_main]
 
+use keelhost_helper::config::DEFAULT_APP_PORT_RANGE as PORTS;
 use keelhost_helper::invariants;
 use kh_protocol::{FRAME_HEADER_LEN, Operation, decode_len, decode_request, encode_frame};
 use libfuzzer_sys::fuzz_target;
@@ -18,10 +19,30 @@ fuzz_target!(|data: &[u8]| {
     let Ok(req) = decode_request(data) else {
         return;
     };
-    if let Operation::CaddyApplyRoute(args) = &req.op {
-        let _ = invariants::check_apply_route(args, false);
-        let _ = invariants::check_apply_route(args, true);
-        let _ = invariants::dial_target(&args.app, &args.upstream);
+    match &req.op {
+        Operation::CaddyApplyRoute(args) => {
+            let _ = invariants::check_apply_route(args, false, &PORTS);
+            let _ = invariants::check_apply_route(args, true, &PORTS);
+            let _ = invariants::dial_target(&args.app, &args.upstream);
+        }
+        Operation::DockerRunApp(args) => {
+            if invariants::check_run_app(args, &PORTS).is_ok() {
+                // Anything the invariants accept must build a hardened config.
+                let cfg = keelhost_helper::docker::container_config(args);
+                assert!(keelhost_helper::docker::verify_container(&cfg, args).is_ok());
+            }
+        }
+        Operation::DockerPullImage(args) => {
+            let _ = invariants::check_pull(&args.image);
+        }
+        Operation::CaddyRemoveRoute(args) | Operation::DockerEnsureNetwork(args) => {
+            let _ = invariants::check_app(&args.app);
+        }
+        Operation::DockerRemoveAppContainer(args) | Operation::DockerAppStatus(args) => {
+            let _ = invariants::check_app(&args.app);
+            let _ = invariants::check_deployment(args.deployment);
+        }
+        Operation::Ping => {}
     }
     let frame = encode_frame(&req).expect("a decoded request must re-encode");
     let again = decode_request(&frame[FRAME_HEADER_LEN..]).expect("round trip must decode");

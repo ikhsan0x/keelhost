@@ -11,7 +11,12 @@ ExecStart=/usr/lib/keelhost/keelhost-helper \
   --socket /run/keelhost/helper.sock \
   --socket-gid ${KEELHOST_GID} \
   --allow-uid ${KEELHOST_UID} \
-  --caddy-admin /run/keelhost/caddy-admin.sock
+  --caddy-admin /run/caddy/admin.sock \
+  --docker-socket /run/docker.sock \
+  --app-ports 20000-29999
+# Root keeps full privileges; the group makes /run/keelhost root:keelhost 0750
+# so the panel user can reach helper.sock and nobody else can.
+Group=keelhost
 RuntimeDirectory=keelhost
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes

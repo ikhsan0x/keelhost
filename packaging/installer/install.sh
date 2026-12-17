@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Keelhost installer for a fresh Ubuntu 24.04 or Debian 12 VPS.
+#
+#   sudo ./install.sh --bundle DIR [--dry-run] [--yes]
+#   sudo ./install.sh --uninstall [--purge] [--dry-run]
+#
+# DIR holds the release binaries (keelhost, keelhost-helper, keel, caddy)
+# and the built web UI in DIR/web. The other files come from this
+# repository's packaging/ directory, next to this script.
+#
+# --dry-run prints every change instead of making it. Read
+# docs/runbooks/install.md before running it on a real server.
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PKG=$(cd "$SCRIPT_DIR/.." && pwd)
+
+LIB=/usr/lib/keelhost
+WEB=/usr/share/keelhost/web
+ETC=/etc/keelhost
+STATE=/var/lib/keelhost
+UNITS=/etc/systemd/system
+MIN_RAM_MB=900
+MIN_DISK_MB=5000
+
+DRY_RUN=0
+ASSUME_YES=0
+BUNDLE=""
+MODE=install
+PURGE=0
+
+log() { printf '\033[1m==>\033[0m %s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() {
+	printf 'error: %s\n' "$*" >&2
+	exit 1
+}
+
+# Every change goes through run so --dry-run can show it instead.
+run() {
+	if ((DRY_RUN)); then
+		printf '  [dry-run] %s\n' "$*"
+	else
+		"$@"
+	fi
+}
+
+# write_file <mode> <path>: content from stdin.
+write_file() {
+	local mode=$1 path=$2
+	if ((DRY_RUN)); then
+		printf '  [dry-run] write %s (mode %s):\n' "$path" "$mode"
+		sed 's/^/      /'
+	else
+		install -m "$mode" /dev/stdin "$path"
+	fi
+}
+
+usage() {
+	sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	exit "${1:-0}"
+}
+
+parse_args() {
+	while (($#)); do
+		case $1 in
+		--bundle)
+			BUNDLE=${2:?--bundle needs a directory}
+			shift
+			;;
+		--dry-run) DRY_RUN=1 ;;
+		--yes | -y) ASSUME_YES=1 ;;
+		--uninstall) MODE=uninstall ;;
+		--purge) PURGE=1 ;;
+		-h | --help) usage 0 ;;
+		*) usage 64 ;;
+		esac
+		shift
+	done
+}
+
+confirm() {
+	((ASSUME_YES || DRY_RUN)) && return 0
+	local answer
+	read -r -p "$1 [y/N] " answer
+	[[ $answer == [yY]* ]]
+}
+
+preflight() {
+	log "Checking the server"
+	((EUID == 0)) || ((DRY_RUN)) || die "run as root (sudo)"
+	# shellcheck source=/dev/null
+	. /etc/os-release
+	case "${ID:-}:${VERSION_ID:-}" in
+	ubuntu:24.04 | debian:12) ;;
+	*) die "supported systems are Ubuntu 24.04 and Debian 12 (found ${PRETTY_NAME:-unknown})" ;;
+	esac
+	local ram_mb disk_mb
+	ram_mb=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+	((ram_mb >= MIN_RAM_MB)) || die "at least 1 GB RAM is needed (found ${ram_mb} MB)"
+	disk_mb=$(df -Pm /var | awk 'NR == 2 {print $4}')
+	((disk_mb >= MIN_DISK_MB)) || die "at least 5 GB free on /var is needed (found ${disk_mb} MB)"
+	command -v systemd-creds >/dev/null || die "systemd-creds is missing (systemd 250 or newer is needed)"
+	if ! command -v ss >/dev/null; then
+		warn "ss (iproute2) is missing; skipping the check that ports 80 and 443 are free"
+	elif [[ -n $(ss -Hltn '( sport = :80 or sport = :443 )') ]]; then
+		systemctl is-active --quiet caddy || die "ports 80/443 are in use by another program; stop it first"
+	fi
+	[[ -n $BUNDLE ]] || die "--bundle DIR is required"
+	local f
+	for f in keelhost keelhost-helper keel caddy web/200.html; do
+		[[ -e $BUNDLE/$f ]] || die "$BUNDLE/$f is missing"
+	done
+	if command -v docker >/dev/null && [[ -n $(docker ps -aq 2>/dev/null) ]]; then
+		warn "Docker already has containers. Turning on userns-remap hides them from Docker until it is turned off again."
+		confirm "Continue anyway?" || die "stopped; nothing was changed"
+	fi
+}
+
+install_packages() {
+	log "Installing Docker and firewall tools from the distribution"
+	run env DEBIAN_FRONTEND=noninteractive apt-get update -q
+	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates
+}
+
+create_users() {
+	log "Creating the keelhost and caddy system users"
+	if ! id keelhost >/dev/null 2>&1; then
+		run useradd --system --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin keelhost
+	fi
+	if ! id caddy >/dev/null 2>&1; then
+		run useradd --system --home-dir /var/lib/caddy --create-home --shell /usr/sbin/nologin caddy
+	fi
+}
+
+install_files() {
+	log "Installing binaries and the web UI"
+	run install -d -m 0755 "$LIB" "$(dirname "$WEB")"
+	run install -d -m 0750 -o root -g keelhost "$ETC"
+	# The helper unit lists this in ReadWritePaths, so it must exist before
+	# either service starts.
+	run install -d -m 0700 -o keelhost -g keelhost "$STATE"
+	run install -m 0755 "$BUNDLE/keelhost" "$BUNDLE/keelhost-helper" "$BUNDLE/keel" "$LIB/"
+	run install -m 0755 "$PKG/firewall/keelhost-firewall.sh" "$LIB/"
+	run ln -sf "$LIB/keel" /usr/bin/keel
+	run rm -rf "$WEB"
+	run cp -R "$BUNDLE/web" "$WEB"
+	run install -m 0755 "$BUNDLE/caddy" /usr/bin/caddy
+
+	local uid gid
+	uid=$(id -u keelhost 2>/dev/null || echo 999)
+	gid=$(id -g keelhost 2>/dev/null || echo 999)
+	write_file 0644 "$ETC/helper.env" <<-ENV
+		KEELHOST_UID=$uid
+		KEELHOST_GID=$gid
+	ENV
+}
+
+configure_docker() {
+	log "Configuring Docker (userns-remap, no inter-container traffic, loopback ports, capped logs)"
+	run install -d -m 0755 /etc/docker
+	if [[ -f /etc/docker/daemon.json ]] && ! cmp -s /etc/docker/daemon.json "$PKG/docker/daemon.json"; then
+		run cp /etc/docker/daemon.json "/etc/docker/daemon.json.before-keelhost"
+		warn "saved the old Docker config as /etc/docker/daemon.json.before-keelhost"
+	fi
+	run install -m 0644 "$PKG/docker/daemon.json" /etc/docker/daemon.json
+	run install -m 0644 "$PKG/firewall/keelhost-firewall.service" "$UNITS/"
+}
+
+configure_host() {
+	log "Applying kernel hardening (sysctl)"
+	run install -m 0644 "$PKG/sysctl/90-keelhost.conf" /etc/sysctl.d/
+	run sysctl --quiet --system
+}
+
+configure_caddy() {
+	log "Configuring Caddy (admin API on a root-only socket)"
+	if [[ ! -f /lib/systemd/system/caddy.service && ! -f $UNITS/caddy.service ]]; then
+		run install -m 0644 "$PKG/caddy/caddy.service" "$UNITS/"
+	fi
+	run install -d -m 0755 "$UNITS/caddy.service.d"
+	run install -m 0644 "$PKG/caddy/caddy-keelhost.conf" "$UNITS/caddy.service.d/keelhost.conf"
+	run install -m 0644 "$PKG/caddy/bootstrap.json" "$ETC/caddy-bootstrap.json"
+}
+
+create_master_key() {
+	if [[ -f $ETC/master-key.cred ]]; then
+		log "Keeping the existing master key"
+		return
+	fi
+	log "Creating the master key (systemd-creds; bound to the TPM when there is one)"
+	if ((DRY_RUN)); then
+		printf '  [dry-run] keel gen-master-key | systemd-creds encrypt --name=keelhost-master-key - %s\n' "$ETC/master-key.cred"
+		return
+	fi
+	"$LIB/keel" gen-master-key |
+		systemd-creds encrypt --name=keelhost-master-key - "$ETC/master-key.cred"
+	chmod 0600 "$ETC/master-key.cred"
+}
+
+start_services() {
+	log "Starting services"
+	run install -m 0644 "$PKG/systemd/keelhost-helper.service" "$PKG/systemd/keelhost.service" "$UNITS/"
+	run systemctl daemon-reload
+	run systemctl enable docker keelhost-firewall caddy keelhost-helper keelhost
+	run systemctl restart docker
+	run systemctl restart keelhost-firewall caddy keelhost-helper keelhost
+}
+
+print_next_steps() {
+	local token="<token>"
+	if ((!DRY_RUN)); then
+		local _
+		for _ in $(seq 1 20); do
+			[[ -f $STATE/state.db ]] && break
+			sleep 1
+		done
+		token=$(runuser -u keelhost -- "$LIB/keel" bootstrap-token 2>/dev/null) || token="(run: sudo -u keelhost keel bootstrap-token)"
+	fi
+	cat <<-DONE
+
+		Keelhost is installed. The panel listens on 127.0.0.1:8470 only.
+
+		1. From your computer, open a tunnel:
+		     ssh -L 8470:127.0.0.1:8470 <you>@<this server>
+		2. Open http://localhost:8470 and use this setup token (valid 30 minutes):
+		     $token
+		3. Set up your authenticator app and save the recovery codes.
+
+	DONE
+}
+
+uninstall() {
+	log "Removing Keelhost services and files"
+	run systemctl disable --now keelhost keelhost-helper keelhost-firewall || true
+	run rm -f "$UNITS/keelhost.service" "$UNITS/keelhost-helper.service" "$UNITS/keelhost-firewall.service"
+	run rm -f "$UNITS/caddy.service.d/keelhost.conf" /etc/sysctl.d/90-keelhost.conf /usr/bin/keel
+	run rm -rf "$LIB" "$(dirname "$WEB")"
+	run systemctl daemon-reload
+	if ((PURGE)); then
+		confirm "Delete $STATE and $ETC, including the master key and every app's settings?" || return 0
+		run rm -rf "$STATE" "$ETC"
+		run userdel keelhost || true
+	else
+		log "Kept $STATE and $ETC (use --purge to delete them). App containers were left running."
+	fi
+}
+
+main() {
+	parse_args "$@"
+	if [[ $MODE == uninstall ]]; then
+		uninstall
+		return
+	fi
+	preflight
+	install_packages
+	create_users
+	install_files
+	configure_docker
+	configure_host
+	configure_caddy
+	create_master_key
+	start_services
+	print_next_steps
+}
+
+main "$@"

@@ -1,0 +1,346 @@
+//! Apps, deploys and per-app environment secrets.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use kh_core::{AppSlug, JobKind, RiskLevel, Source};
+use kh_deploy::env_scope;
+use kh_protocol::{EnvName, EnvValue, Hostname, ImageRef};
+use kh_store::apps::{AppLimits, AppRow, DeploymentRow, NewApp};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use crate::error::ErrorBody;
+use crate::jobs::{JobView, enqueue};
+use crate::session::Authed;
+use crate::{ApiError, ApiResult, AppState};
+
+pub(crate) const MAX_DOMAINS: usize = 16;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Limits {
+    /// Memory in MiB (64 to 16384). Swap is not allowed beyond this.
+    pub(crate) memory_mib: u32,
+    /// CPU in thousandths of a core (100 to 8000).
+    pub(crate) cpu_millis: u32,
+    /// Maximum processes (32 to 4096).
+    pub(crate) pids: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        let d = AppLimits::default();
+        Self {
+            memory_mib: d.memory_mib,
+            cpu_millis: d.cpu_millis,
+            pids: d.pids,
+        }
+    }
+}
+
+impl Limits {
+    fn validate(self) -> ApiResult<AppLimits> {
+        let ok = (64..=16384).contains(&self.memory_mib)
+            && (100..=8000).contains(&self.cpu_millis)
+            && (32..=4096).contains(&self.pids);
+        if !ok {
+            return Err(ApiError::bad("limits are out of range"));
+        }
+        Ok(AppLimits {
+            memory_mib: self.memory_mib,
+            cpu_millis: self.cpu_millis,
+            pids: self.pids,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateApp {
+    /// Lowercase letters, digits and single dashes; 1 to 32 characters.
+    pub(crate) slug: String,
+    /// OCI image, e.g. `ghcr.io/acme/web:1.4` or pinned by `@sha256:...`.
+    pub(crate) image: String,
+    /// Port the app listens on inside its container.
+    pub(crate) internal_port: u16,
+    pub(crate) domains: Vec<String>,
+    #[serde(default)]
+    pub(crate) limits: Option<Limits>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct DeploymentView {
+    pub(crate) id: i64,
+    /// pending, starting, live, failed or rolled_back.
+    pub(crate) state: String,
+    pub(crate) image_digest: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) created_at: i64,
+    pub(crate) finished_at: Option<i64>,
+}
+
+impl From<DeploymentRow> for DeploymentView {
+    fn from(d: DeploymentRow) -> Self {
+        Self {
+            id: d.id,
+            state: d.state,
+            image_digest: d.image_digest,
+            error: d.error,
+            created_at: d.created_at,
+            finished_at: d.finished_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct AppView {
+    pub(crate) slug: String,
+    pub(crate) image: String,
+    pub(crate) internal_port: u16,
+    pub(crate) domains: Vec<String>,
+    pub(crate) limits: Limits,
+    pub(crate) live: Option<DeploymentView>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct AppDetail {
+    #[serde(flatten)]
+    pub(crate) app: AppView,
+    /// Newest first.
+    pub(crate) deployments: Vec<DeploymentView>,
+    /// Names only; values are write-only.
+    pub(crate) env: Vec<String>,
+    /// Recent jobs for this app, newest first.
+    pub(crate) jobs: Vec<JobView>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EnvValueBody {
+    pub(crate) value: String,
+}
+
+fn slug(raw: &str) -> ApiResult<AppSlug> {
+    AppSlug::parse(raw).map_err(|e| ApiError::bad(e.to_string()))
+}
+
+fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
+    let image = match serde_json::from_str::<Source>(&row.source_json) {
+        Ok(Source::OciImage { reference }) => reference,
+        _ => String::new(),
+    };
+    let live = state.store.live_deployment(&row.slug)?.map(Into::into);
+    Ok(AppView {
+        slug: row.slug,
+        image,
+        internal_port: row.internal_port,
+        domains: row.domains,
+        limits: Limits {
+            memory_mib: row.limits.memory_mib,
+            cpu_millis: row.limits.cpu_millis,
+            pids: row.limits.pids,
+        },
+        live,
+    })
+}
+
+fn load(state: &AppState, raw: &str) -> ApiResult<AppRow> {
+    let s = slug(raw)?;
+    state.store.app(s.as_str())?.ok_or(ApiError::NotFound)
+}
+
+fn validate_domains(domains: &[String]) -> ApiResult<Vec<String>> {
+    if domains.is_empty() || domains.len() > MAX_DOMAINS {
+        return Err(ApiError::bad(format!("give 1 to {MAX_DOMAINS} domains")));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(domains.len());
+    for d in domains {
+        let host = Hostname::parse(&d.trim().to_ascii_lowercase()).map_err(ApiError::BadRequest)?;
+        if host.is_wildcard() {
+            return Err(ApiError::bad(
+                "wildcard domains need DNS-01, which is not in this version",
+            ));
+        }
+        if !out.iter().any(|o| o == host.as_str()) {
+            out.push(host.as_str().to_owned());
+        }
+    }
+    Ok(out)
+}
+
+#[utoipa::path(get, path = "/api/apps", tag = "apps",
+    responses((status = 200, body = Vec<AppView>), (status = 401, body = ErrorBody)))]
+pub(crate) async fn list_apps(
+    State(state): State<AppState>,
+    _auth: Authed,
+) -> ApiResult<Json<Vec<AppView>>> {
+    let mut out = Vec::new();
+    for s in state.store.app_slugs()? {
+        if let Some(row) = state.store.app(&s)? {
+            out.push(view(&state, row)?);
+        }
+    }
+    Ok(Json(out))
+}
+
+#[utoipa::path(post, path = "/api/apps", tag = "apps", request_body = CreateApp,
+    responses((status = 201, body = AppView), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub(crate) async fn create_app(
+    State(state): State<AppState>,
+    auth: Authed,
+    Json(req): Json<CreateApp>,
+) -> ApiResult<(StatusCode, Json<AppView>)> {
+    auth.require(RiskLevel::Low, state.now())?;
+    let s = slug(&req.slug)?;
+    kh_deploy::app_name(&s).map_err(|e| ApiError::bad(e.to_string()))?;
+    let image = ImageRef::parse(req.image.trim()).map_err(ApiError::BadRequest)?;
+    if req.internal_port == 0 {
+        return Err(ApiError::bad("internal_port must be 1-65535"));
+    }
+    let domains = validate_domains(&req.domains)?;
+    let limits = req.limits.unwrap_or_default().validate()?;
+    let source = Source::OciImage {
+        reference: image.as_str().to_owned(),
+    };
+    let source_json =
+        serde_json::to_string(&source).map_err(|e| ApiError::Internal(e.to_string()))?;
+    let new = NewApp {
+        slug: s.as_str(),
+        source_json: &source_json,
+        internal_port: req.internal_port,
+        limits,
+        domains: &domains,
+    };
+    state.store.create_app(&new, state.now())?;
+    state.audit(&auth.username, "app.create", s.as_str(), image.as_str())?;
+    let row = state.store.app(s.as_str())?.ok_or(ApiError::NotFound)?;
+    Ok((StatusCode::CREATED, Json(view(&state, row)?)))
+}
+
+#[utoipa::path(get, path = "/api/apps/{slug}", tag = "apps",
+    params(("slug" = String, Path, description = "App slug")),
+    responses((status = 200, body = AppDetail), (status = 404, body = ErrorBody)))]
+pub(crate) async fn get_app(
+    State(state): State<AppState>,
+    _auth: Authed,
+    Path(raw): Path<String>,
+) -> ApiResult<Json<AppDetail>> {
+    let row = load(&state, &raw)?;
+    let slug = row.slug.clone();
+    let deployments = state
+        .store
+        .deployments(&slug, 20)?
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    let env = state
+        .store
+        .secrets(&env_scope(&slug))?
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let jobs = state
+        .store
+        .recent_jobs(Some(&slug), 10)?
+        .into_iter()
+        .map(JobView::from)
+        .collect();
+    Ok(Json(AppDetail {
+        app: view(&state, row)?,
+        deployments,
+        env,
+        jobs,
+    }))
+}
+
+#[utoipa::path(delete, path = "/api/apps/{slug}", tag = "apps",
+    params(("slug" = String, Path, description = "App slug")),
+    responses((status = 202, body = JobView, description = "Removal queued"),
+        (status = 403, body = ErrorBody, description = "Step-up required")))]
+pub(crate) async fn delete_app(
+    State(state): State<AppState>,
+    auth: Authed,
+    Path(raw): Path<String>,
+) -> ApiResult<(StatusCode, Json<JobView>)> {
+    auth.require(RiskLevel::High, state.now())?;
+    let row = load(&state, &raw)?;
+    let job = enqueue(
+        &state,
+        &auth,
+        &JobKind::RemoveApp {
+            app: slug(&row.slug)?,
+        },
+    )?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+#[utoipa::path(post, path = "/api/apps/{slug}/deploy", tag = "apps",
+    params(("slug" = String, Path, description = "App slug")),
+    responses((status = 202, body = JobView, description = "Deploy queued"),
+        (status = 403, body = ErrorBody, description = "Step-up required")))]
+pub(crate) async fn deploy_app(
+    State(state): State<AppState>,
+    auth: Authed,
+    Path(raw): Path<String>,
+) -> ApiResult<(StatusCode, Json<JobView>)> {
+    auth.require(RiskLevel::Medium, state.now())?;
+    let row = load(&state, &raw)?;
+    let job = enqueue(
+        &state,
+        &auth,
+        &JobKind::Deploy {
+            app: slug(&row.slug)?,
+        },
+    )?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+#[utoipa::path(put, path = "/api/apps/{slug}/env/{name}", tag = "apps",
+    params(("slug" = String, Path), ("name" = String, Path, description = "Variable name")),
+    request_body = EnvValueBody,
+    responses((status = 204, description = "Stored encrypted; applies on the next deploy"),
+        (status = 403, body = ErrorBody)))]
+pub(crate) async fn put_env(
+    State(state): State<AppState>,
+    auth: Authed,
+    Path((raw, name)): Path<(String, String)>,
+    Json(body): Json<EnvValueBody>,
+) -> ApiResult<StatusCode> {
+    auth.require(RiskLevel::Medium, state.now())?;
+    let row = load(&state, &raw)?;
+    let name = EnvName::parse(&name).map_err(ApiError::BadRequest)?;
+    let value = EnvValue::parse(&body.value).map_err(ApiError::BadRequest)?;
+    let scope = env_scope(&row.slug);
+    let existing = state.store.secrets(&scope)?;
+    if existing.len() >= kh_protocol::RunApp::MAX_ENV
+        && !existing.iter().any(|(n, _)| n == name.as_str())
+    {
+        return Err(ApiError::bad("too many environment variables"));
+    }
+    let sealed = state
+        .key
+        .seal(&scope, name.as_str(), value.expose().as_bytes())?;
+    state
+        .store
+        .put_secret(&scope, name.as_str(), &sealed, state.now())?;
+    state.audit(&auth.username, "app.env.set", &row.slug, name.as_str())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(delete, path = "/api/apps/{slug}/env/{name}", tag = "apps",
+    params(("slug" = String, Path), ("name" = String, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub(crate) async fn delete_env(
+    State(state): State<AppState>,
+    auth: Authed,
+    Path((raw, name)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    auth.require(RiskLevel::Medium, state.now())?;
+    let row = load(&state, &raw)?;
+    if !state.store.delete_secret(&env_scope(&row.slug), &name)? {
+        return Err(ApiError::NotFound);
+    }
+    state.audit(&auth.username, "app.env.delete", &row.slug, &name)?;
+    Ok(StatusCode::NO_CONTENT)
+}

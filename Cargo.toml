@@ -5,6 +5,7 @@ members = [
     "crates/kh-protocol",
     "crates/kh-policy",
     "crates/kh-store",
+    "crates/kh-secrets",
     "crates/kh-jobs",
     "crates/kh-metrics",
     "crates/kh-deploy",
@@ -49,6 +50,7 @@ kh-core = { path = "crates/kh-core" }
 kh-protocol = { path = "crates/kh-protocol" }
 kh-policy = { path = "crates/kh-policy" }
 kh-store = { path = "crates/kh-store" }
+kh-secrets = { path = "crates/kh-secrets" }
 kh-jobs = { path = "crates/kh-jobs" }
 kh-metrics = { path = "crates/kh-metrics" }
 kh-deploy = { path = "crates/kh-deploy" }
@@ -59,6 +61,24 @@ kh-api = { path = "crates/kh-api" }
 
 # External crates (versions checked on crates.io 2026-12-17)
 anyhow = "1.0.105"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+data-encoding = "2.11.1"
+getrandom = { version = "0.4.4", features = ["std"] }
+hex = "0.4.3"
+hmac = "0.13.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+subtle = "2.6.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "rustls"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+tower-http = { version = "0.7.1", default-features = false, features = ["fs"] }
+utoipa = { version = "6.0.0", features = ["axum_extras"] }
+utoipa-axum = "0.3.0"
+wiremock = "0.6.5"
+http-body-util = "0.1.5"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 cargo_metadata = "0.23.1"
 proptest = "1.12.0"
