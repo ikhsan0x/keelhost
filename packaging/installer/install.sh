@@ -120,7 +120,7 @@ preflight() {
 install_packages() {
 	log "Installing Docker and firewall tools from the distribution"
 	run env DEBIAN_FRONTEND=noninteractive apt-get update -q
-	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates
+	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates git
 }
 
 create_users() {
@@ -140,6 +140,9 @@ install_files() {
 	# The helper unit lists this in ReadWritePaths, so it must exist before
 	# either service starts.
 	run install -d -m 0700 -o keelhost -g keelhost "$STATE"
+	# Git builds: the panel clones into checkouts/ and writes build
+	# contexts to builds/, which the helper reads (--build-dir).
+	run install -d -m 0700 -o keelhost -g keelhost "$STATE/checkouts" "$STATE/builds"
 	run install -m 0755 "$BUNDLE/keelhost" "$BUNDLE/keelhost-helper" "$BUNDLE/keel" "$LIB/"
 	run install -m 0755 "$PKG/firewall/keelhost-firewall.sh" "$LIB/"
 	run ln -sf "$LIB/keel" /usr/bin/keel
