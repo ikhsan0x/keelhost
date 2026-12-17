@@ -13,6 +13,7 @@ data-encoding.workspace = true
 kh-cloudflare.workspace = true
 kh-core.workspace = true
 kh-deploy.workspace = true
+kh-metrics.workspace = true
 kh-policy.workspace = true
 kh-protocol.workspace = true
 kh-secrets.workspace = true

@@ -10,6 +10,59 @@
     "version": "0.0.1"
   },
   "paths": {
+    "/api/alerts": {
+      "get": {
+        "tags": [
+          "monitoring"
+        ],
+        "operationId": "list_alerts",
+        "parameters": [
+          {
+            "name": "open",
+            "in": "query",
+            "description": "Only open alerts.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many (default 50, max 200).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AlertView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps": {
       "get": {
         "tags": [
@@ -292,6 +345,103 @@
         }
       }
     },
+    "/api/audit": {
+      "get": {
+        "tags": [
+          "monitoring"
+        ],
+        "operationId": "audit_log",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only events older than this sequence number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "Only actions starting with this, for example `app.` or `auth.`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 50, max 200).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/audit/verify": {
+      "get": {
+        "tags": [
+          "monitoring"
+        ],
+        "operationId": "verify_audit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditVerification"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/login": {
       "post": {
         "tags": [
@@ -509,6 +659,135 @@
         }
       }
     },
+    "/api/metrics/apps/{slug}": {
+      "get": {
+        "tags": [
+          "monitoring"
+        ],
+        "operationId": "app_metrics",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "`1h` (default), `6h`, `24h` or `7d`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppPointView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/metrics/host": {
+      "get": {
+        "tags": [
+          "monitoring"
+        ],
+        "operationId": "host_metrics",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "description": "`1h` (default), `6h`, `24h` or `7d`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HostPointView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "tags": [
+          "monitoring"
+        ],
+        "operationId": "overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings": {
       "get": {
         "tags": [
@@ -565,6 +844,105 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/alerts/webhook": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "put_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertWebhook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored encrypted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "delete_webhook",
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/alerts/webhook/test": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "test_webhook",
+        "responses": {
+          "204": {
+            "description": "Test message delivered"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
             "content": {
               "application/json": {
                 "schema": {
@@ -752,6 +1130,56 @@
   },
   "components": {
     "schemas": {
+      "AlertView": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "message",
+          "opened_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "resolved_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "subject": {
+            "type": "string",
+            "description": "The app, or `host`."
+          }
+        }
+      },
+      "AlertWebhook": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "An `https://` URL that accepts a JSON POST (Slack and Discord\nincoming webhooks work as is)."
+          }
+        },
+        "additionalProperties": false
+      },
       "AppDetail": {
         "allOf": [
           {
@@ -789,6 +1217,108 @@
             }
           }
         ]
+      },
+      "AppHealth": {
+        "type": "object",
+        "required": [
+          "slug"
+        ],
+        "properties": {
+          "cpu_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "mem_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_limit_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "restart_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "slug": {
+            "type": "string"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Container state from the last sample, if a container exists."
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "up": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Result of the last uptime probe, if the app has a live deployment."
+          }
+        }
+      },
+      "AppPointView": {
+        "type": "object",
+        "required": [
+          "at",
+          "cpu_pct",
+          "mem_bytes"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "mem_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "uptime_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
       },
       "AppView": {
         "type": "object",
@@ -829,6 +1359,81 @@
           },
           "slug": {
             "type": "string"
+          }
+        }
+      },
+      "AuditEventView": {
+        "type": "object",
+        "required": [
+          "seq",
+          "at",
+          "actor",
+          "action",
+          "target",
+          "detail"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditPage": {
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEventView"
+            }
+          },
+          "next_before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pass as `before` for the next (older) page; absent on the last page."
+          }
+        }
+      },
+      "AuditVerification": {
+        "type": "object",
+        "required": [
+          "intact"
+        ],
+        "properties": {
+          "broken_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The first event whose hash does not match, if any."
+          },
+          "intact": {
+            "type": "boolean",
+            "description": "True when every event's hash matches the chain."
           }
         }
       },
@@ -972,6 +1577,114 @@
           }
         }
       },
+      "HostNow": {
+        "type": "object",
+        "required": [
+          "at",
+          "cpu_pct",
+          "load1",
+          "mem_used",
+          "mem_total",
+          "swap_used",
+          "disk_used",
+          "disk_total"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "disk_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "load1": {
+            "type": "number",
+            "format": "double"
+          },
+          "mem_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "swap_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "HostPointView": {
+        "type": "object",
+        "required": [
+          "at",
+          "cpu_pct",
+          "load1",
+          "mem_used",
+          "mem_total",
+          "disk_used",
+          "disk_total",
+          "net_rx_bps",
+          "net_tx_bps"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "disk_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "load1": {
+            "type": "number",
+            "format": "double"
+          },
+          "mem_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "net_rx_bps": {
+            "type": "number",
+            "format": "double"
+          },
+          "net_tx_bps": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "JobView": {
         "type": "object",
         "required": [
@@ -1095,6 +1808,37 @@
           }
         }
       },
+      "Overview": {
+        "type": "object",
+        "required": [
+          "apps",
+          "open_alerts"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppHealth"
+            }
+          },
+          "host": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostNow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open_alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertView"
+            }
+          }
+        }
+      },
       "ServerAddresses": {
         "type": "object",
         "properties": {
@@ -1122,9 +1866,14 @@
           {
             "type": "object",
             "required": [
-              "cloudflare_configured"
+              "cloudflare_configured",
+              "alerts_webhook_configured"
             ],
             "properties": {
+              "alerts_webhook_configured": {
+                "type": "boolean",
+                "description": "True when an alert webhook is stored. The URL is never returned."
+              },
               "cloudflare_configured": {
                 "type": "boolean",
                 "description": "True when a Cloudflare token is stored. The token is never returned."
@@ -1253,6 +2002,10 @@
     {
       "name": "settings",
       "description": "Server settings and integrations"
+    },
+    {
+      "name": "monitoring",
+      "description": "Metrics, alerts and the audit log"
     },
     {
       "name": "system"
