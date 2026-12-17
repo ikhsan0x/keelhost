@@ -1,0 +1,9 @@
+{
+  "name": "keelhost",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "build": "bun run --filter '@keelhost/web' build",
+    "check": "bun run --filter '@keelhost/web' check"
+  }
+}

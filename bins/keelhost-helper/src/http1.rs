@@ -1,0 +1,223 @@
+//! A deliberately tiny HTTP/1.1 client for the Caddy admin API over a Unix
+//! socket. The helper may not depend on HTTP crates (lint-arch), and the
+//! admin API needs only one request per connection with `Connection: close`.
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+/// Largest response body the helper will buffer from Caddy.
+pub const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug)]
+pub enum HttpError {
+    Io(std::io::Error),
+    InvalidRequest(&'static str),
+    InvalidResponse(&'static str),
+    TooLarge,
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HttpError::Io(e) => write!(f, "I/O error talking to Caddy: {e}"),
+            HttpError::InvalidRequest(m) => write!(f, "invalid request: {m}"),
+            HttpError::InvalidResponse(m) => write!(f, "invalid response from Caddy: {m}"),
+            HttpError::TooLarge => {
+                write!(f, "response from Caddy exceeds {MAX_RESPONSE_BYTES} bytes")
+            }
+        }
+    }
+}
+
+impl std::error::Error for HttpError {}
+
+impl From<std::io::Error> for HttpError {
+    fn from(e: std::io::Error) -> Self {
+        HttpError::Io(e)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
+/// Sends one request and reads the whole response.
+pub fn request(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<HttpResponse, HttpError> {
+    if !matches!(method, "GET" | "POST" | "PATCH" | "PUT" | "DELETE") {
+        return Err(HttpError::InvalidRequest("unsupported method"));
+    }
+    if !path.starts_with('/') || path.bytes().any(|b| b <= b' ' || b == 0x7f) {
+        return Err(HttpError::InvalidRequest(
+            "path must be absolute and printable",
+        ));
+    }
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+
+    let body = body.unwrap_or_default();
+    // Caddy checks Host against its allowed origins; for a Unix socket the
+    // defaults include "localhost".
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()?;
+
+    let mut raw = Vec::new();
+    stream.take(MAX_RESPONSE_BYTES + 1).read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err(HttpError::TooLarge);
+    }
+    parse_response(&raw)
+}
+
+/// Parses a complete HTTP/1.1 response (identity or chunked body).
+pub fn parse_response(raw: &[u8]) -> Result<HttpResponse, HttpError> {
+    let split = find(raw, b"\r\n\r\n").ok_or(HttpError::InvalidResponse("no header terminator"))?;
+    let head = std::str::from_utf8(&raw[..split])
+        .map_err(|_| HttpError::InvalidResponse("headers are not UTF-8"))?;
+    let rest = &raw[split + 4..];
+
+    let mut lines = head.split("\r\n");
+    let status_line = lines
+        .next()
+        .ok_or(HttpError::InvalidResponse("empty response"))?;
+    let mut parts = status_line.splitn(3, ' ');
+    let version = parts.next().unwrap_or_default();
+    if !version.starts_with("HTTP/1.") {
+        return Err(HttpError::InvalidResponse("not HTTP/1.x"));
+    }
+    let status: u16 = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or(HttpError::InvalidResponse("bad status code"))?;
+
+    let mut content_length: Option<usize> = None;
+    let mut chunked = false;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(HttpError::InvalidResponse("malformed header"));
+        };
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("content-length") {
+            content_length = Some(
+                value
+                    .parse()
+                    .map_err(|_| HttpError::InvalidResponse("bad content-length"))?,
+            );
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            chunked = value.eq_ignore_ascii_case("chunked");
+        }
+    }
+
+    let body = if chunked {
+        decode_chunked(rest)?
+    } else if let Some(len) = content_length {
+        rest.get(..len)
+            .ok_or(HttpError::InvalidResponse(
+                "body shorter than content-length",
+            ))?
+            .to_vec()
+    } else {
+        rest.to_vec()
+    };
+    Ok(HttpResponse { status, body })
+}
+
+fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, HttpError> {
+    let mut out = Vec::new();
+    loop {
+        let line_end = find(data, b"\r\n").ok_or(HttpError::InvalidResponse("truncated chunk"))?;
+        let size_line = std::str::from_utf8(&data[..line_end])
+            .map_err(|_| HttpError::InvalidResponse("bad chunk size"))?;
+        let size_hex = size_line.split(';').next().unwrap_or_default().trim();
+        let size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| HttpError::InvalidResponse("bad chunk size"))?;
+        data = &data[line_end + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        let end = size
+            .checked_add(2)
+            .ok_or(HttpError::InvalidResponse("chunk too large"))?;
+        let chunk = data
+            .get(..size)
+            .ok_or(HttpError::InvalidResponse("truncated chunk"))?;
+        if data.get(size..end) != Some(b"\r\n".as_slice()) {
+            return Err(HttpError::InvalidResponse("missing chunk terminator"));
+        }
+        out.extend_from_slice(chunk);
+        data = &data[end..];
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_content_length_response() {
+        let r = parse_response(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]extra").unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(r.body, b"[]");
+    }
+
+    #[test]
+    fn parses_chunked_response() {
+        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[1,\r\n2\r\n2]\r\n0\r\n\r\n";
+        let r = parse_response(raw).unwrap();
+        assert_eq!(r.body, b"[1,2]");
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        for raw in [
+            &b""[..],
+            b"HTTP/1.1 200 OK\r\n",
+            b"SMTP 200 OK\r\n\r\n",
+            b"HTTP/1.1 abc OK\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n",
+        ] {
+            assert!(parse_response(raw).is_err());
+        }
+    }
+
+    #[test]
+    fn refuses_header_injection_in_path() {
+        let err = request(
+            Path::new("/nonexistent"),
+            "GET",
+            "/config\r\nX-Evil: 1",
+            None,
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert!(matches!(err, HttpError::InvalidRequest(_)));
+    }
+}

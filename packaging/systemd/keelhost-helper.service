@@ -1,0 +1,46 @@
+[Unit]
+Description=Keelhost root helper (typed operations for Docker, Caddy, firewall)
+After=network-online.target docker.service caddy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The installer writes KEELHOST_UID / KEELHOST_GID for the keelhost user.
+EnvironmentFile=/etc/keelhost/helper.env
+ExecStart=/usr/lib/keelhost/keelhost-helper \
+  --socket /run/keelhost/helper.sock \
+  --socket-gid ${KEELHOST_GID} \
+  --allow-uid ${KEELHOST_UID} \
+  --caddy-admin /run/keelhost/caddy-admin.sock
+RuntimeDirectory=keelhost
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+
+# Hardening. The helper needs root for Docker, nftables and Caddy, but
+# nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
+LimitCORE=0
+ReadWritePaths=/run/keelhost /var/lib/keelhost
+
+[Install]
+WantedBy=multi-user.target

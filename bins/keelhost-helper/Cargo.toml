@@ -1,0 +1,27 @@
+[package]
+name = "keelhost-helper"
+description = "Root helper: the only process that touches Docker, Caddy and the firewall. Minimal dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "keelhost_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "keelhost-helper"
+path = "src/main.rs"
+
+# Keep this list short. lint-arch forbids kh-api, kh-ai, kh-store, kh-core
+# and any HTTP crate here.
+[dependencies]
+anyhow.workspace = true
+kh-protocol.workspace = true
+rustix.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

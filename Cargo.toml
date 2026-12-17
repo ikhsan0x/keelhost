@@ -1,0 +1,78 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kh-core",
+    "crates/kh-protocol",
+    "crates/kh-policy",
+    "crates/kh-store",
+    "crates/kh-jobs",
+    "crates/kh-metrics",
+    "crates/kh-deploy",
+    "crates/kh-cloudflare",
+    "crates/kh-ai",
+    "crates/kh-mcp",
+    "crates/kh-api",
+    "bins/keelhost",
+    "bins/keelhost-helper",
+    "bins/keelhost-agent",
+    "bins/keel",
+    "xtask",
+    "tests",
+]
+# cargo-fuzz targets need nightly and live in their own workspace.
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.97"
+license = "UNLICENSED" # pending ADR-0002 (AGPL-3.0 vs Apache-2.0)
+repository = "https://github.com/keelhost/keelhost"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "warn"
+todo = "warn"
+dbg_macro = "deny"
+print_stdout = "warn"
+
+[workspace.dependencies]
+# Internal crates
+kh-core = { path = "crates/kh-core" }
+kh-protocol = { path = "crates/kh-protocol" }
+kh-policy = { path = "crates/kh-policy" }
+kh-store = { path = "crates/kh-store" }
+kh-jobs = { path = "crates/kh-jobs" }
+kh-metrics = { path = "crates/kh-metrics" }
+kh-deploy = { path = "crates/kh-deploy" }
+kh-cloudflare = { path = "crates/kh-cloudflare" }
+kh-ai = { path = "crates/kh-ai" }
+kh-mcp = { path = "crates/kh-mcp" }
+kh-api = { path = "crates/kh-api" }
+
+# External crates (versions checked on crates.io 2026-12-17)
+anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+cargo_metadata = "0.23.1"
+proptest = "1.12.0"
+rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "fs", "process"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", default-features = false }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

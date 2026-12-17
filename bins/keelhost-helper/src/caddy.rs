@@ -1,0 +1,195 @@
+//! `caddy.apply_route`: create or replace one app's route through the Caddy
+//! admin API, which listens on a 0600 Unix socket owned by the helper.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use kh_protocol::{ApplyRoute, RouteChange};
+use serde_json::{Value, json};
+
+use crate::http1::{self, HttpError};
+use crate::invariants::{ROUTE_ID_PREFIX, dial_target, route_id};
+
+#[derive(Debug)]
+pub enum CaddyError {
+    Http(HttpError),
+    Status { status: u16, body: String },
+    BadJson(String),
+    NotBootstrapped(String),
+    HostConflict { host: String, route_id: String },
+    VerifyFailed(String),
+}
+
+impl std::fmt::Display for CaddyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CaddyError::Http(e) => write!(f, "{e}"),
+            CaddyError::Status { status, body } => write!(f, "Caddy returned {status}: {body}"),
+            CaddyError::BadJson(m) => write!(f, "unexpected JSON from Caddy: {m}"),
+            CaddyError::NotBootstrapped(s) => {
+                write!(
+                    f,
+                    "Caddy server {s:?} has no routes array; run the installer bootstrap"
+                )
+            }
+            CaddyError::HostConflict { host, route_id } => {
+                write!(f, "host {host} is already routed by {route_id}")
+            }
+            CaddyError::VerifyFailed(m) => write!(f, "read-back verification failed: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for CaddyError {}
+
+impl From<HttpError> for CaddyError {
+    fn from(e: HttpError) -> Self {
+        CaddyError::Http(e)
+    }
+}
+
+/// Builds the Caddy JSON route for a validated request.
+pub fn route_json(req: &ApplyRoute) -> Value {
+    let hosts: Vec<&str> = req.hosts.iter().map(|h| h.as_str()).collect();
+    json!({
+        "@id": route_id(&req.app),
+        "match": [{ "host": hosts }],
+        "handle": [{
+            "handler": "reverse_proxy",
+            "upstreams": [{ "dial": dial_target(&req.app, &req.upstream) }]
+        }],
+        "terminal": true
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct CaddyAdmin {
+    socket: PathBuf,
+    server: String,
+    timeout: Duration,
+}
+
+impl CaddyAdmin {
+    pub fn new(socket: impl AsRef<Path>, server: &str, timeout: Duration) -> Self {
+        Self {
+            socket: socket.as_ref().to_path_buf(),
+            server: server.to_owned(),
+            timeout,
+        }
+    }
+
+    fn routes_path(&self) -> String {
+        format!("/config/apps/http/servers/{}/routes", self.server)
+    }
+
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, CaddyError> {
+        let bytes = body.map(|b| b.to_string().into_bytes());
+        let resp = http1::request(&self.socket, method, path, bytes.as_deref(), self.timeout)?;
+        if !resp.is_success() {
+            return Err(CaddyError::Status {
+                status: resp.status,
+                body: String::from_utf8_lossy(&resp.body)
+                    .chars()
+                    .take(512)
+                    .collect(),
+            });
+        }
+        if resp.body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&resp.body).map_err(|e| CaddyError::BadJson(e.to_string()))
+    }
+
+    /// Creates or replaces the app's route, refusing to steal a host that
+    /// another route already serves, then reads the route back to verify it.
+    pub fn apply_route(&self, req: &ApplyRoute) -> Result<(String, RouteChange), CaddyError> {
+        let id = route_id(&req.app);
+        let desired = route_json(req);
+
+        let routes = match self.call("GET", &self.routes_path(), None)? {
+            Value::Array(routes) => routes,
+            _ => return Err(CaddyError::NotBootstrapped(self.server.clone())),
+        };
+
+        let mut exists = false;
+        for route in &routes {
+            let other_id = route
+                .get("@id")
+                .and_then(Value::as_str)
+                .unwrap_or("(unnamed)");
+            if other_id == id {
+                exists = true;
+                continue;
+            }
+            for host in route_hosts(route) {
+                if req.hosts.iter().any(|h| h.as_str() == host) {
+                    return Err(CaddyError::HostConflict {
+                        host: host.to_owned(),
+                        route_id: other_id.to_owned(),
+                    });
+                }
+            }
+        }
+
+        let change = if exists {
+            self.call("PATCH", &format!("/id/{id}"), Some(&desired))?;
+            RouteChange::Replaced
+        } else {
+            self.call("POST", &self.routes_path(), Some(&desired))?;
+            RouteChange::Created
+        };
+
+        debug_assert!(id.starts_with(ROUTE_ID_PREFIX));
+        let actual = self.call("GET", &format!("/id/{id}"), None)?;
+        if actual != desired {
+            return Err(CaddyError::VerifyFailed(format!(
+                "route {id} in Caddy differs from what was applied"
+            )));
+        }
+        Ok((id, change))
+    }
+}
+
+/// All hostnames a Caddy route matches on.
+fn route_hosts(route: &Value) -> Vec<&str> {
+    route
+        .get("match")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("host").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kh_protocol::{AppName, Hostname, Upstream};
+
+    #[test]
+    fn route_json_shape() {
+        let req = ApplyRoute {
+            app: AppName::parse("blog").unwrap(),
+            hosts: vec![Hostname::parse("blog.example.com").unwrap()],
+            upstream: Upstream::AppContainer { port: 8080 },
+        };
+        assert_eq!(
+            route_json(&req),
+            json!({
+                "@id": "kh-route-blog",
+                "match": [{"host": ["blog.example.com"]}],
+                "handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": "kh-app-blog:8080"}]}],
+                "terminal": true
+            })
+        );
+    }
+
+    #[test]
+    fn extracts_hosts_from_routes() {
+        let r = json!({"match": [{"host": ["a.com", "b.com"]}, {"path": ["/x"]}]});
+        assert_eq!(route_hosts(&r), vec!["a.com", "b.com"]);
+        assert!(route_hosts(&json!({})).is_empty());
+    }
+}
