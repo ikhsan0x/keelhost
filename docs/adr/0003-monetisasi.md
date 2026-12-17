@@ -1,37 +1,37 @@
-# ADR-0003: Model monetisasi
+# ADR-0003: Monetization model
 
 - Status: proposed
-- Tanggal: 2026-12-17
-- Pengambil keputusan: Kevin
+- Date: 2026-12-17
+- Decision maker: Kevin
 
-## Konteks
+## Context
 
-Monetisasi memengaruhi arsitektur: di mana batas fitur gratis/berbayar, dan
-apakah controller harus bisa berjalan sebagai layanan terkelola.
+Monetization affects the architecture: where the free/paid feature boundary
+lies, and whether the controller must be able to run as a managed service.
 
-## Opsi
+## Options
 
-- **A. Open-core**: inti gratis; fitur tim (RBAC multi-user) dan multi-node
-  berbayar. Butuh mekanisme lisensi/feature flag di biner, dan batas crate
-  yang jelas untuk kode berbayar.
-- **B. Hosted controller berbayar, agent gratis**: pengguna memasang
-  `keelhost-agent` + helper di VPS-nya; controller dijalankan sebagai layanan.
-  Butuh multi-tenancy di controller dan alur mTLS agent sejak awal P2.
+- **A. Open-core**: free core; team features (multi-user RBAC) and multi-node
+  are paid. Needs a license/feature-flag mechanism in the binary, and clear
+  crate boundaries for paid code.
+- **B. Paid hosted controller, free agent**: users install `keelhost-agent` +
+  the helper on their VPS; the controller runs as a service. Needs
+  multi-tenancy in the controller and the agent mTLS flow from the start of P2.
 
-## Rekomendasi
+## Recommendation
 
-Blueprint tidak memilih. Catatan:
+The blueprint does not pick one. Notes:
 
-- MVP (8 minggu) adalah single-node self-hosted; kedua opsi tidak mengubah
-  kode MVP, kecuali menjaga `kh-core`/`kh-protocol` tetap bersih dari asumsi
-  single-tenant.
-- Opsi B menggeser prioritas `keelhost-agent` (P2) dan multi-tenancy lebih
-  awal.
+- The MVP (8 weeks) is single-node and self-hosted; neither option changes
+  MVP code, except for keeping `kh-core`/`kh-protocol` free of single-tenant
+  assumptions.
+- Option B moves `keelhost-agent` (P2) and multi-tenancy earlier in the
+  priorities.
 
-## Keputusan
+## Decision
 
-(Diisi saat status menjadi `accepted`.)
+(Filled in when the status becomes `accepted`.)
 
-## Konsekuensi
+## Consequences
 
-- Terkait ADR-0002 (lisensi).
+- Related to ADR-0002 (license).
