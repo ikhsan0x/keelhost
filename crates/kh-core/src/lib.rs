@@ -1,0 +1,14 @@
+//! Keelhost domain types.
+//!
+//! This crate is deliberately pure: no I/O, no Tokio, no network access.
+//! `cargo xtask lint-arch` enforces that rule.
+
+mod app;
+mod error;
+mod job;
+mod plan;
+
+pub use app::{App, AppSlug, Deployment, DeploymentId, DeploymentState, Source};
+pub use error::CoreError;
+pub use job::{Job, JobId, JobKind, JobState};
+pub use plan::{Plan, PlanStep, ResourceRef, RiskLevel};
