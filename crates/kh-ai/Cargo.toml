@@ -1,0 +1,15 @@
+[package]
+name = "kh-ai"
+description = "LLM providers, tool schemas, runbooks and redaction. Produces Plans only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kh-core.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
