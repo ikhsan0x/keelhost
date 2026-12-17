@@ -27,6 +27,13 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo xtask lint-arch
 
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # shellcheck ships with the ubuntu-24.04 runner image.
+      - run: shellcheck --version && git ls-files '*.sh' | xargs shellcheck
+
   web:
     runs-on: ubuntu-24.04
     steps:

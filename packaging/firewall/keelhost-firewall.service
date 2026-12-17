@@ -1,0 +1,15 @@
+[Unit]
+Description=Keelhost container network rules (metadata block, no direct inbound)
+# Docker recreates DOCKER-USER when it starts, so re-apply after it.
+After=docker.service
+PartOf=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/keelhost/keelhost-firewall.sh start
+ExecStop=/usr/lib/keelhost/keelhost-firewall.sh stop
+
+[Install]
+WantedBy=docker.service
