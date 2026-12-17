@@ -1,0 +1,137 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{AppSlug, CoreError};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct JobId(pub u64);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobKind {
+    Deploy {
+        app: AppSlug,
+    },
+    Rollback {
+        app: AppSlug,
+        to: crate::DeploymentId,
+    },
+    Backup {
+        app: AppSlug,
+    },
+    ApplyRoute {
+        app: AppSlug,
+    },
+}
+
+/// Durable job lifecycle. Transitions are validated so the job engine
+/// cannot persist an impossible state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    RollingBack,
+    RolledBack,
+    Cancelled,
+}
+
+impl JobState {
+    pub fn can_transition_to(self, next: JobState) -> bool {
+        use JobState::*;
+        matches!(
+            (self, next),
+            (Queued, Running)
+                | (Queued, Cancelled)
+                | (Running, Succeeded)
+                | (Running, Failed)
+                | (Running, RollingBack)
+                | (Failed, RollingBack)
+                | (RollingBack, RolledBack)
+                | (RollingBack, Failed)
+        )
+    }
+
+    /// A terminal job never runs again. `Failed` is not terminal because
+    /// the engine may still roll it back.
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            JobState::Succeeded | JobState::RolledBack | JobState::Cancelled
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: JobId,
+    pub kind: JobKind,
+    pub state: JobState,
+    pub attempts: u32,
+}
+
+impl Job {
+    pub fn new(id: JobId, kind: JobKind) -> Self {
+        Self {
+            id,
+            kind,
+            state: JobState::Queued,
+            attempts: 0,
+        }
+    }
+
+    pub fn transition(&mut self, next: JobState) -> Result<(), CoreError> {
+        if !self.state.can_transition_to(next) {
+            return Err(CoreError::InvalidTransition {
+                from: self.state,
+                to: next,
+            });
+        }
+        if next == JobState::Running {
+            self.attempts = self.attempts.saturating_add(1);
+        }
+        self.state = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job() -> Job {
+        Job::new(
+            JobId(1),
+            JobKind::Deploy {
+                app: AppSlug::parse("blog").unwrap(),
+            },
+        )
+    }
+
+    #[test]
+    fn happy_path() {
+        let mut j = job();
+        j.transition(JobState::Running).unwrap();
+        j.transition(JobState::Succeeded).unwrap();
+        assert_eq!(j.attempts, 1);
+        assert!(j.state.is_terminal());
+    }
+
+    #[test]
+    fn failed_job_can_roll_back() {
+        let mut j = job();
+        j.transition(JobState::Running).unwrap();
+        j.transition(JobState::Failed).unwrap();
+        j.transition(JobState::RollingBack).unwrap();
+        j.transition(JobState::RolledBack).unwrap();
+    }
+
+    #[test]
+    fn rejects_impossible_transition() {
+        let mut j = job();
+        let err = j.transition(JobState::Succeeded).unwrap_err();
+        assert!(matches!(err, CoreError::InvalidTransition { .. }));
+        assert_eq!(j.state, JobState::Queued);
+    }
+}

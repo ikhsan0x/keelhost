@@ -1,0 +1,18 @@
+[package]
+name = "kh-api"
+description = "Axum routes, auth, sessions and OpenAPI. The only crate that serves HTTP."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+kh-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[lints]
+workspace = true

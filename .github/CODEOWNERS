@@ -1,0 +1,9 @@
+# Changes to the root helper, its protocol and the policy engine need a
+# security review. Team names assume the `keelhost` GitHub org.
+*                         @keelhost/maintainers
+/bins/keelhost-helper/    @keelhost/security
+/crates/kh-protocol/      @keelhost/security
+/crates/kh-policy/        @keelhost/security
+/packaging/               @keelhost/security
+/tests/security/          @keelhost/security
+/deny.toml                @keelhost/security
