@@ -24,6 +24,7 @@ path = "security/helper_security.rs"
 
 [dependencies]
 keelhost-helper = { path = "../bins/keelhost-helper" }
+kh-deploy = { path = "../crates/kh-deploy" }
 kh-protocol.workspace = true
 rustix.workspace = true
 serde_json.workspace = true

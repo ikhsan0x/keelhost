@@ -260,6 +260,15 @@ impl Harness {
         self.call_raw(&encode_frame(req).unwrap())
     }
 
+    /// Like [`Harness::call`], for operations that may take longer than
+    /// the usual five seconds, such as real builds.
+    pub fn call_with_timeout(&self, req: &Request, timeout: Duration) -> Option<Response> {
+        let mut s = self.connect();
+        s.set_read_timeout(Some(timeout)).unwrap();
+        s.write_all(&encode_frame(req).unwrap()).ok()?;
+        read_response(&mut s)
+    }
+
     /// Sends raw bytes (for malformed-input tests).
     pub fn call_raw(&self, bytes: &[u8]) -> Option<Response> {
         let mut s = self.connect();
