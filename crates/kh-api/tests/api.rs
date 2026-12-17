@@ -175,7 +175,12 @@ fn set_cookie(r: &Reply) -> Option<String> {
 }
 
 fn app_body() -> Value {
-    json!({"slug": "blog", "image": "ghcr.io/acme/blog:1.0", "internal_port": 8080, "domains": ["blog.example.com"]})
+    json!({
+        "slug": "blog",
+        "source": {"kind": "oci_image", "image": "ghcr.io/acme/blog:1.0"},
+        "internal_port": 8080,
+        "domains": ["blog.example.com"]
+    })
 }
 
 #[tokio::test]
@@ -484,6 +489,7 @@ async fn openapi_lists_every_route() {
     for p in [
         "/api/auth/login",
         "/api/apps/{slug}/deploy",
+        "/api/apps/{slug}/deployments/{id}/build-log",
         "/api/settings/cloudflare",
         "/api/jobs/{id}",
     ] {
@@ -705,4 +711,104 @@ async fn alert_webhook_is_validated_sealed_and_never_shown() {
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     let r = h.call("GET", "/api/settings", None).await;
     assert_eq!(r.body["alerts_webhook_configured"], false);
+}
+
+#[tokio::test]
+async fn git_and_static_sources_are_checked() {
+    let mut h = Harness::new("http://127.0.0.1:9");
+    h.setup().await;
+
+    let git = json!({
+        "slug": "api",
+        "source": {"kind": "git_dockerfile", "url": "https://github.com/acme/api.git", "branch": "main"},
+        "internal_port": 3000,
+        "domains": ["api.example.com"]
+    });
+    let r = h.call("POST", "/api/apps", Some(git)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["source"]["kind"], "git_dockerfile");
+    assert_eq!(r.body["source"]["dockerfile"], "Dockerfile");
+    assert_eq!(r.body["internal_port"], 3000);
+
+    // Static sites always listen on 8080, whatever the request says.
+    let site = json!({
+        "slug": "docs",
+        "source": {"kind": "static_site", "url": "https://codeberg.org/acme/docs", "branch": "pages"},
+        "internal_port": 80,
+        "domains": ["docs.example.com"]
+    });
+    let r = h.call("POST", "/api/apps", Some(site)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["internal_port"], 8080);
+
+    let bad_sources = [
+        json!({"kind": "git_dockerfile", "url": "http://github.com/acme/api", "branch": "main"}),
+        json!({"kind": "git_dockerfile", "url": "https://user:pw@github.com/acme/api", "branch": "main"}),
+        json!({"kind": "git_dockerfile", "url": "ssh://git@github.com/acme/api", "branch": "main"}),
+        json!({"kind": "git_dockerfile", "url": "https://127.0.0.1/acme/api", "branch": "main"}),
+        json!({"kind": "git_dockerfile", "url": "https://github.com/acme/api", "branch": "--upload-pack=x"}),
+        json!({"kind": "git_dockerfile", "url": "https://github.com/acme/api", "branch": "main", "dockerfile": "../Dockerfile"}),
+        json!({"kind": "git_dockerfile", "url": "https://github.com/acme/api", "branch": "main", "dockerfile": "/etc/passwd"}),
+        json!({"kind": "static_site", "url": "file:///etc", "branch": "main"}),
+        json!({"kind": "oci_image", "image": "keelhost.invalid/other:b1"}),
+    ];
+    for (i, source) in bad_sources.into_iter().enumerate() {
+        let body = json!({
+            "slug": format!("bad{i}"),
+            "source": source,
+            "internal_port": 3000,
+            "domains": [format!("bad{i}.example.com")]
+        });
+        let r = h.call("POST", "/api/apps", Some(body)).await;
+        assert!(
+            r.status == StatusCode::BAD_REQUEST || r.status == StatusCode::UNPROCESSABLE_ENTITY,
+            "case {i}: {:?} {:?}",
+            r.status,
+            r.body
+        );
+        assert!(
+            h.store.app(&format!("bad{i}")).unwrap().is_none(),
+            "case {i}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn build_logs_are_scoped_to_their_app() {
+    let mut h = Harness::new("http://127.0.0.1:9");
+    h.setup().await;
+    let r = h.call("POST", "/api/apps", Some(app_body())).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let mut other = app_body();
+    other["slug"] = json!("other");
+    other["domains"] = json!(["other.example.com"]);
+    let r = h.call("POST", "/api/apps", Some(other)).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+
+    let id = h.store.create_deployment("blog", h.now()).unwrap();
+    h.store.start_build(id, &"a".repeat(40)).unwrap();
+    h.store.set_build_log(id, "Step 1/2 : FROM alpine").unwrap();
+    let plain = h.store.create_deployment("blog", h.now()).unwrap();
+
+    let r = h
+        .call(
+            "GET",
+            &format!("/api/apps/blog/deployments/{id}/build-log"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["log"], "Step 1/2 : FROM alpine");
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(r.body["deployments"][1]["source_commit"], "a".repeat(40));
+    assert_eq!(r.body["deployments"][1]["state"], "building");
+
+    for uri in [
+        format!("/api/apps/other/deployments/{id}/build-log"),
+        format!("/api/apps/blog/deployments/{plain}/build-log"),
+        "/api/apps/blog/deployments/999/build-log".to_owned(),
+    ] {
+        let r = h.call("GET", &uri, None).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{uri}");
+    }
 }

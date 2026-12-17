@@ -258,6 +258,56 @@
         }
       }
     },
+    "/api/apps/{slug}/deployments/{id}/build-log": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "build_log",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Deployment id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildLog"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such deployment, or it was not built here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{slug}/env/{name}": {
       "put": {
         "tags": [
@@ -1324,7 +1374,7 @@
         "type": "object",
         "required": [
           "slug",
-          "image",
+          "source",
           "internal_port",
           "domains",
           "limits"
@@ -1335,9 +1385,6 @@
             "items": {
               "type": "string"
             }
-          },
-          "image": {
-            "type": "string"
           },
           "internal_port": {
             "type": "integer",
@@ -1359,6 +1406,9 @@
           },
           "slug": {
             "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceBody"
           }
         }
       },
@@ -1437,6 +1487,18 @@
           }
         }
       },
+      "BuildLog": {
+        "type": "object",
+        "required": [
+          "log"
+        ],
+        "properties": {
+          "log": {
+            "type": "string",
+            "description": "The last lines of the build output, as the image builder printed them."
+          }
+        }
+      },
       "CloudflareToken": {
         "type": "object",
         "required": [
@@ -1454,8 +1516,7 @@
         "type": "object",
         "required": [
           "slug",
-          "image",
-          "internal_port",
+          "source",
           "domains"
         ],
         "properties": {
@@ -1465,14 +1526,13 @@
               "type": "string"
             }
           },
-          "image": {
-            "type": "string",
-            "description": "OCI image, e.g. `ghcr.io/acme/web:1.4` or pinned by `@sha256:...`."
-          },
           "internal_port": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "Port the app listens on inside its container.",
+            "description": "Port the app listens on inside its container. Static sites always\nuse 8080, so this is ignored for them.",
             "minimum": 0
           },
           "limits": {
@@ -1488,6 +1548,9 @@
           "slug": {
             "type": "string",
             "description": "Lowercase letters, digits and single dashes; 1 to 32 characters."
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceBody"
           }
         },
         "additionalProperties": false
@@ -1527,9 +1590,16 @@
               "null"
             ]
           },
+          "source_commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Git commit that was built, for Git sources."
+          },
           "state": {
             "type": "string",
-            "description": "pending, starting, live, failed or rolled_back."
+            "description": "pending, building, starting, live, failed or rolled_back."
           }
         }
       },
@@ -1954,6 +2024,80 @@
             "description": "True until the first account exists."
           }
         }
+      },
+      "SourceBody": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A pre-built image, e.g. `ghcr.io/acme/web:1.4` or pinned by `@sha256:...`.",
+            "required": [
+              "image",
+              "kind"
+            ],
+            "properties": {
+              "image": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "oci_image"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A public Git repository (https) built from its Dockerfile.",
+            "required": [
+              "url",
+              "branch",
+              "kind"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "dockerfile": {
+                "type": "string",
+                "description": "Path of the Dockerfile inside the repository."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "git_dockerfile"
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A public Git repository whose files are served as a static site.",
+            "required": [
+              "url",
+              "branch",
+              "kind"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "static_site"
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "Where an app's code comes from."
       },
       "StepUp": {
         "type": "object",
