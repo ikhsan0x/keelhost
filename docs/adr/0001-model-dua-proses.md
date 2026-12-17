@@ -1,49 +1,49 @@
-# ADR-0001: Model dua proses — panel non-root + helper root
+# ADR-0001: Two-process model — non-root panel + root helper
 
 - Status: proposed
-- Tanggal: 2026-12-17
-- Pengambil keputusan: Kevin
+- Date: 2026-12-17
+- Decision maker: Kevin
 
-## Konteks
+## Context
 
-Blueprint v1 memakai tiga biner terpisah di satu node (control plane, agent
-lokal, helper). Itu menambah IPC, packaging dan permukaan bug, padahal target
-utamanya VPS 1 GB dengan satu node.
+Blueprint v1 used three separate binaries on one node (control plane, local
+agent, helper). That adds IPC, packaging and bug surface, while the main
+target is a 1 GB VPS with a single node.
 
-## Opsi
+## Options
 
-1. **Tiga proses** (v1): `keelhost` + `keelhost-agent` lokal + `keelhost-helper`.
-2. **Dua proses** (v2): `keelhost` (control plane + agent lokal, non-root) dan
-   `keelhost-helper` (root, minimal). `keelhost-agent` hanya dijalankan di
-   node remote (P2).
-3. **Satu proses root**: paling sederhana, tetapi seluruh panel (HTTP, auth,
-   AI) berjalan sebagai root.
+1. **Three processes** (v1): `keelhost` + local `keelhost-agent` + `keelhost-helper`.
+2. **Two processes** (v2): `keelhost` (control plane + local agent, non-root) and
+   `keelhost-helper` (root, minimal). `keelhost-agent` runs only on remote
+   nodes (P2).
+3. **One root process**: the simplest, but the whole panel (HTTP, auth,
+   AI) runs as root.
 
-## Rekomendasi
+## Recommendation
 
-Opsi 2 (rekomendasi blueprint v2).
+Option 2 (the blueprint v2 recommendation).
 
-- `keelhost` berjalan sebagai user `keelhost`, tanpa capability, dengan
-  sandbox systemd ketat. Ia tidak pernah membuka Docker socket atau Caddy
-  admin API.
-- `keelhost-helper` berjalan sebagai root, hanya menerima operasi bertipe
-  dari allowlist (maks. ~25 di MVP) lewat `/run/keelhost/helper.sock`,
-  mengecek peer dengan `SO_PEERCRED`, dan menegakkan invariannya sendiri
-  tanpa memercayai panel.
-- Batas ini ditegakkan oleh `cargo xtask lint-arch`: helper hanya boleh
-  bergantung pada `kh-protocol`.
+- `keelhost` runs as the `keelhost` user, with no capabilities, under a strict
+  systemd sandbox. It never opens the Docker socket or the Caddy admin API.
+- `keelhost-helper` runs as root, accepts only typed operations from an
+  allowlist (max. ~25 in the MVP) over `/run/keelhost/helper.sock`, checks
+  the peer with `SO_PEERCRED`, and enforces its own invariants without
+  trusting the panel.
+- This boundary is enforced by `cargo xtask lint-arch`: the helper may only
+  depend on `kh-protocol`.
 
-## Keputusan
+## Decision
 
-(Diisi saat status menjadi `accepted`.)
+(Filled in when the status becomes `accepted`.)
 
-## Konsekuensi
+## Consequences
 
-- (+) Panel yang dibobol tidak otomatis memberi root; ia hanya bisa meminta
-  operasi yang lolos invarian helper.
-- (+) Satu jalur IPC untuk diaudit dan di-fuzz.
-- (−) Setiap kemampuan baru butuh operasi helper baru + invarian + tes.
-- (−) Multi-node (P2) menambah `keelhost-agent` dengan mTLS; helper yang sama
-  dipakai di node remote.
-- Operasi destruktif (hapus app/volume, restore, ubah firewall) nantinya wajib
-  membawa assertion passkey atas hash operasi yang diverifikasi helper sendiri.
+- (+) A compromised panel does not automatically yield root; it can only
+  request operations that pass the helper's invariants.
+- (+) A single IPC path to audit and fuzz.
+- (−) Every new capability needs a new helper operation + invariant + tests.
+- (−) Multi-node (P2) adds `keelhost-agent` with mTLS; the same helper is
+  used on remote nodes.
+- Destructive operations (deleting an app/volume, restore, firewall changes)
+  will later have to carry a passkey assertion over the operation hash, which
+  the helper verifies itself.
