@@ -31,7 +31,8 @@ pub struct Seen {
 }
 
 /// In-memory stand-in for Caddy's admin API, covering only the endpoints
-/// the helper uses: GET/POST the routes array, GET/PATCH /id/<id>.
+/// the helper uses: GET/POST the routes array, PUT routes/<index>,
+/// GET/PATCH/DELETE /id/<id>.
 #[derive(Debug, Clone)]
 pub struct FakeCaddy {
     pub routes: Arc<Mutex<Vec<Value>>>,
@@ -98,6 +99,16 @@ impl FakeCaddy {
             ("POST", p) if p == routes_path => {
                 routes.push(serde_json::from_str(body).unwrap());
                 (200, String::new())
+            }
+            // Caddy inserts into an array on PUT .../routes/<index>.
+            ("PUT", p) if p.starts_with(&format!("{routes_path}/")) => {
+                match p[routes_path.len() + 1..].parse::<usize>() {
+                    Ok(i) if i <= routes.len() => {
+                        routes.insert(i, serde_json::from_str(body).unwrap());
+                        (200, String::new())
+                    }
+                    _ => (400, json!({"error": "invalid array index"}).to_string()),
+                }
             }
             ("GET", p) if p.starts_with("/id/") => match find(&routes, &p[4..]) {
                 Some(i) => (200, routes[i].to_string()),

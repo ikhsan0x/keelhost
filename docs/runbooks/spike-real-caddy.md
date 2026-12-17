@@ -18,7 +18,7 @@ It was run once on 2026-12-17; the results are in the last section.
    in Python:
    ```python
    import json, socket, struct
-   req = {"version":1,"id":1,"op":{"name":"caddy.apply_route","args":{
+   req = {"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{
      "app":"demo","hosts":["demo.example.com"],"upstream":{"kind":"loopback","port":3000}}}}
    body = json.dumps(req).encode()
    s = socket.socket(socket.AF_UNIX); s.connect("/run/keelhost/helper.sock")
@@ -26,6 +26,9 @@ It was run once on 2026-12-17; the results are in the last section.
    n = struct.unpack(">I", s.recv(4))[0]; print(s.recv(n).decode())
    ```
 5. Verify: `curl --unix-socket /run/caddy/admin.sock -H 'Host: localhost' http://localhost/id/kh-route-demo`
+   and `.../config/apps/http/servers/keelhost/routes`: `kh-route-demo` comes
+   first and `keelhost-fallback` last. A request for a hostname with no app
+   route (`curl -k -H 'Host: other.example' https://127.0.0.1/`) gets 404.
 6. Negative tests: run step 4 as another user → the connection is closed with
    no answer; from inside a container, `/run/keelhost` is not visible.
 
@@ -33,6 +36,10 @@ It was run once on 2026-12-17; the results are in the last section.
 
 The output of steps 4–6, the Caddy version, and whether the `Host: localhost`
 header is accepted.
+
+The 2026-12-17 run used protocol version 1 and an empty routes array; the
+fallback route and front insertion (`PUT …/routes/0`) added in phase 2 have
+not yet been run against real Caddy.
 
 ## Results 2026-12-17 (Caddy v2.11.9, official linux_amd64 release, SHA-512 checksum matched)
 

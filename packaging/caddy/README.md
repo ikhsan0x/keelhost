@@ -6,8 +6,10 @@
   `/run/keelhost`). Caddy
   runs as the unprivileged `caddy` user, so only Caddy itself and root (the
   helper) can open the socket; the `keelhost` panel user, other local users
-  and containers cannot change routing. The `keelhost` server starts with an empty `routes` array;
-  `keelhost-helper` adds one route per app with id `kh-route-<app>`.
+  and containers cannot change routing. The `keelhost` server starts with one catch-all route,
+  `keelhost-fallback`, that answers 404 for any hostname without an app
+  route. `keelhost-helper` inserts one route per app with id
+  `kh-route-<app>` in front of it, so the fallback always stays last.
 - `caddy-keelhost.conf`: systemd drop-in for `caddy.service` that creates
   `/run/caddy` and starts Caddy from the bootstrap config, resuming the last
   config the helper applied.
