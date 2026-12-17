@@ -2,7 +2,7 @@
 
 Tes otomatis (`cargo test -p keelhost-tests`) memakai Caddy tiruan di proses
 yang sama. Runbook ini menjalankan alur yang sama melawan Caddy sungguhan.
-Belum dijalankan di fase 0.
+Dijalankan sekali pada 2026-12-17; hasilnya di bagian akhir.
 
 ## Langkah (Linux, sebagai root, mesin uji)
 
@@ -32,3 +32,26 @@ Belum dijalankan di fase 0.
 ## Yang dicatat
 
 Output langkah 4–6, versi Caddy, dan apakah header `Host: localhost` diterima.
+
+## Hasil 2026-12-17 (Caddy v2.11.9, rilis resmi linux_amd64, checksum SHA-512 cocok)
+
+Dijalankan di mesin uji cloud sebagai root, dengan salinan `bootstrap.json` yang
+listen di `:18080` dan `automatic_https` dimatikan. `bootstrap.json` asli lolos
+`caddy validate`.
+
+- Sufiks `|0600` didukung: socket admin `600 root:root`.
+- Socket helper `660 root:<grup>`; user uji yang ada di allowlist bisa `helper.ping`.
+- `caddy.apply_route` pertama: `created`; diulang: `replaced`; hanya 1 route di Caddy.
+- `GET /id/kh-route-demo` sama persis dengan yang dikirim; header `Host: localhost` diterima.
+- Trafik `Host: demo.example.com` ke `:18080` diteruskan ke backend `127.0.0.1:3000`.
+- App kedua dengan upstream `app_container` dibuat sebagai route terpisah.
+- Negatif:
+  - user di luar grup: tidak bisa membuka socket (EACCES);
+  - user di grup tapi bukan di allowlist: koneksi ditutup tanpa jawaban, tercatat di log helper;
+  - user uji langsung ke socket admin Caddy: gagal terhubung;
+  - app lain mencoba memakai host yang sama: `conflict`;
+  - upstream ke port 2019: `invariant_violation`.
+
+Temuan untuk diputuskan: host yang tidak cocok dengan route mana pun dijawab
+Caddy dengan `200` kosong. Sebaiknya bootstrap punya route penutup yang
+menjawab `404` (atau `421`) supaya domain liar tidak terlihat seperti app.
