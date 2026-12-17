@@ -31,6 +31,7 @@
 		<a href="/">Apps</a>
 		<a href="/alerts">Alerts</a>
 		<a href="/audit">Audit log</a>
+		<a href="/backups">Backups</a>
 		<a href="/settings">Settings</a>
 		<span class="spacer"></span>
 		<span>{session.me.username}</span>

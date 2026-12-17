@@ -10,6 +10,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use kh_api::{ApiConfig, AppState, COOKIE_NAME};
+use kh_deploy::backup::{BackupError, Backups, BoxFuture, Repo, ResticCommand, ResticRunner};
 use kh_secrets::{MasterKey, Token, TotpSecret};
 use kh_store::{MetricsDb, Store};
 use serde_json::{Value, json};
@@ -31,6 +32,8 @@ struct Harness {
     jobs: Arc<Notify>,
     cookie: Option<String>,
     totp: Option<TotpSecret>,
+    /// Holds the backup staging directory while backups are on.
+    _staging: Option<tempfile::TempDir>,
 }
 
 struct Reply {
@@ -41,6 +44,14 @@ struct Reply {
 
 impl Harness {
     fn new(cloudflare_api: &str) -> Self {
+        Self::build(cloudflare_api, None)
+    }
+
+    fn with_backups(runner: Arc<dyn ResticRunner>) -> Self {
+        Self::build("http://127.0.0.1:9", Some(runner))
+    }
+
+    fn build(cloudflare_api: &str, runner: Option<Arc<dyn ResticRunner>>) -> Self {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let time = Arc::new(AtomicI64::new(START));
         let t = time.clone();
@@ -50,14 +61,29 @@ impl Harness {
             cloudflare_api: cloudflare_api.to_owned(),
         };
         let metrics = Arc::new(MetricsDb::open_in_memory().unwrap());
-        let state = AppState::new(
+        let key = Arc::new(MasterKey::generate().unwrap());
+        let clock: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(move || t.load(Ordering::SeqCst));
+        let mut state = AppState::new(
             store.clone(),
             metrics.clone(),
-            Arc::new(MasterKey::generate().unwrap()),
-            Arc::new(move || t.load(Ordering::SeqCst)),
+            key.clone(),
+            clock.clone(),
             jobs.clone(),
             config,
         );
+        let mut staging = None;
+        if let Some(runner) = runner {
+            let dir = tempfile::tempdir().unwrap();
+            let backups = Backups::new(
+                store.clone(),
+                key,
+                runner,
+                dir.path().join("backup-staging"),
+                clock,
+            );
+            state = state.with_backups(backups);
+            staging = Some(dir);
+        }
         Self {
             app: kh_api::router(state),
             store,
@@ -66,6 +92,7 @@ impl Harness {
             jobs,
             cookie: None,
             totp: None,
+            _staging: staging,
         }
     }
 
@@ -492,8 +519,20 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/deployments/{id}/build-log",
         "/api/settings/cloudflare",
         "/api/jobs/{id}",
+        "/api/backups",
+        "/api/backups/target",
+        "/api/backups/run",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
+    }
+    // The web client names its calls by operationId, so they must differ.
+    let mut ids = std::collections::BTreeSet::new();
+    for item in paths.values() {
+        for op in item.as_object().unwrap().values() {
+            if let Some(id) = op.get("operationId").and_then(Value::as_str) {
+                assert!(ids.insert(id.to_owned()), "operationId {id} is used twice");
+            }
+        }
     }
 }
 
@@ -811,4 +850,211 @@ async fn build_logs_are_scoped_to_their_app() {
         let r = h.call("GET", &uri, None).await;
         assert_eq!(r.status, StatusCode::NOT_FOUND, "{uri}");
     }
+}
+
+const SNAP: &str = "6ed96590c45c95c2df16716e3b04b3af9e7b5d89d1490715eae39db3422920b5";
+const REPO_PASSWORD: &str = "a long repository passphrase";
+const S3_SECRET: &str = "S3cr3t-Access-Key-Value";
+
+/// A restic stand-in that never touches the network. It refuses
+/// `wrong_password` and remembers whether the repository exists.
+#[derive(Default)]
+struct FakeRestic {
+    initialised: std::sync::Mutex<bool>,
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl ResticRunner for FakeRestic {
+    fn run<'a>(
+        &'a self,
+        repo: &'a Repo,
+        cmd: &'a ResticCommand,
+    ) -> BoxFuture<'a, Result<String, BackupError>> {
+        Box::pin(async move {
+            let debug = format!("{repo:?}");
+            assert!(!debug.contains(S3_SECRET) && !debug.contains(REPO_PASSWORD));
+            let name = match cmd {
+                ResticCommand::Init => "init",
+                ResticCommand::CheckAccess => "check",
+                ResticCommand::Backup { .. } => "backup",
+                ResticCommand::Snapshots => "snapshots",
+                ResticCommand::Forget(_) => "forget",
+                ResticCommand::Restore { .. } => "restore",
+            };
+            self.calls.lock().unwrap().push(name.to_owned());
+            match cmd {
+                ResticCommand::Init => {
+                    let mut init = self.initialised.lock().unwrap();
+                    if *init {
+                        return Err(BackupError::RepositoryExists);
+                    }
+                    *init = true;
+                    Ok(String::new())
+                }
+                ResticCommand::Backup { .. } => Ok(format!(
+                    "{{\"message_type\":\"summary\",\"files_new\":3,\"data_added\":710,\"total_files_processed\":3,\"snapshot_id\":\"{SNAP}\"}}\n"
+                )),
+                ResticCommand::Snapshots => Ok(format!(
+                    "[{{\"id\":\"{SNAP}\",\"time\":\"2027-01-15T08:00:00Z\",\"paths\":[\"/x/panel\"]}}]"
+                )),
+                _ => Ok(String::new()),
+            }
+        })
+    }
+}
+
+fn target_body() -> Value {
+    json!({
+        "endpoint": "https://abc123.r2.cloudflarestorage.com",
+        "bucket": "kh-backups",
+        "prefix": "vps-1",
+        "region": "auto",
+        "access_key_id": "AKIAEXAMPLE",
+        "secret_access_key": S3_SECRET,
+        "password": REPO_PASSWORD,
+    })
+}
+
+#[tokio::test]
+async fn backups_need_a_target_and_never_show_secrets() {
+    let runner = Arc::new(FakeRestic::default());
+    let mut h = Harness::with_backups(runner.clone());
+    h.setup().await;
+
+    let r = h.call("GET", "/api/backups", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["target"], Value::Null);
+    assert_eq!(r.body["schedule"]["enabled"], false);
+    let r = h.call("POST", "/api/backups/run", None).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+
+    // Bad input is refused before restic runs.
+    let mut weak = target_body();
+    weak["password"] = json!("short");
+    let r = h.call("PUT", "/api/backups/target", Some(weak)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    let mut private = target_body();
+    private["endpoint"] = json!("https://10.0.0.5");
+    let r = h.call("PUT", "/api/backups/target", Some(private)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    assert!(runner.calls.lock().unwrap().is_empty());
+
+    // Setting the target needs a recent second factor.
+    h.advance(10 * 60);
+    let r = h
+        .call("PUT", "/api/backups/target", Some(target_body()))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let code = h.code();
+    h.call("POST", "/api/auth/step-up", Some(json!({"code": code})))
+        .await;
+    let r = h
+        .call("PUT", "/api/backups/target", Some(target_body()))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["repository"], "created");
+    // Pointing at the same repository again opens it.
+    let r = h
+        .call("PUT", "/api/backups/target", Some(target_body()))
+        .await;
+    assert_eq!(r.body["repository"], "existing", "{:?}", r.body);
+
+    let r = h.call("GET", "/api/backups", None).await;
+    assert_eq!(r.body["target"]["bucket"], "kh-backups");
+    assert_eq!(r.body["target"]["access_key_id"], "AKIAEXAMPLE");
+    for path in ["/api/backups", "/api/audit?action=backup."] {
+        let text = h.call("GET", path, None).await.body.to_string();
+        assert!(!text.contains(S3_SECRET), "{path}");
+        assert!(!text.contains(REPO_PASSWORD), "{path}");
+    }
+    for name in ["secret_access_key", "password"] {
+        let sealed = h.store.secret("backup", name).unwrap().unwrap();
+        assert!(!sealed.windows(8).any(|w| w == &S3_SECRET.as_bytes()[..8]));
+        assert!(
+            !sealed
+                .windows(8)
+                .any(|w| w == &REPO_PASSWORD.as_bytes()[..8])
+        );
+    }
+
+    // Schedule and retention.
+    let r = h
+        .call(
+            "PUT",
+            "/api/backups/schedule",
+            Some(json!({"enabled": true, "keep_daily": 7, "keep_weekly": 4, "keep_monthly": 0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    let r = h
+        .call(
+            "PUT",
+            "/api/backups/schedule",
+            Some(json!({"enabled": true, "keep_daily": 0, "keep_weekly": 0, "keep_monthly": 0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+
+    // A manual run is recorded, then shows up in the overview.
+    let r = h.call("POST", "/api/backups/run", None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    let id = r.body["run_id"].as_i64().unwrap();
+    let mut state = Value::Null;
+    for _ in 0..200 {
+        let r = h.call("GET", "/api/backups", None).await;
+        state = r.body["runs"][0]["state"].clone();
+        if state != "running" && r.body["running"] == false {
+            assert_eq!(r.body["runs"][0]["id"], id);
+            assert_eq!(r.body["runs"][0]["snapshot_id"], SNAP);
+            assert!(r.body["last_success_at"].is_i64());
+            assert_eq!(r.body["schedule"]["keep_daily"], 7);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(state, "succeeded");
+    let calls = runner.calls.lock().unwrap().clone();
+    assert!(
+        calls.ends_with(&["backup".to_owned(), "forget".to_owned()]),
+        "{calls:?}"
+    );
+
+    let r = h.call("GET", "/api/backups/snapshots", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body[0]["id"], SNAP);
+
+    let audit = h
+        .call("GET", "/api/audit?action=backup.", None)
+        .await
+        .body
+        .to_string();
+    for action in [
+        "backup.target.set",
+        "backup.schedule",
+        "backup.run",
+        "backup.succeeded",
+    ] {
+        assert!(audit.contains(action), "{action} missing: {audit}");
+    }
+
+    // Forgetting the target needs a recent second factor too.
+    h.advance(10 * 60);
+    let r = h.call("DELETE", "/api/backups/target", None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let code = h.code();
+    h.call("POST", "/api/auth/step-up", Some(json!({"code": code})))
+        .await;
+    let r = h.call("DELETE", "/api/backups/target", None).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    let r = h.call("GET", "/api/backups", None).await;
+    assert_eq!(r.body["target"], Value::Null);
+    assert!(h.store.secret("backup", "password").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn backup_routes_without_the_service_fail_cleanly() {
+    let mut h = Harness::new("http://127.0.0.1:9");
+    h.setup().await;
+    let r = h.call("GET", "/api/backups", None).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{:?}", r.body);
 }
