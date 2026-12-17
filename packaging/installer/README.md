@@ -8,7 +8,7 @@ What it does, in order:
 1. Preflight: root, OS version, at least 1 GB RAM and 5 GB free on `/var`,
    `systemd-creds`, ports 80/443 free, a complete release bundle. It asks
    before going on if Docker already has containers (userns-remap hides them).
-2. Installs `docker.io` and `iptables` from the distribution.
+2. Installs `docker.io`, `iptables`, `git` and `restic` from the distribution.
 3. Creates the `keelhost` and `caddy` system users.
 4. Installs the binaries to `/usr/lib/keelhost/`, the web UI to
    `/usr/share/keelhost/web/`, `keel` to `/usr/bin/keel`, Caddy to

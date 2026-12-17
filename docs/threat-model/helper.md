@@ -36,6 +36,10 @@ app container ──(no access to /run/keelhost, not mounted)
 | Dockerfile fetches from the host network (ADD URL, variable base images) | Panel lint refuses `ADD` from URLs, `$` in `ADD`/`FROM`/`--from`, `ONBUILD`, odd escape directives | Done + tests. Residual: `ONBUILD` in a base image, and the base-image pull itself, run on the daemon's host network |
 | Build output leaks secrets | No env values or build args reach the build; the log is stored per deployment and only shown in the panel, never sent to the AI | By design |
 | A long build blocks other helper operations | Thread per connection (at most 8), separate build lock | Done + test |
+| Backups leak secrets or the master key | Snapshots are encrypted by restic with the repository password; the S3 secret and password are sealed with the master key and never returned by the API, logged or put on the command line; staging directory 0700, key file 0600, removed after each run | Done + tests (fake restic; real restic 0.16.4 against a local S3) |
+| A compromised panel or a hostile DNS answer sends backups to an internal address | https endpoint on a public DNS name only; every resolved address must be public; restic reaches the network only through a loopback proxy that allows that one `host:port` at the checked address | Done + tests |
+| A tampered or foreign snapshot is restored | `keel restore` checks the manifest, the master key id, database integrity and that the key opens the stored repository password before `--apply`; old files are moved aside, not deleted | Done + tests (fake restic and a real restic round trip) |
+| A compromised panel deletes the backups | Not prevented: the panel holds a key that can delete. Defense is an append-only key or object lock on the bucket, described in the backups runbook | Residual risk |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Out of scope for phase 0

@@ -118,9 +118,9 @@ preflight() {
 }
 
 install_packages() {
-	log "Installing Docker and firewall tools from the distribution"
+	log "Installing Docker, firewall tools, Git and restic from the distribution"
 	run env DEBIAN_FRONTEND=noninteractive apt-get update -q
-	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates git
+	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates git restic
 }
 
 create_users() {
@@ -143,6 +143,8 @@ install_files() {
 	# Git builds: the panel clones into checkouts/ and writes build
 	# contexts to builds/, which the helper reads (--build-dir).
 	run install -d -m 0700 -o keelhost -g keelhost "$STATE/checkouts" "$STATE/builds"
+	# Backups: restic's cache and the per-run staging copy (see backups.md).
+	run install -d -m 0700 -o keelhost -g keelhost "$STATE/restic-cache" "$STATE/backup-staging"
 	run install -m 0755 "$BUNDLE/keelhost" "$BUNDLE/keelhost-helper" "$BUNDLE/keel" "$LIB/"
 	run install -m 0755 "$PKG/firewall/keelhost-firewall.sh" "$LIB/"
 	run ln -sf "$LIB/keel" /usr/bin/keel
