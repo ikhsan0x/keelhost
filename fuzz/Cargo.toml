@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.13"
 kh-protocol = { path = "../crates/kh-protocol" }
 keelhost-helper = { path = "../bins/keelhost-helper" }
+serde_json = "1.0.157"
 
 # Separate workspace: cargo-fuzz needs nightly and sanitizer flags.
 [workspace]
@@ -26,6 +27,13 @@ bench = false
 [[bin]]
 name = "caddy_http_response"
 path = "fuzz_targets/caddy_http_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "docker_responses"
+path = "fuzz_targets/docker_responses.rs"
 test = false
 doc = false
 bench = false

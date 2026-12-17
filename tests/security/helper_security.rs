@@ -6,7 +6,8 @@
 
 use keelhost_tests::{Harness, current_uid};
 use kh_protocol::{
-    AppName, ApplyRoute, ErrorCode, Hostname, Operation, Outcome, Request, Upstream,
+    AppDeployment, AppName, AppRef, ApplyRoute, EnvName, EnvValue, EnvVar, ErrorCode, Hostname,
+    ImageRef, Limits, OkDetail, Operation, Outcome, PullImage, Request, RunApp, Upstream,
 };
 use serde_json::json;
 
@@ -34,13 +35,14 @@ fn unauthorized_peer_gets_no_answer_and_caddy_is_untouched() {
     let resp = h.call(&apply(
         "blog",
         &["blog.example.com"],
-        Upstream::Loopback { port: 3000 },
+        Upstream::Loopback { port: 20001 },
     ));
     assert!(
         resp.is_none(),
         "helper must not answer an unauthorized peer"
     );
     assert!(h.caddy.requests().is_empty());
+    assert!(h.docker.requests().is_empty());
 }
 
 #[test]
@@ -72,7 +74,7 @@ fn invariant_violations_never_reach_caddy() {
         apply(
             "keelhost",
             &["a.example.com"],
-            Upstream::Loopback { port: 3000 },
+            Upstream::Loopback { port: 20001 },
         ),
         apply(
             "blog",
@@ -80,17 +82,29 @@ fn invariant_violations_never_reach_caddy() {
             Upstream::Loopback { port: 2019 },
         ),
         apply("blog", &["a.example.com"], Upstream::Loopback { port: 22 }),
+        // The panel's own port and anything outside the app port range.
+        apply(
+            "blog",
+            &["a.example.com"],
+            Upstream::Loopback { port: 8470 },
+        ),
+        apply(
+            "blog",
+            &["a.example.com"],
+            Upstream::Loopback { port: 3000 },
+        ),
         apply(
             "blog",
             &["*.example.com"],
-            Upstream::Loopback { port: 3000 },
+            Upstream::Loopback { port: 20001 },
         ),
-        apply("blog", &[], Upstream::Loopback { port: 3000 }),
+        apply("blog", &[], Upstream::Loopback { port: 20001 }),
     ] {
         let resp = h.call(&req).unwrap();
         assert_eq!(err_code(&resp), ErrorCode::InvariantViolation, "{req:?}");
     }
     assert!(h.caddy.requests().is_empty());
+    assert!(h.docker.requests().is_empty());
 }
 
 #[test]
@@ -106,7 +120,7 @@ fn cannot_steal_a_host_from_another_route() {
         .call(&apply(
             "blog",
             &["shop.example.com"],
-            Upstream::Loopback { port: 3000 },
+            Upstream::Loopback { port: 20001 },
         ))
         .unwrap();
     assert_eq!(err_code(&resp), ErrorCode::Conflict);
@@ -124,16 +138,28 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":1,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":2,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
             frame(r#"{"version":9,"id":1,"op":{"name":"helper.ping"}}"#),
             ErrorCode::UnsupportedVersion,
         ),
+        // A v1 panel talking to a v2 helper gets a clear answer.
+        (
+            frame(r#"{"version":1,"id":1,"op":{"name":"helper.ping"}}"#),
+            ErrorCode::UnsupportedVersion,
+        ),
+        // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":1,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000,"host":"0.0.0.0"}}}}"#,
+                r#"{"version":2,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+            ),
+            ErrorCode::Malformed,
+        ),
+        (
+            frame(
+                r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -145,4 +171,126 @@ fn malformed_and_foreign_requests_are_rejected() {
         assert_eq!(err_code(&resp), code);
     }
     assert!(h.caddy.requests().is_empty());
+    assert!(h.docker.requests().is_empty());
+}
+
+fn run_app(image: &str, host_port: u16) -> RunApp {
+    RunApp {
+        app: AppName::parse("blog").unwrap(),
+        deployment: 1,
+        image: ImageRef::parse(image).unwrap(),
+        container_port: 8080,
+        host_port,
+        limits: Limits {
+            memory_mib: 256,
+            cpu_millis: 500,
+            pids: 128,
+        },
+        env: vec![],
+    }
+}
+
+const PINNED: &str =
+    "nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+
+#[test]
+fn docker_invariant_violations_never_reach_docker() {
+    let h = Harness::start(None, vec![]);
+    let mut oversized = run_app(PINNED, 20001);
+    oversized.limits.memory_mib = 1 << 20;
+    let mut dup_env = run_app(PINNED, 20001);
+    let var = EnvVar {
+        name: EnvName::parse("A").unwrap(),
+        value: EnvValue::parse("1").unwrap(),
+    };
+    dup_env.env = vec![var.clone(), var];
+    let reserved = AppName::parse("keelhost").unwrap();
+    for op in [
+        // Unpinned image: the helper runs only content-addressed images.
+        Operation::DockerRunApp(run_app("nginx:1.27", 20001)),
+        // Host port outside the app range (here: the panel's port).
+        Operation::DockerRunApp(run_app(PINNED, 8470)),
+        Operation::DockerRunApp(oversized),
+        Operation::DockerRunApp(dup_env),
+        Operation::DockerEnsureNetwork(AppRef {
+            app: reserved.clone(),
+        }),
+        Operation::DockerRemoveAppContainer(AppDeployment {
+            app: reserved,
+            deployment: 1,
+        }),
+        Operation::DockerAppStatus(AppDeployment {
+            app: AppName::parse("blog").unwrap(),
+            deployment: 0,
+        }),
+    ] {
+        let resp = h.call(&Request::new(3, op.clone())).unwrap();
+        assert_eq!(err_code(&resp), ErrorCode::InvariantViolation, "{op:?}");
+    }
+    assert!(h.docker.requests().is_empty());
+}
+
+#[test]
+fn weakened_container_is_removed_and_never_started() {
+    let h = Harness::start(None, vec![]);
+    h.docker.state.lock().unwrap().tamper = Some(("CapAdd".into(), json!(["SYS_ADMIN"])));
+    let resp = h
+        .call(&Request::new(
+            4,
+            Operation::DockerRunApp(run_app(PINNED, 20001)),
+        ))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Upstream);
+    assert!(h.docker.state.lock().unwrap().containers.is_empty());
+    assert!(
+        !h.docker
+            .requests()
+            .iter()
+            .any(|r| r.path.ends_with("/start"))
+    );
+}
+
+#[test]
+fn foreign_containers_cannot_be_removed_or_inspected() {
+    let h = Harness::start(None, vec![]);
+    // A container with the derived name but without Keelhost's labels.
+    h.docker.add_foreign_container("kh-app-blog-d1");
+    let target = AppDeployment {
+        app: AppName::parse("blog").unwrap(),
+        deployment: 1,
+    };
+    for op in [
+        Operation::DockerRemoveAppContainer(target.clone()),
+        Operation::DockerAppStatus(target),
+    ] {
+        let resp = h.call(&Request::new(5, op)).unwrap();
+        assert_eq!(err_code(&resp), ErrorCode::Conflict);
+    }
+    assert!(
+        h.docker
+            .state
+            .lock()
+            .unwrap()
+            .containers
+            .contains_key("kh-app-blog-d1")
+    );
+}
+
+#[test]
+fn pull_errors_inside_the_stream_are_reported() {
+    let h = Harness::start(None, vec![]);
+    h.docker.state.lock().unwrap().pull_error = Some("manifest unknown".into());
+    let resp = h
+        .call(&Request::new(
+            6,
+            Operation::DockerPullImage(PullImage {
+                image: ImageRef::parse("nginx:1.27").unwrap(),
+            }),
+        ))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Upstream);
+    assert!(!matches!(
+        resp.outcome,
+        Outcome::Ok(OkDetail::ImagePulled { .. })
+    ));
 }

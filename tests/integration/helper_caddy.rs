@@ -62,7 +62,7 @@ fn creates_then_replaces_a_route() {
         .call(&apply(
             "blog",
             &["blog.example.com", "www.blog.example.com"],
-            Upstream::Loopback { port: 3000 },
+            Upstream::Loopback { port: 20001 },
         ))
         .unwrap();
     assert!(matches!(
@@ -76,7 +76,7 @@ fn creates_then_replaces_a_route() {
     assert_eq!(routes.len(), 1);
     assert_eq!(
         routes[0]["handle"][0]["upstreams"][0]["dial"],
-        "127.0.0.1:3000"
+        "127.0.0.1:20001"
     );
 
     // Every admin call used Host: localhost (Caddy's origin check).

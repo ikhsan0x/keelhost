@@ -15,6 +15,7 @@ use kh_protocol::{
 
 use crate::caddy::{CaddyAdmin, CaddyError};
 use crate::config::Config;
+use crate::docker::{DockerApi, DockerError};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
 
@@ -22,6 +23,7 @@ use crate::peer::{self, PeerCred};
 pub struct Server {
     config: Config,
     caddy: CaddyAdmin,
+    docker: DockerApi,
 }
 
 impl Server {
@@ -31,7 +33,16 @@ impl Server {
             &config.caddy_server,
             config.io_timeout,
         );
-        Self { config, caddy }
+        let docker = DockerApi::new(
+            &config.docker_socket,
+            config.io_timeout,
+            config.pull_timeout,
+        );
+        Self {
+            config,
+            caddy,
+            docker,
+        }
     }
 
     pub fn config(&self) -> &Config {
@@ -125,25 +136,9 @@ impl Server {
 
     /// Runs one validated request. Every path through here is logged.
     pub fn dispatch(&self, cred: &PeerCred, req: &Request) -> Response {
-        let resp = match &req.op {
-            Operation::Ping => Response::ok(req.id, OkDetail::Pong),
-            Operation::CaddyApplyRoute(args) => {
-                if let Err(v) =
-                    invariants::check_apply_route(args, self.config.allow_wildcard_hosts)
-                {
-                    Response::err(req.id, ErrorCode::InvariantViolation, v.to_string())
-                } else {
-                    match self.caddy.apply_route(args) {
-                        Ok((route_id, change)) => {
-                            Response::ok(req.id, OkDetail::RouteApplied { route_id, change })
-                        }
-                        Err(e @ CaddyError::HostConflict { .. }) => {
-                            Response::err(req.id, ErrorCode::Conflict, e.to_string())
-                        }
-                        Err(e) => Response::err(req.id, ErrorCode::Upstream, e.to_string()),
-                    }
-                }
-            }
+        let resp = match self.run(&req.op) {
+            Ok(detail) => Response::ok(req.id, detail),
+            Err((code, message)) => Response::err(req.id, code, message),
         };
         let result = match &resp.outcome {
             kh_protocol::Outcome::Ok(_) => "ok".to_owned(),
@@ -157,6 +152,91 @@ impl Server {
             req.op.name()
         ));
         resp
+    }
+
+    /// Checks the invariants for `op`, then performs it.
+    fn run(&self, op: &Operation) -> Result<OkDetail, (ErrorCode, String)> {
+        let ports = &self.config.app_port_range;
+        match op {
+            Operation::Ping => Ok(OkDetail::Pong),
+            Operation::CaddyApplyRoute(args) => {
+                invariants::check_apply_route(args, self.config.allow_wildcard_hosts, ports)
+                    .map_err(violation)?;
+                let (route_id, change) = self.caddy.apply_route(args).map_err(caddy_err)?;
+                Ok(OkDetail::RouteApplied { route_id, change })
+            }
+            Operation::CaddyRemoveRoute(args) => {
+                invariants::check_app(&args.app).map_err(violation)?;
+                let existed = self.caddy.remove_route(&args.app).map_err(caddy_err)?;
+                Ok(OkDetail::RouteRemoved { existed })
+            }
+            Operation::DockerPullImage(args) => {
+                invariants::check_pull(&args.image).map_err(violation)?;
+                let digest = self.docker.pull_image(&args.image).map_err(docker_err)?;
+                Ok(OkDetail::ImagePulled { digest })
+            }
+            Operation::DockerEnsureNetwork(args) => {
+                invariants::check_app(&args.app).map_err(violation)?;
+                let (network, created) =
+                    self.docker.ensure_network(&args.app).map_err(docker_err)?;
+                Ok(OkDetail::NetworkReady { network, created })
+            }
+            Operation::DockerRunApp(args) => {
+                invariants::check_run_app(args, ports).map_err(violation)?;
+                let (container, container_id) = self.docker.run_app(args).map_err(docker_err)?;
+                Ok(OkDetail::AppStarted {
+                    container,
+                    container_id,
+                })
+            }
+            Operation::DockerRemoveAppContainer(args) => {
+                check_app_deployment(args)?;
+                let existed = self
+                    .docker
+                    .remove_app_container(&args.app, args.deployment)
+                    .map_err(docker_err)?;
+                Ok(OkDetail::AppRemoved { existed })
+            }
+            Operation::DockerAppStatus(args) => {
+                check_app_deployment(args)?;
+                let (state, restart_count, oom_killed) = self
+                    .docker
+                    .app_status(&args.app, args.deployment)
+                    .map_err(docker_err)?;
+                Ok(OkDetail::AppStatus {
+                    state,
+                    restart_count,
+                    oom_killed,
+                })
+            }
+        }
+    }
+}
+
+type OpError = (ErrorCode, String);
+
+fn violation(v: invariants::Violation) -> OpError {
+    (ErrorCode::InvariantViolation, v.to_string())
+}
+
+fn check_app_deployment(args: &kh_protocol::AppDeployment) -> Result<(), OpError> {
+    invariants::check_app(&args.app).map_err(violation)?;
+    invariants::check_deployment(args.deployment).map_err(violation)
+}
+
+fn caddy_err(e: CaddyError) -> OpError {
+    match e {
+        CaddyError::HostConflict { .. } => (ErrorCode::Conflict, e.to_string()),
+        _ => (ErrorCode::Upstream, e.to_string()),
+    }
+}
+
+fn docker_err(e: DockerError) -> OpError {
+    match e {
+        DockerError::Conflict(_) | DockerError::NotManaged(_) => {
+            (ErrorCode::Conflict, e.to_string())
+        }
+        _ => (ErrorCode::Upstream, e.to_string()),
     }
 }
 

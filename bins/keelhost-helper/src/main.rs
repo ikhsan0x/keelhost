@@ -4,6 +4,7 @@
 //!   keelhost-helper --allow-uid <uid> [--allow-uid <uid>...]
 //!                   [--socket <path>] [--socket-gid <gid>]
 //!                   [--caddy-admin <path>] [--caddy-server <name>]
+//!                   [--docker-socket <path>] [--app-ports <first>-<last>]
 
 use std::path::PathBuf;
 
@@ -23,6 +24,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
                 .push(value()?.parse().context("--allow-uid")?),
             "--caddy-admin" => config.caddy_admin_socket = PathBuf::from(value()?),
             "--caddy-server" => config.caddy_server = value()?,
+            "--docker-socket" => config.docker_socket = PathBuf::from(value()?),
+            "--app-ports" => config.app_port_range = parse_port_range(&value()?)?,
             other => bail!("unknown argument {other:?}"),
         }
     }
@@ -30,6 +33,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
         bail!("at least one --allow-uid is required (normally the keelhost user)");
     }
     Ok(config)
+}
+
+/// Parses `20000-29999`. Ports below 1024 are refused.
+fn parse_port_range(s: &str) -> anyhow::Result<std::ops::RangeInclusive<u16>> {
+    let (a, b) = s
+        .split_once('-')
+        .context("--app-ports expects <first>-<last>")?;
+    let (a, b): (u16, u16) = (a.parse()?, b.parse()?);
+    if a < 1024 || b < a {
+        bail!("--app-ports must be an increasing range above 1023");
+    }
+    Ok(a..=b)
 }
 
 fn main() -> anyhow::Result<()> {
