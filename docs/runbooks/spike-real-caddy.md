@@ -8,11 +8,11 @@ Dijalankan sekali pada 2026-12-17; hasilnya di bagian akhir.
 
 1. Pasang Caddy v2.11.9 (paket resmi atau `packaging/caddy/build-caddy.sh`).
 2. `mkdir -p /run/keelhost && caddy run --config packaging/caddy/bootstrap.json`
-   - Cek mode socket: `stat -c '%a %U' /run/keelhost/caddy-admin.sock`
+   - Cek mode socket: `stat -c '%a %U' /run/caddy/admin.sock`
      → harus `600`. Jika sufiks `|0600` tidak didukung versi ini, catat dan
      pakai `chmod` dari helper sebagai gantinya.
 3. Build dan jalankan helper:
-   `cargo build -p keelhost-helper && sudo target/debug/keelhost-helper --socket /run/keelhost/helper.sock --allow-uid $(id -u <user-uji>) --caddy-admin /run/keelhost/caddy-admin.sock`
+   `cargo build -p keelhost-helper && sudo target/debug/keelhost-helper --socket /run/keelhost/helper.sock --allow-uid $(id -u <user-uji>) --caddy-admin /run/caddy/admin.sock`
 4. Sebagai `<user-uji>`, kirim request `caddy.apply_route` (lihat format di
    `crates/kh-protocol/src/message.rs`, tes `wire_format_is_stable`). Contoh
    dengan Python:
@@ -25,7 +25,7 @@ Dijalankan sekali pada 2026-12-17; hasilnya di bagian akhir.
    s.sendall(struct.pack(">I", len(body)) + body)
    n = struct.unpack(">I", s.recv(4))[0]; print(s.recv(n).decode())
    ```
-5. Verifikasi: `curl --unix-socket /run/keelhost/caddy-admin.sock -H 'Host: localhost' http://localhost/id/kh-route-demo`
+5. Verifikasi: `curl --unix-socket /run/caddy/admin.sock -H 'Host: localhost' http://localhost/id/kh-route-demo`
 6. Uji negatif: jalankan langkah 4 sebagai user lain → koneksi ditutup tanpa
    jawaban; dari dalam container, `/run/keelhost` tidak terlihat.
 
