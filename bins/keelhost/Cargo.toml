@@ -10,13 +10,12 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 kh-api.workspace = true
-kh-core.workspace = true
+kh-cloudflare.workspace = true
 kh-deploy.workspace = true
 kh-jobs.workspace = true
-kh-policy.workspace = true
-kh-protocol.workspace = true
+kh-secrets.workspace = true
 kh-store.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
