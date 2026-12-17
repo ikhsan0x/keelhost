@@ -37,9 +37,9 @@ It was run once on 2026-12-17; the results are in the last section.
 The output of steps 4–6, the Caddy version, and whether the `Host: localhost`
 header is accepted.
 
-The 2026-12-17 run used protocol version 1 and an empty routes array; the
-fallback route and front insertion (`PUT …/routes/0`) added in phase 2 have
-not yet been run against real Caddy.
+The first 2026-12-17 run used protocol version 1 and an empty routes array.
+The phase 2 run below covers the fallback route and front insertion
+(`PUT …/routes/0`).
 
 ## Results 2026-12-17 (Caddy v2.11.9, official linux_amd64 release, SHA-512 checksum matched)
 
@@ -63,3 +63,22 @@ listens on `:18080` and has `automatic_https` disabled. The original
 Finding to decide on: a host that matches no route is answered by Caddy with
 an empty `200`. The bootstrap should have a catch-all route that answers
 `404` (or `421`) so stray domains don't look like an app.
+
+## Results 2026-12-17, phase 2 (protocol v3, Caddy v2.11.9, official linux_amd64 release, SHA-512 checksum matched)
+
+Same setup as above: a copy of the new `bootstrap.json` on `:18080` with
+`automatic_https` disabled; the original passes `caddy validate`. Helper
+built from `feat/phase-2`, backend `python3 -m http.server` on
+`127.0.0.1:3000`.
+
+- Before any app route: `Host: demo.example.com` → `404` from `keelhost-fallback`.
+- `caddy.apply_route` for `demo`: `created`; repeated: `replaced`; `blog`: `created`.
+- Route order in Caddy: `kh-route-blog`, `kh-route-demo`, `keelhost-fallback`
+  (new routes go in front, the fallback stays last).
+- `demo.example.com` and `blog.example.com` → `200` from the backend;
+  `other.example` → `404`.
+- `caddy.remove_route` for `demo`: `existed: true`; afterwards
+  `demo.example.com` → `404` and the fallback is still last.
+- Another app claiming `blog.example.com`: `conflict`.
+
+The empty-200 finding above is fixed: unrouted hosts now get `404`.
