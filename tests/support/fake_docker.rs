@@ -119,6 +119,24 @@ impl FakeDocker {
                     .insert(name, (serde_json::from_str(body).unwrap(), false));
                 (201, json!({"Id": "c0ffee", "Warnings": []}).to_string())
             }
+            ("GET", "/containers/json") => {
+                let wants_managed = query.contains("keelhost.managed%3Dtrue");
+                let list: Vec<Value> = st
+                    .containers
+                    .iter()
+                    .filter(|(_, (create, _))| {
+                        !wants_managed || create["Labels"]["keelhost.managed"] == "true"
+                    })
+                    .map(|(name, (create, running))| {
+                        json!({
+                            "Names": [format!("/{name}")],
+                            "Labels": create["Labels"].clone(),
+                            "State": if *running { "running" } else { "created" },
+                        })
+                    })
+                    .collect();
+                (200, Value::Array(list).to_string())
+            }
             (m, r) if r.starts_with("/containers/") => {
                 let rest = &r["/containers/".len()..];
                 let (name, action) = rest.split_once('/').unwrap_or((rest, ""));
@@ -128,6 +146,7 @@ impl FakeDocker {
                 };
                 match (m, action) {
                     ("GET", "json") => (200, inspect(entry, tamper)),
+                    ("GET", "stats") => (200, fake_stats(&entry.0).to_string()),
                     ("POST", "start") => {
                         entry.1 = true;
                         (204, String::new())
@@ -145,6 +164,15 @@ impl FakeDocker {
 
     pub fn requests(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
+    }
+
+    /// Inserts a running container with the given labels, as if someone
+    /// other than the helper had created it.
+    pub fn add_labelled_container(&self, name: &str, labels: Value) {
+        self.state.lock().unwrap().containers.insert(
+            name.to_owned(),
+            (json!({"Labels": labels, "HostConfig": {}}), true),
+        );
     }
 
     /// Inserts a container the helper did not create (no Keelhost labels).
@@ -169,6 +197,18 @@ fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>) -> String {
         "RestartCount": 0
     })
     .to_string()
+}
+
+/// Stats derived from the create body, so tests can predict them.
+fn fake_stats(create: &Value) -> Value {
+    let limit = create["HostConfig"]["Memory"].as_u64().unwrap_or(0);
+    json!({
+        "cpu_stats": {"cpu_usage": {"total_usage": 2_000_000_000_u64}},
+        "memory_stats": {"usage": 30 * 1024 * 1024, "limit": limit, "stats": {"inactive_file": 10 * 1024 * 1024}},
+        "networks": {"eth0": {"rx_bytes": 1000, "tx_bytes": 2000}},
+        "blkio_stats": {"io_service_bytes_recursive": [{"op": "read", "value": 4096}]},
+        "pids_stats": {"current": 3}
+    })
 }
 
 fn msg(m: &str) -> String {
