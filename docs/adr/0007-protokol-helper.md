@@ -115,3 +115,21 @@ catch-all route `keelhost-fallback` (`static_response` 404) that must stay
 last, so a hostname without an app route gets 404 instead of an empty 200.
 The helper never addresses that route: it only reads, patches and deletes
 `kh-route-<app>` ids.
+
+## Update: protocol v4 (phase 2, Git builds)
+
+Builds from Git bump `PROTOCOL_VERSION` to 4. A v3 peer gets
+`unsupported_version`. See ADR-0010 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `docker.build_image` | `app`, `build` (1 to 999999999), `dockerfile` (relative path inside the context, no `..`), `limits` (`memory_mib` 128 to 16384, `cpu_millis`) | Opens `<build dir>/<app>/<build>.tar` with `openat2` (no symlinks), checks it is a regular file owned by an allowed panel UID with one link and at most 512 MiB, streams it to `POST /build` with a fixed query (tag `keelhost.invalid/<app>:b<build>`, Keelhost labels, `networkmode=kh-net-<app>`, memory and CPU limits, `rm`, `forcerm`, `pull`, `version=1`), reads the output stream (16 MiB cap), checks the image carries the Keelhost labels for that app and returns `keelhost.invalid/<app>@<image id>`. On failure the error message holds the last lines of output after a fixed marker. |
+
+Other changes in v4:
+
+- `docker.run_app` accepts a built image only for its own app, and after
+  creating the container checks that it runs exactly that image ID.
+- `docker.pull_image` refuses `keelhost.invalid` names.
+- The helper serves each connection on its own thread (at most 8). Builds
+  hold a build lock; every other operation holds the operations lock, so a
+  build does not block them.

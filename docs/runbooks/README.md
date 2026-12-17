@@ -6,6 +6,7 @@ Operations and spikes:
 - [spike-real-caddy.md](spike-real-caddy.md): the helper against a real Caddy.
 - [install.md](install.md): install Keelhost on a VPS with the phase 1 installer.
 - [monitoring.md](monitoring.md): what the panel samples, alert rules, the alert webhook and the audit log.
+- [git-builds.md](git-builds.md): apps built from Git, build failures and build logs.
 
 Incident runbooks (not written yet, target before beta): compromised app,
 stolen owner session, fully compromised server (move to a new VPS from a
