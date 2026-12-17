@@ -16,13 +16,13 @@
 
 <main>
 	<h1>Keelhost</h1>
-	<p>Panel hosting ringan untuk VPS kecil.</p>
+	<p>A lightweight hosting panel for small VPSes.</p>
 	{#if health}
 		<StatusBadge label={`panel ${health.version}: ${health.status}`} ok={true} />
 	{:else if failed}
-		<StatusBadge label="panel tidak terjangkau" ok={false} />
+		<StatusBadge label="panel unreachable" ok={false} />
 	{:else}
-		<StatusBadge label="memeriksa panel…" ok={null} />
+		<StatusBadge label="checking panel…" ok={null} />
 	{/if}
 </main>
 
