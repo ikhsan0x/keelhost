@@ -487,6 +487,23 @@ async fn openapi_lists_every_route() {
     }
 }
 
+/// The web client is generated from `apps/web/src/lib/api/openapi.json`.
+/// Run with `UPDATE_OPENAPI=1` to rewrite it, then `bun run gen:api`.
+#[test]
+fn committed_openapi_document_is_current() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/web/src/lib/api/openapi.json");
+    let current = kh_api::openapi().to_pretty_json().unwrap() + "\n";
+    if std::env::var_os("UPDATE_OPENAPI").is_some() {
+        std::fs::write(&path, &current).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        committed == current,
+        "apps/web/src/lib/api/openapi.json is stale: run `UPDATE_OPENAPI=1 cargo test -p kh-api --test api` and `bun run gen:api`"
+    );
+}
+
 #[tokio::test]
 async fn enqueue_wakes_the_worker() {
     let mut h = Harness::new("http://127.0.0.1:9");

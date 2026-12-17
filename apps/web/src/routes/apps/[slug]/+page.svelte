@@ -1,0 +1,112 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import { api, guarded, message, when, type Schemas } from '#lib/panel.svelte.ts';
+
+	const slug = $derived(page.params.slug ?? '');
+	let app = $state<Schemas['AppDetail'] | null>(null);
+	let error = $state('');
+	let envName = $state('');
+	let envValue = $state('');
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	async function load() {
+		const { data, error: err } = await api.GET('/api/apps/{slug}', { params: { path: { slug } } });
+		app = data ?? null;
+		if (!data) error = message(err);
+		clearTimeout(timer);
+		// Keep polling while a job for this app is queued or running.
+		if (data?.jobs.some((j) => j.state === 'queued' || j.state === 'running')) {
+			timer = setTimeout(load, 2000);
+		}
+	}
+
+	$effect(() => {
+		void load();
+		return () => clearTimeout(timer);
+	});
+
+	async function act(run: () => Promise<{ data?: unknown; error?: unknown }>) {
+		const { data, error: err } = await guarded(run);
+		error = data !== undefined ? '' : message(err);
+		await load();
+		return data !== undefined;
+	}
+
+	const path = () => ({ params: { path: { slug } } });
+
+	async function deploy() {
+		await act(() => api.POST('/api/apps/{slug}/deploy', path()));
+	}
+
+	async function setEnv(e: SubmitEvent) {
+		e.preventDefault();
+		const params = { path: { slug, name: envName } };
+		if (await act(() => api.PUT('/api/apps/{slug}/env/{name}', { params, body: { value: envValue } }))) {
+			envName = '';
+			envValue = '';
+		}
+	}
+
+	async function removeEnv(name: string) {
+		await act(() => api.DELETE('/api/apps/{slug}/env/{name}', { params: { path: { slug, name } } }));
+	}
+
+	async function remove() {
+		if (!confirm(`Delete ${slug}? Its containers and settings are removed.`)) return;
+		if (await act(() => api.DELETE('/api/apps/{slug}', path()))) await goto('/');
+	}
+</script>
+
+<svelte:head><title>{slug} · Keelhost</title></svelte:head>
+
+<h1>{slug}</h1>
+{#if error}<p class="error">{error}</p>{/if}
+
+{#if app}
+	<p>
+		<StatusBadge label={app.live ? 'live' : 'not deployed'} ok={app.live ? true : null} />
+		<code>{app.image}</code> on port {app.internal_port}
+	</p>
+	<p>{#each app.domains as d (d)}<a href={`https://${d}`} rel="noreferrer">{d}</a> {/each}</p>
+	<button onclick={deploy}>Deploy</button>
+
+	<h2>Environment</h2>
+	<p class="muted">Values are stored encrypted and never shown again. Changes apply on the next deploy.</p>
+	<ul>
+		{#each app.env as name (name)}
+			<li><code>{name}</code> <button onclick={() => removeEnv(name)}>Remove</button></li>
+		{/each}
+	</ul>
+	<form class="card" onsubmit={setEnv}>
+		<label>Name <input bind:value={envName} required /></label>
+		<label>Value <input type="password" bind:value={envValue} autocomplete="off" required /></label>
+		<button type="submit">Save</button>
+	</form>
+
+	<h2>Jobs</h2>
+	<table>
+		<thead><tr><th>Job</th><th>State</th><th>Updated</th><th>Error</th></tr></thead>
+		<tbody>
+			{#each app.jobs as job (job.id)}
+				<tr><td>{job.kind}</td><td>{job.state}</td><td>{when(job.updated_at)}</td><td>{job.last_error ?? ''}</td></tr>
+			{/each}
+		</tbody>
+	</table>
+
+	<h2>Deployments</h2>
+	<table>
+		<thead><tr><th>#</th><th>State</th><th>Image digest</th><th>Started</th></tr></thead>
+		<tbody>
+			{#each app.deployments as d (d.id)}
+				<tr>
+					<td>{d.id}</td><td>{d.state}</td><td><code>{d.image_digest ?? ''}</code></td><td>{when(d.created_at)}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+
+	<h2>Danger zone</h2>
+	<button onclick={remove}>Delete app</button>
+{/if}
