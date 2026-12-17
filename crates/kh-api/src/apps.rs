@@ -55,15 +55,97 @@ impl Limits {
     }
 }
 
+/// Where an app's code comes from.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum SourceBody {
+    /// A pre-built image, e.g. `ghcr.io/acme/web:1.4` or pinned by `@sha256:...`.
+    OciImage { image: String },
+    /// A public Git repository (https) built from its Dockerfile.
+    GitDockerfile {
+        url: String,
+        branch: String,
+        /// Path of the Dockerfile inside the repository.
+        #[serde(default = "default_dockerfile")]
+        dockerfile: String,
+    },
+    /// A public Git repository whose files are served as a static site.
+    StaticSite { url: String, branch: String },
+}
+
+fn default_dockerfile() -> String {
+    "Dockerfile".to_owned()
+}
+
+impl SourceBody {
+    /// Checks the fields and turns them into the stored form.
+    fn into_source(self) -> ApiResult<Source> {
+        let source = match self {
+            SourceBody::OciImage { image } => {
+                let image = ImageRef::parse(image.trim()).map_err(ApiError::BadRequest)?;
+                if image.is_built() {
+                    return Err(ApiError::bad("that image name is reserved for builds"));
+                }
+                Source::OciImage {
+                    reference: image.as_str().to_owned(),
+                }
+            }
+            SourceBody::GitDockerfile {
+                url,
+                branch,
+                dockerfile,
+            } => Source::GitDockerfile {
+                url: url.trim().to_owned(),
+                branch: branch.trim().to_owned(),
+                dockerfile: dockerfile.trim().to_owned(),
+            },
+            SourceBody::StaticSite { url, branch } => Source::StaticSite {
+                url: url.trim().to_owned(),
+                branch: branch.trim().to_owned(),
+            },
+        };
+        source
+            .validate()
+            .map_err(|e| ApiError::bad(e.to_string()))?;
+        Ok(source)
+    }
+
+    fn from_source(source: Source) -> Self {
+        match source {
+            Source::OciImage { reference } => SourceBody::OciImage { image: reference },
+            Source::GitDockerfile {
+                url,
+                branch,
+                dockerfile,
+            } => SourceBody::GitDockerfile {
+                url,
+                branch,
+                dockerfile,
+            },
+            Source::StaticSite { url, branch } => SourceBody::StaticSite { url, branch },
+        }
+    }
+
+    /// Short text for the audit log.
+    fn describe(&self) -> String {
+        match self {
+            SourceBody::OciImage { image } => image.clone(),
+            SourceBody::GitDockerfile { url, branch, .. }
+            | SourceBody::StaticSite { url, branch } => format!("{url}#{branch}"),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateApp {
     /// Lowercase letters, digits and single dashes; 1 to 32 characters.
     pub(crate) slug: String,
-    /// OCI image, e.g. `ghcr.io/acme/web:1.4` or pinned by `@sha256:...`.
-    pub(crate) image: String,
-    /// Port the app listens on inside its container.
-    pub(crate) internal_port: u16,
+    pub(crate) source: SourceBody,
+    /// Port the app listens on inside its container. Static sites always
+    /// use 8080, so this is ignored for them.
+    #[serde(default)]
+    pub(crate) internal_port: Option<u16>,
     pub(crate) domains: Vec<String>,
     #[serde(default)]
     pub(crate) limits: Option<Limits>,
@@ -72,9 +154,11 @@ pub(crate) struct CreateApp {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct DeploymentView {
     pub(crate) id: i64,
-    /// pending, starting, live, failed or rolled_back.
+    /// pending, building, starting, live, failed or rolled_back.
     pub(crate) state: String,
     pub(crate) image_digest: Option<String>,
+    /// Git commit that was built, for Git sources.
+    pub(crate) source_commit: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) created_at: i64,
     pub(crate) finished_at: Option<i64>,
@@ -86,6 +170,7 @@ impl From<DeploymentRow> for DeploymentView {
             id: d.id,
             state: d.state,
             image_digest: d.image_digest,
+            source_commit: d.source_commit,
             error: d.error,
             created_at: d.created_at,
             finished_at: d.finished_at,
@@ -96,7 +181,7 @@ impl From<DeploymentRow> for DeploymentView {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct AppView {
     pub(crate) slug: String,
-    pub(crate) image: String,
+    pub(crate) source: SourceBody,
     pub(crate) internal_port: u16,
     pub(crate) domains: Vec<String>,
     pub(crate) limits: Limits,
@@ -126,14 +211,12 @@ pub(crate) fn slug(raw: &str) -> ApiResult<AppSlug> {
 }
 
 fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
-    let image = match serde_json::from_str::<Source>(&row.source_json) {
-        Ok(Source::OciImage { reference }) => reference,
-        _ => String::new(),
-    };
+    let source = serde_json::from_str::<Source>(&row.source_json)
+        .map_err(|e| ApiError::Internal(format!("stored source of {}: {e}", row.slug)))?;
     let live = state.store.live_deployment(&row.slug)?.map(Into::into);
     Ok(AppView {
         slug: row.slug,
-        image,
+        source: SourceBody::from_source(source),
         internal_port: row.internal_port,
         domains: row.domains,
         limits: Limits {
@@ -194,26 +277,28 @@ pub(crate) async fn create_app(
     auth.require(RiskLevel::Low, state.now())?;
     let s = slug(&req.slug)?;
     kh_deploy::app_name(&s).map_err(|e| ApiError::bad(e.to_string()))?;
-    let image = ImageRef::parse(req.image.trim()).map_err(ApiError::BadRequest)?;
-    if req.internal_port == 0 {
-        return Err(ApiError::bad("internal_port must be 1-65535"));
-    }
+    let described = req.source.describe();
+    let source = req.source.into_source()?;
+    let internal_port = match source {
+        Source::StaticSite { .. } => Source::STATIC_SITE_PORT,
+        _ => match req.internal_port {
+            Some(p) if p != 0 => p,
+            _ => return Err(ApiError::bad("internal_port must be 1-65535")),
+        },
+    };
     let domains = validate_domains(&req.domains)?;
     let limits = req.limits.unwrap_or_default().validate()?;
-    let source = Source::OciImage {
-        reference: image.as_str().to_owned(),
-    };
     let source_json =
         serde_json::to_string(&source).map_err(|e| ApiError::Internal(e.to_string()))?;
     let new = NewApp {
         slug: s.as_str(),
         source_json: &source_json,
-        internal_port: req.internal_port,
+        internal_port,
         limits,
         domains: &domains,
     };
     state.store.create_app(&new, state.now())?;
-    state.audit(&auth.username, "app.create", s.as_str(), image.as_str())?;
+    state.audit(&auth.username, "app.create", s.as_str(), &described)?;
     let row = state.store.app(s.as_str())?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(view(&state, row)?)))
 }
@@ -343,4 +428,26 @@ pub(crate) async fn delete_env(
     }
     state.audit(&auth.username, "app.env.delete", &row.slug, &name)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct BuildLog {
+    /// The last lines of the build output, as the image builder printed them.
+    pub(crate) log: String,
+}
+
+#[utoipa::path(get, path = "/api/apps/{slug}/deployments/{id}/build-log", tag = "apps",
+    params(("slug" = String, Path, description = "App slug"), ("id" = i64, Path, description = "Deployment id")),
+    responses((status = 200, body = BuildLog), (status = 404, body = ErrorBody, description = "No such deployment, or it was not built here")))]
+pub(crate) async fn build_log(
+    State(state): State<AppState>,
+    _auth: Authed,
+    Path((raw, id)): Path<(String, i64)>,
+) -> ApiResult<Json<BuildLog>> {
+    let row = load(&state, &raw)?;
+    let log = state
+        .store
+        .build_log(&row.slug, id)?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(BuildLog { log }))
 }

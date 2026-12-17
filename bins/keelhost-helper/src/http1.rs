@@ -72,6 +72,56 @@ pub fn request_limited(
     timeout: Duration,
     max_bytes: u64,
 ) -> Result<HttpResponse, HttpError> {
+    let body = body.unwrap_or_default();
+    let len = body.len() as u64;
+    exchange(
+        socket,
+        method,
+        path,
+        "application/json",
+        &mut &body[..],
+        len,
+        timeout,
+        max_bytes,
+    )
+}
+
+/// Sends exactly `len` bytes read from `body` as the request body (an
+/// image build context), then reads the response like [`request_limited`].
+#[allow(clippy::too_many_arguments)]
+pub fn request_stream(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &mut dyn Read,
+    len: u64,
+    timeout: Duration,
+    max_bytes: u64,
+) -> Result<HttpResponse, HttpError> {
+    exchange(
+        socket,
+        method,
+        path,
+        content_type,
+        body,
+        len,
+        timeout,
+        max_bytes,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn exchange(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &mut dyn Read,
+    len: u64,
+    timeout: Duration,
+    max_bytes: u64,
+) -> Result<HttpResponse, HttpError> {
     if !matches!(method, "GET" | "POST" | "PATCH" | "PUT" | "DELETE") {
         return Err(HttpError::InvalidRequest("unsupported method"));
     }
@@ -80,28 +130,59 @@ pub fn request_limited(
             "path must be absolute and printable",
         ));
     }
+    if !matches!(content_type, "application/json" | "application/x-tar") {
+        return Err(HttpError::InvalidRequest("unsupported content type"));
+    }
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
 
-    let body = body.unwrap_or_default();
     // Caddy checks Host against its allowed origins; for a Unix socket the
     // defaults include "localhost". Docker ignores it.
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+         Content-Type: {content_type}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
+    let sent = std::io::copy(&mut body.take(len), &mut stream)?;
+    if sent != len {
+        return Err(HttpError::InvalidRequest("body is shorter than its length"));
+    }
     stream.flush()?;
 
     let mut raw = Vec::new();
-    stream.take(max_bytes + 1).read_to_end(&mut raw)?;
+    match (&mut stream).take(max_bytes + 1).read_to_end(&mut raw) {
+        Ok(_) => {}
+        // Docker's builder stops reading a build context at the tar's
+        // end-of-archive marker, so record padding after it stays unread
+        // and closing the socket resets ours. Whatever arrived before the
+        // reset is kept, and it only counts if it is a complete response:
+        // a cut-off chunked body fails to parse below.
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && self_delimiting(&raw) => {}
+        Err(e) => return Err(e.into()),
+    }
     if raw.len() as u64 > max_bytes {
         return Err(HttpError::TooLarge(max_bytes));
     }
     parse_response(&raw)
+}
+
+/// True when the response head says where its body ends (a length or
+/// chunked encoding), so a truncated body is detected by the parser. A body
+/// that ends at connection close cannot be told apart from a cut-off one.
+fn self_delimiting(raw: &[u8]) -> bool {
+    let Some(split) = find(raw, b"\r\n\r\n") else {
+        return false;
+    };
+    String::from_utf8_lossy(&raw[..split])
+        .split("\r\n")
+        .skip(1)
+        .filter_map(|l| l.split_once(':'))
+        .any(|(name, value)| {
+            name.eq_ignore_ascii_case("content-length")
+                || (name.eq_ignore_ascii_case("transfer-encoding")
+                    && value.trim().eq_ignore_ascii_case("chunked"))
+        })
 }
 
 /// Parses a complete HTTP/1.1 response (identity or chunked body).
@@ -232,5 +313,27 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, HttpError::InvalidRequest(_)));
+    }
+
+    #[test]
+    fn only_self_delimiting_responses_survive_a_reset() {
+        assert!(self_delimiting(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        ));
+        assert!(self_delimiting(
+            b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
+        ));
+        assert!(!self_delimiting(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\npartial"
+        ));
+        assert!(!self_delimiting(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked"
+        ));
+        assert!(!self_delimiting(b""));
+        // A cut-off chunked body is still refused by the parser.
+        assert!(
+            parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nabc")
+                .is_err()
+        );
     }
 }

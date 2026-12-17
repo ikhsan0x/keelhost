@@ -42,7 +42,15 @@ fuzz_target!(|data: &[u8]| {
             let _ = invariants::check_app(&args.app);
             let _ = invariants::check_deployment(args.deployment);
         }
-        Operation::Ping => {}
+        Operation::DockerBuildImage(args) => {
+            if invariants::check_build(args).is_ok() {
+                // The query is fixed by the helper; it must always build.
+                let q = keelhost_helper::docker::build_query(args);
+                assert!(q.starts_with("/build?t=keelhost.invalid%2F"));
+                assert!(!q.contains("networkmode=host"));
+            }
+        }
+        Operation::Ping | Operation::DockerStats => {}
     }
     let frame = encode_frame(&req).expect("a decoded request must re-encode");
     let again = decode_request(&frame[FRAME_HEADER_LEN..]).expect("round trip must decode");

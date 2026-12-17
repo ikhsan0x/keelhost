@@ -1057,6 +1057,7 @@ dependencies = [
  "kh-protocol",
  "rustix",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1064,6 +1065,7 @@ name = "keelhost-tests"
 version = "0.0.1"
 dependencies = [
  "keelhost-helper",
+ "kh-deploy",
  "kh-protocol",
  "rustix",
  "serde_json",
