@@ -1,59 +1,60 @@
-# ADR-0007: Protokol panel ↔ helper
+# ADR-0007: Panel ↔ helper protocol
 
 - Status: proposed
-- Tanggal: 2026-12-17
-- Pengambil keputusan: Kevin
+- Date: 2026-12-17
+- Decision maker: Kevin
 
-## Konteks
+## Context
 
-Spike fase 0 butuh format pesan antara `keelhost` (non-root) dan
-`keelhost-helper` (root). Blueprint mensyaratkan protokol bertipe, versi
-eksplisit, validasi ulang setiap argumen dan fuzzing.
+The phase 0 spike needs a message format between `keelhost` (non-root) and
+`keelhost-helper` (root). The blueprint requires a typed protocol, an explicit
+version, re-validation of every argument, and fuzzing.
 
-## Usulan (yang dipakai spike)
+## Proposal (used by the spike)
 
 - **Transport**: Unix stream socket `/run/keelhost/helper.sock`, mode 0660,
-  grup `keelhost`. Socket dibuat dengan umask 0177 lalu dilebarkan ke 0660,
-  jadi tidak pernah ada jendela waktu saat socket terbuka untuk semua user.
-- **Autentikasi peer**: `SO_PEERCRED` (via `rustix`, tanpa `unsafe`). UID
-  harus ada di `--allow-uid`. Peer yang ditolak tidak mendapat jawaban apa pun.
-- **Framing**: prefix panjang `u32` big-endian + body JSON, maks. 64 KiB.
-  Panjang divalidasi sebelum alokasi.
-- **Versi**: field `version` dibaca lebih dulu; versi lain dijawab
-  `unsupported_version` sebelum sisa pesan di-parse.
-- **Tipe**: `serde` dengan `deny_unknown_fields`; argumen memakai tipe
-  tervalidasi (`AppName`, `Hostname`, `Upstream`) sehingga nilai buruk gagal
-  saat deserialisasi. Tidak ada field string bebas untuk alamat, path atau
-  perintah.
-- **Invarian helper** (lapis kedua, di `bins/keelhost-helper/src/invariants.rs`):
-  nama app cadangan, batas jumlah host, tanpa duplikat, wildcard hanya bila
-  build DNS-01 aktif, port loopback ≥ 1024 dan bukan 2019/8470, route id
-  diturunkan helper sendiri (`kh-route-<app>`), target dial diturunkan helper
-  (`127.0.0.1:<port>` atau `kh-app-<app>:<port>`).
-- **Caddy admin**: helper memakai klien HTTP/1.1 kecil buatan sendiri di atas
-  Unix socket (aturan lint-arch melarang crate HTTP di helper). Alur
-  `caddy.apply_route`: GET routes → tolak bila host dipakai route lain →
-  PATCH `/id/kh-route-<app>` atau POST ke array routes → GET balik dan
-  bandingkan (verifikasi hasil).
-- **Konkurensi**: koneksi dilayani berurutan agar perubahan Caddy/firewall
-  tidak saling menyela; timeout I/O 5 detik, maks. 32 request per koneksi.
+  group `keelhost`. The socket is created with umask 0177 and then widened to
+  0660, so there is never a window in which the socket is open to all users.
+- **Peer authentication**: `SO_PEERCRED` (via `rustix`, without `unsafe`). The
+  UID must be in `--allow-uid`. A rejected peer gets no answer at all.
+- **Framing**: big-endian `u32` length prefix + JSON body, max. 64 KiB.
+  The length is validated before allocation.
+- **Version**: the `version` field is read first; any other version is
+  answered with `unsupported_version` before the rest of the message is parsed.
+- **Types**: `serde` with `deny_unknown_fields`; arguments use validated types
+  (`AppName`, `Hostname`, `Upstream`), so bad values fail during
+  deserialization. There are no free-form string fields for addresses, paths
+  or commands.
+- **Helper invariants** (second layer, in `bins/keelhost-helper/src/invariants.rs`):
+  reserved app names, a limit on the number of hosts, no duplicates, wildcards
+  only when the DNS-01 build is enabled, loopback ports ≥ 1024 and not
+  2019/8470, route id derived by the helper itself (`kh-route-<app>`), dial
+  target derived by the helper (`127.0.0.1:<port>` or `kh-app-<app>:<port>`).
+- **Caddy admin**: the helper uses a small, home-grown HTTP/1.1 client over a
+  Unix socket (the lint-arch rules forbid HTTP crates in the helper). The
+  `caddy.apply_route` flow: GET routes → reject if the host is used by another
+  route → PATCH `/id/kh-route-<app>` or POST to the routes array → GET it back
+  and compare (verify the result).
+- **Concurrency**: connections are served one at a time so Caddy/firewall
+  changes don't interleave; 5-second I/O timeout, max. 32 requests per
+  connection.
 
-## Alternatif yang ditolak
+## Rejected alternatives
 
-- gRPC / HTTP di atas Unix socket: menambah dependensi besar ke helper root.
-- Format biner kustom: lebih kecil, tetapi lebih sulit di-debug dan diaudit.
-  JSON + batas ukuran + fuzzing cukup untuk volume pesan yang rendah.
+- gRPC / HTTP over a Unix socket: adds large dependencies to the root helper.
+- A custom binary format: smaller, but harder to debug and audit.
+  JSON + a size limit + fuzzing is enough for the low message volume.
 
-## Keputusan
+## Decision
 
-(Diisi saat status menjadi `accepted`.)
+(Filled in when the status becomes `accepted`.)
 
-## Konsekuensi
+## Consequences
 
-- Setiap operasi baru = varian `Operation` + invarian + tes di
-  `tests/security/` + pembaruan target fuzz.
-- Approval terikat hash untuk operasi destruktif akan menambah field assertion
-  passkey pada request (perubahan versi protokol).
+- Every new operation = an `Operation` variant + invariant + tests in
+  `tests/security/` + a fuzz target update.
+- Hash-bound approval for destructive operations will add a passkey
+  assertion field to the request (a protocol version change).
 
 ## Update: protocol v2 (phase 1)
 

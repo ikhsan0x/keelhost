@@ -1,10 +1,11 @@
 # Runbooks
 
-Operasional dan spike:
+Operations and spikes:
 
-- [docker-vs-ufw-port-scan.md](docker-vs-ufw-port-scan.md): spike port scan Docker vs UFW di VPS 1 GB.
-- [spike-real-caddy.md](spike-real-caddy.md): helper melawan Caddy asli.
+- [docker-vs-ufw-port-scan.md](docker-vs-ufw-port-scan.md): Docker vs UFW port scan spike on a 1 GB VPS.
+- [spike-real-caddy.md](spike-real-caddy.md): the helper against a real Caddy.
 - [install.md](install.md): install Keelhost on a VPS with the phase 1 installer.
 
-Runbook insiden (belum ditulis, target sebelum beta): app dibobol, sesi owner
-dicuri, server dibobol penuh (pindah ke VPS baru dari backup terkunci).
+Incident runbooks (not written yet, target before beta): compromised app,
+stolen owner session, fully compromised server (move to a new VPS from a
+locked backup).

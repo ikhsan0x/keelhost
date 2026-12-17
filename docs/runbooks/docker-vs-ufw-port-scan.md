@@ -1,44 +1,45 @@
-# Runbook: port scan Docker vs UFW (spike fase 0)
+# Runbook: Docker vs UFW port scan (phase 0 spike)
 
-Tujuan: membuktikan di VPS 1 GB nyata bahwa (1) port yang di-publish Docker ke
-`0.0.0.0` lolos dari UFW "deny incoming", dan (2) perbaikan Keelhost menutupnya:
-publish hanya ke `127.0.0.1` dan aturan drop di chain `DOCKER-USER`.
+Goal: prove on a real 1 GB VPS that (1) a port published by Docker on
+`0.0.0.0` gets past UFW "deny incoming", and (2) the Keelhost fix closes it:
+publish only on `127.0.0.1` plus a drop rule in the `DOCKER-USER` chain.
 
-Spike ini belum dijalankan; butuh VPS sungguhan dan mesin kedua untuk scan.
+This spike has not been run yet; it needs a real VPS and a second machine to
+scan from.
 
-## Yang dibutuhkan
+## What you need
 
-- VPS baru yang boleh dibuang: Ubuntu 24.04, 1 GB RAM, IP publik. Jangan pakai
-  server produksi; skrip mengubah UFW dan iptables.
-- Docker terpasang (`curl -fsSL https://get.docker.com | sh`).
-- Mesin kedua di luar VPS (laptop) dengan `bash`, idealnya juga `nmap`.
-- Skrip: `tests/security/docker-ufw-portscan.sh` (salin ke kedua mesin).
+- A fresh, disposable VPS: Ubuntu 24.04, 1 GB RAM, public IP. Do not use a
+  production server; the script changes UFW and iptables.
+- Docker installed (`curl -fsSL https://get.docker.com | sh`).
+- A second machine outside the VPS (a laptop) with `bash`, ideally also `nmap`.
+- The script: `tests/security/docker-ufw-portscan.sh` (copy it to both machines).
 
-## Langkah
+## Steps
 
-1. Di VPS, sebagai root: `./docker-ufw-portscan.sh server`
-   Menyalakan UFW (deny incoming, allow 22) dan dua container nginx:
-   port 18080 di-publish ke `0.0.0.0`, port 18081 ke `127.0.0.1`.
-2. Dari laptop: `./docker-ufw-portscan.sh scan <ip-vps>`
-   Yang diharapkan menurut dokumentasi Docker: 18080 **open** walau UFW deny,
-   18081 closed.
-3. Di VPS: `./docker-ufw-portscan.sh fix`
-   Menambah `iptables -I DOCKER-USER -i <iface-publik> -m conntrack --ctstate NEW -j DROP`.
-4. Dari laptop, scan lagi. Yang diharapkan: 18080 closed/filtered.
-5. Di VPS: `./docker-ufw-portscan.sh cleanup`, lalu hapus VPS.
+1. On the VPS, as root: `./docker-ufw-portscan.sh server`
+   Turns on UFW (deny incoming, allow 22) and starts two nginx containers:
+   port 18080 published on `0.0.0.0`, port 18081 on `127.0.0.1`.
+2. From the laptop: `./docker-ufw-portscan.sh scan <vps-ip>`
+   Expected according to the Docker documentation: 18080 **open** despite the
+   UFW deny, 18081 closed.
+3. On the VPS: `./docker-ufw-portscan.sh fix`
+   Adds `iptables -I DOCKER-USER -i <public-iface> -m conntrack --ctstate NEW -j DROP`.
+4. From the laptop, scan again. Expected: 18080 closed/filtered.
+5. On the VPS: `./docker-ufw-portscan.sh cleanup`, then delete the VPS.
 
-## Yang dicatat
+## What to record
 
-Tempel ke ADR-0006 (bagian Keputusan) atau ke issue:
+Paste into ADR-0006 (the Decision section) or into an issue:
 
-- Versi Docker dan UFW (dicetak oleh langkah 1).
-- Output scan langkah 2 dan 4.
-- Apakah ada lalu lintas sah yang ikut terblokir (mis. container yang
-  butuh koneksi masuk dari luar — seharusnya tidak ada, karena trafik
-  publik lewat Caddy di host).
+- Docker and UFW versions (printed by step 1).
+- Scan output from steps 2 and 4.
+- Whether any legitimate traffic was also blocked (e.g. a container that
+  needs inbound connections from outside — there should be none, because
+  public traffic goes through Caddy on the host).
 
-## Catatan
+## Notes
 
-- Di implementasi Keelhost, helper menulis aturan ini lewat nftables
-  (bukan `iptables` manual) dan menolak `ports: 0.0.0.0:*` di preflight.
-- Ini juga akan menjadi tes E2E per rilis (`tests/e2e/`).
+- In the Keelhost implementation, the helper writes this rule through nftables
+  (not manual `iptables`) and rejects `ports: 0.0.0.0:*` in preflight.
+- This will also become a per-release E2E test (`tests/e2e/`).
