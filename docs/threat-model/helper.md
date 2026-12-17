@@ -26,6 +26,7 @@ app container ──(no access to /run/keelhost, not mounted)
 | Caddy admin API reached from a container/another process | Admin only on a 0600 Unix socket | Tested on Caddy 2.11.9: other users rejected |
 | Malicious/malformed Caddy response | Small HTTP parser with a 1 MiB limit, fuzz target | Done |
 | Compromised panel forges approval of a destructive operation | Passkey assertion over the operation hash, verified by the helper | Not yet (phase 4) |
+| Compromised panel reads other containers' stats through `docker.stats` | The operation takes no arguments; the helper lists only containers with the `keelhost.managed` label and returns at most 128 samples, no names, env or labels | Done + tests (fake Docker only) |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Out of scope for phase 0

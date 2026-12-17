@@ -6,11 +6,15 @@
 //! through it, so there is exactly one writer and transactions never
 //! interleave. Calls are blocking; async callers use `spawn_blocking`.
 
+pub mod alerts;
 pub mod apps;
 pub mod audit;
 pub mod auth;
 pub mod jobs;
 pub mod kv;
+pub mod metrics;
+
+pub use metrics::MetricsDb;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -54,13 +58,23 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         "0002_mvp",
         include_str!("../../../migrations/state/0002_mvp.sql"),
     ),
+    (
+        "0003_alerts",
+        include_str!("../../../migrations/state/0003_alerts.sql"),
+    ),
 ];
 
 /// Versioned migrations for `metrics.db`, applied in order.
-pub const METRICS_MIGRATIONS: &[(&str, &str)] = &[(
-    "0001_init",
-    include_str!("../../../migrations/metrics/0001_init.sql"),
-)];
+pub const METRICS_MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_init",
+        include_str!("../../../migrations/metrics/0001_init.sql"),
+    ),
+    (
+        "0002_probes",
+        include_str!("../../../migrations/metrics/0002_probes.sql"),
+    ),
+];
 
 /// Connection pragmas applied to both databases on open.
 pub const PRAGMAS: &str = "PRAGMA journal_mode=WAL;\n\

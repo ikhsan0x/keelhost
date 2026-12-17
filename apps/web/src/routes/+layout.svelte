@@ -27,7 +27,10 @@
 
 {#if session.me}
 	<nav>
+		<a href="/dashboard">Dashboard</a>
 		<a href="/">Apps</a>
+		<a href="/alerts">Alerts</a>
+		<a href="/audit">Audit log</a>
 		<a href="/settings">Settings</a>
 		<span class="spacer"></span>
 		<span>{session.me.username}</span>

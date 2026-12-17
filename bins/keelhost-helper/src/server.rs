@@ -209,6 +209,14 @@ impl Server {
                     oom_killed,
                 })
             }
+            Operation::DockerStats => {
+                invariants::check_stats();
+                let (containers, truncated) = self.docker.stats().map_err(docker_err)?;
+                Ok(OkDetail::ContainerStats {
+                    containers,
+                    truncated,
+                })
+            }
         }
     }
 }

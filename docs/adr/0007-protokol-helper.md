@@ -97,3 +97,21 @@ phase 4; until then the panel's own policy gate (TOTP step-up) is the check.
 Host firewall rules (`DOCKER-USER` drops for the metadata address and for
 traffic from app networks to the host) are installed by a static script and
 unit at install time, not by a helper operation.
+
+## Update: protocol v3 (phase 2)
+
+Phase 2 bumps `PROTOCOL_VERSION` to 3. A v2 peer gets `unsupported_version`.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `docker.stats` | none | Lists containers labelled `keelhost.managed=true`, keeps only those whose `keelhost.app`/`keelhost.deployment` labels are valid and whose name is the derived `kh-app-<app>-d<deployment>`, inspects each again, and for running ones reads one stats sample (`stream=false&one-shot=true`). Returns cumulative CPU time, memory (usage minus inactive file cache, as `docker stats` shows it), memory limit, network and block I/O bytes, pids, state, restart count and OOM flag. At most 128 containers per answer (`truncated` says if more exist). |
+
+`docker.stats` is read-only and takes no arguments, so the panel cannot
+point it at a container by name. Foreign containers are never inspected.
+
+`caddy.apply_route` now inserts a new route at the front of the routes array
+(`PUT …/routes/0`) instead of appending. The bootstrap config ends with a
+catch-all route `keelhost-fallback` (`static_response` 404) that must stay
+last, so a hostname without an app route gets 404 instead of an empty 200.
+The helper never addresses that route: it only reads, patches and deletes
+`kh-route-<app>` ids.

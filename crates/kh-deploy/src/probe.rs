@@ -42,24 +42,35 @@ pub(crate) fn status_code(head: &[u8]) -> Option<u16> {
     parts.next()?.parse().ok()
 }
 
-async fn probe_once(port: u16) -> Result<(), String> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .await
-        .map_err(|e| format!("connect: {e}"))?;
-    stream
-        .write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\nUser-Agent: keelhost-probe\r\n\r\n")
-        .await
-        .map_err(|e| format!("write: {e}"))?;
-    let mut head = [0u8; 64];
-    let n = stream
-        .read(&mut head)
-        .await
-        .map_err(|e| format!("read: {e}"))?;
-    match status_code(&head[..n]) {
-        Some(code) if code < 500 => Ok(()),
-        Some(code) => Err(format!("HTTP {code}")),
-        None => Err("not an HTTP response".into()),
+/// One uptime check: the status code if the app answered, and whether it
+/// counts as up. Gives up after 5 seconds.
+pub async fn check_once(port: u16) -> (Option<u16>, Result<(), String>) {
+    let attempt = async {
+        let mut stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .map_err(|e| format!("connect: {}", e.kind()))?;
+        stream
+            .write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\nUser-Agent: keelhost-probe\r\n\r\n")
+            .await
+            .map_err(|e| format!("write: {}", e.kind()))?;
+        let mut head = [0u8; 64];
+        let n = stream
+            .read(&mut head)
+            .await
+            .map_err(|e| format!("read: {}", e.kind()))?;
+        Ok::<_, String>(status_code(&head[..n]))
+    };
+    match tokio::time::timeout(Duration::from_secs(5), attempt).await {
+        Err(_) => (None, Err("timed out".into())),
+        Ok(Err(e)) => (None, Err(e)),
+        Ok(Ok(None)) => (None, Err("not an HTTP response".into())),
+        Ok(Ok(Some(code))) if code < 500 => (Some(code), Ok(())),
+        Ok(Ok(Some(code))) => (Some(code), Err(format!("HTTP {code}"))),
     }
+}
+
+async fn probe_once(port: u16) -> Result<(), String> {
+    check_once(port).await.1
 }
 
 impl Probe for HttpProbe {

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{AppName, EnvVar, Hostname, ImageDigest, ImageRef, Limits, ProtocolError, Upstream};
 
 /// Bumped on any incompatible change. Both sides must match exactly.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// Panel -> helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +54,9 @@ pub enum Operation {
     /// Read one deployment container's state.
     #[serde(rename = "docker.app_status")]
     DockerAppStatus(AppDeployment),
+    /// Resource counters of every Keelhost-managed container. Read-only.
+    #[serde(rename = "docker.stats")]
+    DockerStats,
 }
 
 impl Operation {
@@ -67,6 +70,7 @@ impl Operation {
             Operation::DockerRunApp(_) => "docker.run_app",
             Operation::DockerRemoveAppContainer(_) => "docker.remove_app_container",
             Operation::DockerAppStatus(_) => "docker.app_status",
+            Operation::DockerStats => "docker.stats",
         }
     }
 }
@@ -141,6 +145,32 @@ pub enum ContainerState {
     Other,
 }
 
+/// Raw counters for one managed container. Counters are cumulative since
+/// the container started; the panel turns them into rates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerSample {
+    pub app: AppName,
+    pub deployment: u64,
+    pub state: ContainerState,
+    pub restart_count: u32,
+    pub oom_killed: bool,
+    /// Total CPU time used, in nanoseconds.
+    pub cpu_ns: u64,
+    pub mem_bytes: u64,
+    pub mem_limit_bytes: u64,
+    pub net_rx_bytes: u64,
+    pub net_tx_bytes: u64,
+    pub blk_read_bytes: u64,
+    pub blk_write_bytes: u64,
+    pub pids: u32,
+}
+
+impl ContainerSample {
+    /// Upper bound on samples per answer, so the answer always fits a frame.
+    pub const MAX_PER_ANSWER: usize = 128;
+}
+
 /// Helper -> panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -207,6 +237,11 @@ pub enum OkDetail {
         state: ContainerState,
         restart_count: u32,
         oom_killed: bool,
+    },
+    ContainerStats {
+        containers: Vec<ContainerSample>,
+        /// True when more managed containers exist than fit one answer.
+        truncated: bool,
     },
 }
 
@@ -293,18 +328,18 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":2,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
+            r#"{"version":3,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
         );
     }
 
     #[test]
     fn rejects_other_versions_before_parsing_the_rest() {
-        let body = br#"{"version":3,"id":1,"op":{"name":"future.op"}}"#;
+        let body = br#"{"version":4,"id":1,"op":{"name":"future.op"}}"#;
         assert!(matches!(
             decode_request(body),
             Err(ProtocolError::UnsupportedVersion {
-                got: 3,
-                supported: 2
+                got: 4,
+                supported: 3
             })
         ));
     }
@@ -312,11 +347,11 @@ mod tests {
     #[test]
     fn rejects_unknown_operations_and_fields() {
         for body in [
-            r#"{"version":2,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
-            r#"{"version":2,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
-            r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
-            r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
-            r#"{"version":2,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":3,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
+            r#"{"version":3,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
+            r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
+            r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
         ] {
             assert!(decode_request(body.as_bytes()).is_err(), "{body}");
         }
@@ -326,7 +361,7 @@ mod tests {
     fn run_app_rejects_unsafe_extras() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":2,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":3,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = wrap(&format!("{base}}}"));
         assert!(decode_request(ok.as_bytes()).is_ok(), "{ok}");
@@ -349,9 +384,45 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_env_values() {
-        let body = r#"{"version":2,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
+        let body = r#"{"version":3,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
         let req = decode_request(body.as_bytes()).unwrap();
         assert!(!format!("{req:?}").contains("canary-7f3a"));
+    }
+
+    #[test]
+    fn stats_answer_for_the_maximum_fits_one_frame() {
+        let big = ContainerSample {
+            app: AppName::parse(&"a".repeat(AppName::MAX_LEN)).unwrap(),
+            deployment: 999_999_999,
+            state: ContainerState::Restarting,
+            restart_count: u32::MAX,
+            oom_killed: true,
+            cpu_ns: u64::MAX,
+            mem_bytes: u64::MAX,
+            mem_limit_bytes: u64::MAX,
+            net_rx_bytes: u64::MAX,
+            net_tx_bytes: u64::MAX,
+            blk_read_bytes: u64::MAX,
+            blk_write_bytes: u64::MAX,
+            pids: u32::MAX,
+        };
+        let resp = Response::ok(
+            u64::MAX,
+            OkDetail::ContainerStats {
+                containers: vec![big; ContainerSample::MAX_PER_ANSWER],
+                truncated: true,
+            },
+        );
+        let frame = encode_frame(&resp).unwrap();
+        assert_eq!(decode_response(&frame[FRAME_HEADER_LEN..]).unwrap(), resp);
+    }
+
+    #[test]
+    fn stats_takes_no_arguments() {
+        let ok = br#"{"version":3,"id":1,"op":{"name":"docker.stats"}}"#;
+        assert_eq!(decode_request(ok).unwrap().op, Operation::DockerStats);
+        let extra = br#"{"version":3,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
+        assert!(decode_request(extra).is_err());
     }
 
     #[test]

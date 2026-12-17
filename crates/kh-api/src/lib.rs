@@ -6,6 +6,7 @@ mod apps;
 mod auth;
 mod error;
 mod jobs;
+mod monitoring;
 mod security;
 mod session;
 mod settings;
@@ -49,6 +50,7 @@ async fn healthz() -> Json<Health> {
         (name = "apps", description = "Apps, deploys and environment"),
         (name = "jobs", description = "Background jobs"),
         (name = "settings", description = "Server settings and integrations"),
+        (name = "monitoring", description = "Metrics, alerts and the audit log"),
         (name = "system")
     )
 )]
@@ -76,6 +78,14 @@ fn api() -> OpenApiRouter<AppState> {
             settings::put_cloudflare,
             settings::delete_cloudflare
         ))
+        .routes(routes!(monitoring::put_webhook, monitoring::delete_webhook))
+        .routes(routes!(monitoring::test_webhook))
+        .routes(routes!(monitoring::overview))
+        .routes(routes!(monitoring::host_metrics))
+        .routes(routes!(monitoring::app_metrics))
+        .routes(routes!(monitoring::list_alerts))
+        .routes(routes!(monitoring::audit_log))
+        .routes(routes!(monitoring::verify_audit))
 }
 
 /// The OpenAPI document, for `cargo xtask openapi` and the web client.

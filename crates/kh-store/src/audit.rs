@@ -81,6 +81,41 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// One page of events, newest first, strictly older than `before` (a
+    /// `seq`) when given. Optionally only events whose action starts with
+    /// `action_prefix` (for example `app.` or `auth.`).
+    pub fn audit_page(
+        &self,
+        before: Option<i64>,
+        action_prefix: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<AuditEvent>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT seq, at, actor, action, target, detail FROM audit_events
+             WHERE seq < ?1 AND substr(action, 1, length(?2)) = ?2
+             ORDER BY seq DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(
+            (
+                before.unwrap_or(i64::MAX),
+                action_prefix.unwrap_or(""),
+                limit,
+            ),
+            |r| {
+                Ok(AuditEvent {
+                    seq: r.get(0)?,
+                    at: r.get(1)?,
+                    actor: r.get(2)?,
+                    action: r.get(3)?,
+                    target: r.get(4)?,
+                    detail: r.get(5)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Recomputes every hash from the start of the log.
     pub fn verify_audit_chain(&self) -> Result<()> {
         let conn = self.conn();
@@ -124,6 +159,9 @@ mod tests {
         }
         s.verify_audit_chain().unwrap();
         assert_eq!(s.recent_audit(2).unwrap()[0].target, "app:a3");
+        let page = s.audit_page(Some(3), Some("app."), 10).unwrap();
+        assert_eq!(page.iter().map(|e| e.seq).collect::<Vec<_>>(), [2, 1]);
+        assert!(s.audit_page(None, Some("auth."), 10).unwrap().is_empty());
 
         s.conn()
             .execute(

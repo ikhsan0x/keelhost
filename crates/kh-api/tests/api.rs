@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use kh_api::{ApiConfig, AppState, COOKIE_NAME};
 use kh_secrets::{MasterKey, Token, TotpSecret};
-use kh_store::Store;
+use kh_store::{MetricsDb, Store};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tower::ServiceExt;
@@ -26,6 +26,7 @@ const PASSWORD: &str = "correct horse battery staple";
 struct Harness {
     app: Router,
     store: Arc<Store>,
+    metrics: Arc<MetricsDb>,
     time: Arc<AtomicI64>,
     jobs: Arc<Notify>,
     cookie: Option<String>,
@@ -48,8 +49,10 @@ impl Harness {
             web_dir: None,
             cloudflare_api: cloudflare_api.to_owned(),
         };
+        let metrics = Arc::new(MetricsDb::open_in_memory().unwrap());
         let state = AppState::new(
             store.clone(),
+            metrics.clone(),
             Arc::new(MasterKey::generate().unwrap()),
             Arc::new(move || t.load(Ordering::SeqCst)),
             jobs.clone(),
@@ -58,6 +61,7 @@ impl Harness {
         Self {
             app: kh_api::router(state),
             store,
+            metrics,
             time,
             jobs,
             cookie: None,
@@ -518,4 +522,187 @@ async fn enqueue_wakes_the_worker() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn dashboard_reads_metrics_alerts_and_audit() {
+    use kh_metrics::{ContainerSample, HostSample, ProbeResult};
+
+    let mut h = Harness::new("http://127.0.0.1:9");
+    h.setup().await;
+    let r = h.call("POST", "/api/apps", Some(app_body())).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+
+    let now = h.now();
+    for i in 0..10 {
+        h.metrics
+            .insert_host(&HostSample {
+                at: now - 600 + i * 60,
+                cpu_pct: 20.0,
+                load1: 0.5,
+                mem_used: 512 << 20,
+                mem_total: 1 << 30,
+                swap_used: 0,
+                disk_used: 10 << 30,
+                disk_total: 40 << 30,
+                net_rx_bytes: 1000 * u64::try_from(i).unwrap(),
+                net_tx_bytes: 0,
+            })
+            .unwrap();
+    }
+    let sample = ContainerSample {
+        app: "blog".into(),
+        deployment: 1,
+        state: "running".into(),
+        restart_count: 0,
+        oom_killed: false,
+        cpu_pct: 3.5,
+        mem_bytes: 64 << 20,
+        mem_limit_bytes: 256 << 20,
+        net_rx_bytes: 0,
+        net_tx_bytes: 0,
+        blk_read_bytes: 0,
+        blk_write_bytes: 0,
+        pids: 4,
+    };
+    h.metrics.insert_containers(now - 10, &[sample]).unwrap();
+    h.metrics
+        .insert_probes(
+            now - 10,
+            &[ProbeResult {
+                app: "blog".into(),
+                ok: false,
+                status: Some(502),
+                latency_ms: 12,
+                error: None,
+            }],
+        )
+        .unwrap();
+    h.store
+        .open_alert(
+            "app_down:blog",
+            "app_down",
+            "blog",
+            "blog is not answering",
+            now,
+        )
+        .unwrap();
+
+    let r = h.call("GET", "/api/overview", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["host"]["mem_total"], 1u64 << 30);
+    assert_eq!(r.body["apps"][0]["slug"], "blog");
+    assert_eq!(r.body["apps"][0]["state"], "running");
+    assert_eq!(r.body["apps"][0]["up"], false);
+    assert_eq!(r.body["apps"][0]["status"], 502);
+    assert_eq!(r.body["open_alerts"][0]["kind"], "app_down");
+
+    let r = h.call("GET", "/api/metrics/host?range=1h", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert!(!r.body.as_array().unwrap().is_empty());
+    let r = h.call("GET", "/api/metrics/host?range=2y", None).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = h.call("GET", "/api/metrics/apps/blog?range=6h", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body[0]["uptime_pct"], 0.0);
+    let r = h.call("GET", "/api/metrics/apps/nope", None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    let r = h.call("GET", "/api/alerts?open=true", None).await;
+    assert_eq!(r.body.as_array().unwrap().len(), 1);
+
+    // The audit log pages newest first and filters by action prefix.
+    let r = h.call("GET", "/api/audit?limit=2", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let events = r.body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["action"], "alert.open");
+    let before = r.body["next_before"].as_i64().unwrap();
+    let r = h
+        .call(
+            "GET",
+            &format!("/api/audit?limit=200&before={before}"),
+            None,
+        )
+        .await;
+    assert!(
+        r.body["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["seq"].as_i64().unwrap() < before)
+    );
+    assert!(r.body["next_before"].is_null());
+    let r = h.call("GET", "/api/audit?action=app.", None).await;
+    assert!(
+        r.body["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["action"].as_str().unwrap().starts_with("app."))
+    );
+    let r = h.call("GET", "/api/audit?action=a%27%3B", None).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = h.call("GET", "/api/audit/verify", None).await;
+    assert_eq!(r.body["intact"], true, "{:?}", r.body);
+}
+
+#[tokio::test]
+async fn alert_webhook_is_validated_sealed_and_never_shown() {
+    let mut h = Harness::new("http://127.0.0.1:9");
+    h.setup().await;
+    for bad in [
+        "http://93.184.215.14/hook",
+        "https://10.0.0.5/hook",
+        "https://[::1]/hook",
+        "https://user:pw@93.184.215.14/hook",
+        "not a url",
+    ] {
+        let r = h
+            .call(
+                "PUT",
+                "/api/settings/alerts/webhook",
+                Some(json!({"url": bad})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {:?}", r.body);
+    }
+    let r = h
+        .call("POST", "/api/settings/alerts/webhook/test", None)
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+
+    let url = "https://93.184.215.14/hooks/T0K3N-secret-part";
+    let r = h
+        .call(
+            "PUT",
+            "/api/settings/alerts/webhook",
+            Some(json!({"url": url})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    let sealed = h
+        .store
+        .secret("system", "alerts.webhook_url")
+        .unwrap()
+        .unwrap();
+    assert!(!sealed.windows(6).any(|w| w == b"T0K3N-"));
+    let r = h.call("GET", "/api/settings", None).await;
+    assert_eq!(r.body["alerts_webhook_configured"], true, "{:?}", r.body);
+    assert!(!r.body.to_string().contains("T0K3N"));
+    let r = h.call("GET", "/api/audit?action=settings.", None).await;
+    assert!(r.body.to_string().contains("settings.alerts_webhook.set"));
+    assert!(!r.body.to_string().contains("T0K3N"));
+
+    // Removing it needs a recent second factor, like setting it.
+    h.advance(10 * 60);
+    let r = h.call("DELETE", "/api/settings/alerts/webhook", None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let code = h.code();
+    h.call("POST", "/api/auth/step-up", Some(json!({"code": code})))
+        .await;
+    let r = h.call("DELETE", "/api/settings/alerts/webhook", None).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = h.call("GET", "/api/settings", None).await;
+    assert_eq!(r.body["alerts_webhook_configured"], false);
 }

@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import { bytes, pct } from '#lib/format.ts';
 	import { api, guarded, message, when, type Schemas } from '#lib/panel.svelte.ts';
 
 	const slug = $derived(page.params.slug ?? '');
@@ -25,6 +27,20 @@
 	$effect(() => {
 		void load();
 		return () => clearTimeout(timer);
+	});
+
+	let health = $state<Schemas['AppPointView'][]>([]);
+
+	$effect(() => {
+		void api
+			.GET('/api/metrics/apps/{slug}', { params: { path: { slug }, query: { range: '24h' } } })
+			.then(({ data }) => (health = data ?? []));
+	});
+
+	const uptime = $derived.by(() => {
+		const probed = health.filter((p) => p.uptime_pct !== null && p.uptime_pct !== undefined);
+		if (!probed.length) return null;
+		return probed.reduce((sum, p) => sum + (p.uptime_pct ?? 0), 0) / probed.length;
 	});
 
 	async function act(run: () => Promise<{ data?: unknown; error?: unknown }>) {
@@ -72,6 +88,17 @@
 	<p>{#each app.domains as d (d)}<a href={`https://${d}`} rel="noreferrer">{d}</a> {/each}</p>
 	<button onclick={deploy}>Deploy</button>
 
+	<h2>Health, last 24 hours</h2>
+	{#if health.length}
+		<p>Uptime {pct(uptime, 2)} · memory now {bytes(health.at(-1)?.mem_bytes)} · CPU now {pct(health.at(-1)?.cpu_pct, 1)}</p>
+		<div class="health">
+			<figure><figcaption>CPU % of one core</figcaption><Sparkline label="CPU" values={health.map((p) => p.cpu_pct)} /></figure>
+			<figure><figcaption>Memory</figcaption><Sparkline label="Memory" values={health.map((p) => p.mem_bytes)} /></figure>
+		</div>
+	{:else}
+		<p class="muted">No samples yet. They start once the app runs.</p>
+	{/if}
+
 	<h2>Environment</h2>
 	<p class="muted">Values are stored encrypted and never shown again. Changes apply on the next deploy.</p>
 	<ul>
@@ -110,3 +137,21 @@
 	<h2>Danger zone</h2>
 	<button onclick={remove}>Delete app</button>
 {/if}
+
+<style>
+	.health {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: 0.75rem;
+	}
+	figure {
+		margin: 0;
+		padding: 0.75rem;
+		border: 1px solid var(--line);
+		border-radius: 0.5rem;
+	}
+	figcaption {
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+</style>
