@@ -1,17 +1,17 @@
-# ADR-XXXX: Judul
+# ADR-XXXX: Title
 
 - Status: proposed
-- Tanggal: YYYY-MM-DD
-- Pengambil keputusan: Kevin
+- Date: YYYY-MM-DD
+- Decision maker: Kevin
 
-## Konteks
+## Context
 
-## Opsi
+## Options
 
-## Rekomendasi
+## Recommendation
 
-## Keputusan
+## Decision
 
-(Diisi saat status menjadi `accepted`.)
+(Filled in when the status becomes `accepted`.)
 
-## Konsekuensi
+## Consequences

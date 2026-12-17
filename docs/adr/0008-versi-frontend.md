@@ -1,40 +1,40 @@
-# ADR-0008: Versi stack frontend
+# ADR-0008: Frontend stack versions
 
 - Status: proposed
-- Tanggal: 2026-12-17
-- Pengambil keputusan: Kevin
+- Date: 2026-12-17
+- Decision maker: Kevin
 
-## Konteks
+## Context
 
-Blueprint v2 menulis "Svelte 5 + SvelteKit 2, adapter-static" dan meminta cek
-versi terbaru di fase 0. Cek npm pada 17 Desember 2026:
+Blueprint v2 says "Svelte 5 + SvelteKit 2, adapter-static" and asks for a
+check of the latest versions in phase 0. npm check on 17 December 2026:
 
-| Paket | Terbaru | Catatan |
+| Package | Latest | Notes |
 | --- | --- | --- |
 | `svelte` | 5.61.1 | |
-| `@sveltejs/kit` | 3.5.3 | 3.0.0 rilis 1 Oktober 2026; jalur 2.x masih ada (2.70.4) |
-| `@sveltejs/adapter-static` | 4.0.1 | butuh Kit 3 |
+| `@sveltejs/kit` | 3.5.3 | 3.0.0 released 1 October 2026; the 2.x line still exists (2.70.4) |
+| `@sveltejs/adapter-static` | 4.0.1 | requires Kit 3 |
 | `vite` | 8.4.4 | |
-| `typescript` | 7.0.2 | Kit 3 butuh `^6.0.0 \|\| ^7.1.0`, jadi dipakai 6.0.3 |
+| `typescript` | 7.0.2 | Kit 3 requires `^6.0.0 \|\| ^7.1.0`, so 6.0.3 is used |
 
-## Usulan
+## Proposal
 
-Pakai **SvelteKit 3.5.3** (bukan 2), karena itu rilis stabil terbaru dan
-proyek baru tidak perlu migrasi nanti. Perbedaan yang terasa:
+Use **SvelteKit 3.5.3** (not 2), because it is the latest stable release and
+a new project should not need a migration later. Noticeable differences:
 
-- Konfigurasi ada di `sveltekit({...})` di `vite.config.ts`;
-  `svelte.config.js` tidak dibaca lagi.
-- `$lib` diganti `#lib` lewat field `imports` di `package.json`, dengan
-  ekstensi file di import.
-- `tsconfig.json` meng-extend `$app/tsconfig`.
+- Configuration lives in `sveltekit({...})` in `vite.config.ts`;
+  `svelte.config.js` is no longer read.
+- `$lib` is replaced by `#lib` through the `imports` field in `package.json`,
+  with file extensions in imports.
+- `tsconfig.json` extends `$app/tsconfig`.
 
-Kembali ke Kit 2 tetap mungkin (tag `version-2`), tetapi berarti
-`svelte.config.js`, `$lib`, dan adapter-static 3.x.
+Going back to Kit 2 is still possible (tag `version-2`), but means
+`svelte.config.js`, `$lib`, and adapter-static 3.x.
 
-## Keputusan
+## Decision
 
-(Diisi saat status menjadi `accepted`.)
+(Filled in when the status becomes `accepted`.)
 
-## Konsekuensi
+## Consequences
 
-- TypeScript dikunci ke 6.x sampai TS 7.1 stabil.
+- TypeScript is pinned to 6.x until TS 7.1 is stable.

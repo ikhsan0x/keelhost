@@ -1,21 +1,21 @@
-# Runbook: spike helper ↔ Caddy asli
+# Runbook: helper ↔ real Caddy spike
 
-Tes otomatis (`cargo test -p keelhost-tests`) memakai Caddy tiruan di proses
-yang sama. Runbook ini menjalankan alur yang sama melawan Caddy sungguhan.
-Dijalankan sekali pada 2026-12-17; hasilnya di bagian akhir.
+The automated tests (`cargo test -p keelhost-tests`) use a fake Caddy in the
+same process. This runbook runs the same flow against a real Caddy.
+It was run once on 2026-12-17; the results are in the last section.
 
-## Langkah (Linux, sebagai root, mesin uji)
+## Steps (Linux, as root, on a test machine)
 
-1. Pasang Caddy v2.11.9 (paket resmi atau `packaging/caddy/build-caddy.sh`).
+1. Install Caddy v2.11.9 (official package or `packaging/caddy/build-caddy.sh`).
 2. `mkdir -p /run/keelhost && caddy run --config packaging/caddy/bootstrap.json`
-   - Cek mode socket: `stat -c '%a %U' /run/keelhost/caddy-admin.sock`
-     → harus `600`. Jika sufiks `|0600` tidak didukung versi ini, catat dan
-     pakai `chmod` dari helper sebagai gantinya.
-3. Build dan jalankan helper:
-   `cargo build -p keelhost-helper && sudo target/debug/keelhost-helper --socket /run/keelhost/helper.sock --allow-uid $(id -u <user-uji>) --caddy-admin /run/keelhost/caddy-admin.sock`
-4. Sebagai `<user-uji>`, kirim request `caddy.apply_route` (lihat format di
-   `crates/kh-protocol/src/message.rs`, tes `wire_format_is_stable`). Contoh
-   dengan Python:
+   - Check the socket mode: `stat -c '%a %U' /run/keelhost/caddy-admin.sock`
+     → must be `600`. If this version does not support the `|0600` suffix,
+     note it and use a `chmod` from the helper instead.
+3. Build and run the helper:
+   `cargo build -p keelhost-helper && sudo target/debug/keelhost-helper --socket /run/keelhost/helper.sock --allow-uid $(id -u <test-user>) --caddy-admin /run/keelhost/caddy-admin.sock`
+4. As `<test-user>`, send a `caddy.apply_route` request (see the format in
+   `crates/kh-protocol/src/message.rs`, test `wire_format_is_stable`). Example
+   in Python:
    ```python
    import json, socket, struct
    req = {"version":1,"id":1,"op":{"name":"caddy.apply_route","args":{
@@ -25,33 +25,34 @@ Dijalankan sekali pada 2026-12-17; hasilnya di bagian akhir.
    s.sendall(struct.pack(">I", len(body)) + body)
    n = struct.unpack(">I", s.recv(4))[0]; print(s.recv(n).decode())
    ```
-5. Verifikasi: `curl --unix-socket /run/keelhost/caddy-admin.sock -H 'Host: localhost' http://localhost/id/kh-route-demo`
-6. Uji negatif: jalankan langkah 4 sebagai user lain → koneksi ditutup tanpa
-   jawaban; dari dalam container, `/run/keelhost` tidak terlihat.
+5. Verify: `curl --unix-socket /run/keelhost/caddy-admin.sock -H 'Host: localhost' http://localhost/id/kh-route-demo`
+6. Negative tests: run step 4 as another user → the connection is closed with
+   no answer; from inside a container, `/run/keelhost` is not visible.
 
-## Yang dicatat
+## What to record
 
-Output langkah 4–6, versi Caddy, dan apakah header `Host: localhost` diterima.
+The output of steps 4–6, the Caddy version, and whether the `Host: localhost`
+header is accepted.
 
-## Hasil 2026-12-17 (Caddy v2.11.9, rilis resmi linux_amd64, checksum SHA-512 cocok)
+## Results 2026-12-17 (Caddy v2.11.9, official linux_amd64 release, SHA-512 checksum matched)
 
-Dijalankan di mesin uji cloud sebagai root, dengan salinan `bootstrap.json` yang
-listen di `:18080` dan `automatic_https` dimatikan. `bootstrap.json` asli lolos
-`caddy validate`.
+Run on a cloud test machine as root, with a copy of `bootstrap.json` that
+listens on `:18080` and has `automatic_https` disabled. The original
+`bootstrap.json` passes `caddy validate`.
 
-- Sufiks `|0600` didukung: socket admin `600 root:root`.
-- Socket helper `660 root:<grup>`; user uji yang ada di allowlist bisa `helper.ping`.
-- `caddy.apply_route` pertama: `created`; diulang: `replaced`; hanya 1 route di Caddy.
-- `GET /id/kh-route-demo` sama persis dengan yang dikirim; header `Host: localhost` diterima.
-- Trafik `Host: demo.example.com` ke `:18080` diteruskan ke backend `127.0.0.1:3000`.
-- App kedua dengan upstream `app_container` dibuat sebagai route terpisah.
-- Negatif:
-  - user di luar grup: tidak bisa membuka socket (EACCES);
-  - user di grup tapi bukan di allowlist: koneksi ditutup tanpa jawaban, tercatat di log helper;
-  - user uji langsung ke socket admin Caddy: gagal terhubung;
-  - app lain mencoba memakai host yang sama: `conflict`;
-  - upstream ke port 2019: `invariant_violation`.
+- The `|0600` suffix is supported: admin socket `600 root:root`.
+- Helper socket `660 root:<group>`; a test user on the allowlist can `helper.ping`.
+- First `caddy.apply_route`: `created`; repeated: `replaced`; only 1 route in Caddy.
+- `GET /id/kh-route-demo` matches exactly what was sent; the `Host: localhost` header is accepted.
+- `Host: demo.example.com` traffic to `:18080` is forwarded to the backend `127.0.0.1:3000`.
+- A second app with an `app_container` upstream is created as a separate route.
+- Negative:
+  - user outside the group: cannot open the socket (EACCES);
+  - user in the group but not on the allowlist: connection closed with no answer, logged by the helper;
+  - test user connecting directly to the Caddy admin socket: connection fails;
+  - another app trying to use the same host: `conflict`;
+  - upstream to port 2019: `invariant_violation`.
 
-Temuan untuk diputuskan: host yang tidak cocok dengan route mana pun dijawab
-Caddy dengan `200` kosong. Sebaiknya bootstrap punya route penutup yang
-menjawab `404` (atau `421`) supaya domain liar tidak terlihat seperti app.
+Finding to decide on: a host that matches no route is answered by Caddy with
+an empty `200`. The bootstrap should have a catch-all route that answers
+`404` (or `421`) so stray domains don't look like an app.
