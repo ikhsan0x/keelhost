@@ -1,0 +1,100 @@
+//! Phase 0 spike: panel -> helper (Unix socket, SO_PEERCRED, kh-protocol)
+//! -> Caddy admin API (Unix socket). Caddy is faked in-process; the runbook
+//! docs/runbooks/spike-real-caddy.md covers the same flow against real Caddy.
+
+// Test-only crate: panicking on unexpected values is the point.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use keelhost_tests::Harness;
+use kh_protocol::{
+    AppName, ApplyRoute, Hostname, OkDetail, Operation, Outcome, Request, RouteChange, Upstream,
+};
+use serde_json::json;
+
+fn apply(app: &str, hosts: &[&str], upstream: Upstream) -> Request {
+    Request::new(
+        42,
+        Operation::CaddyApplyRoute(ApplyRoute {
+            app: AppName::parse(app).unwrap(),
+            hosts: hosts.iter().map(|h| Hostname::parse(h).unwrap()).collect(),
+            upstream,
+        }),
+    )
+}
+
+#[test]
+fn ping() {
+    let h = Harness::start(None, vec![]);
+    let resp = h.call(&Request::new(1, Operation::Ping)).unwrap();
+    assert_eq!(resp.id, 1);
+    assert_eq!(resp.outcome, Outcome::Ok(OkDetail::Pong));
+}
+
+#[test]
+fn creates_then_replaces_a_route() {
+    let h = Harness::start(None, vec![]);
+
+    let resp = h
+        .call(&apply(
+            "blog",
+            &["blog.example.com"],
+            Upstream::AppContainer { port: 8080 },
+        ))
+        .unwrap();
+    assert_eq!(
+        resp.outcome,
+        Outcome::Ok(OkDetail::RouteApplied {
+            route_id: "kh-route-blog".into(),
+            change: RouteChange::Created
+        })
+    );
+    assert_eq!(
+        h.caddy.routes(),
+        vec![json!({
+            "@id": "kh-route-blog",
+            "match": [{"host": ["blog.example.com"]}],
+            "handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": "kh-app-blog:8080"}]}],
+            "terminal": true
+        })]
+    );
+
+    let resp = h
+        .call(&apply(
+            "blog",
+            &["blog.example.com", "www.blog.example.com"],
+            Upstream::Loopback { port: 3000 },
+        ))
+        .unwrap();
+    assert!(matches!(
+        resp.outcome,
+        Outcome::Ok(OkDetail::RouteApplied {
+            change: RouteChange::Replaced,
+            ..
+        })
+    ));
+    let routes = h.caddy.routes();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(
+        routes[0]["handle"][0]["upstreams"][0]["dial"],
+        "127.0.0.1:3000"
+    );
+
+    // Every admin call used Host: localhost (Caddy's origin check).
+    let seen = h.caddy.requests();
+    assert!(seen.iter().all(|r| r.host == "localhost"));
+    let methods: Vec<_> = seen.iter().map(|r| r.method.as_str()).collect();
+    assert_eq!(methods, ["GET", "POST", "GET", "GET", "PATCH", "GET"]);
+}
+
+#[test]
+fn several_requests_on_one_connection() {
+    use std::io::Write;
+    let h = Harness::start(None, vec![]);
+    let mut s = h.connect();
+    for id in 1..=3 {
+        s.write_all(&kh_protocol::encode_frame(&Request::new(id, Operation::Ping)).unwrap())
+            .unwrap();
+        let resp = keelhost_tests::read_response(&mut s).unwrap();
+        assert_eq!(resp.id, id);
+    }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "keelhost-tests"
+description = "Cross-crate integration and security regression tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "support/lib.rs"
+
+[[test]]
+name = "helper_caddy"
+path = "integration/helper_caddy.rs"
+
+[[test]]
+name = "helper_security"
+path = "security/helper_security.rs"
+
+[dependencies]
+keelhost-helper = { path = "../bins/keelhost-helper" }
+kh-protocol.workspace = true
+rustix.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

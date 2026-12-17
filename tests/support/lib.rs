@@ -1,0 +1,217 @@
+//! Test support: a fake Caddy admin API on a Unix socket and a helper
+//! harness. Test-only code, so `unwrap`/`expect` are acceptable here.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    unreachable_pub
+)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use keelhost_helper::{Config, Server};
+use kh_protocol::{FRAME_HEADER_LEN, Request, Response, decode_len, decode_response, encode_frame};
+use serde_json::{Value, json};
+
+/// One request the fake Caddy received.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub method: String,
+    pub path: String,
+    pub host: String,
+    pub body: String,
+}
+
+/// In-memory stand-in for Caddy's admin API, covering only the endpoints
+/// the helper uses: GET/POST the routes array, GET/PATCH /id/<id>.
+#[derive(Debug, Clone)]
+pub struct FakeCaddy {
+    pub routes: Arc<Mutex<Vec<Value>>>,
+    pub seen: Arc<Mutex<Vec<Seen>>>,
+    pub socket: PathBuf,
+}
+
+impl FakeCaddy {
+    pub fn start(dir: &Path, initial_routes: Vec<Value>) -> Self {
+        let socket = dir.join("caddy-admin.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let fake = FakeCaddy {
+            routes: Arc::new(Mutex::new(initial_routes)),
+            seen: Arc::new(Mutex::new(Vec::new())),
+            socket,
+        };
+        let worker = fake.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                worker.handle(stream.unwrap());
+            }
+        });
+        fake
+    }
+
+    fn handle(&self, stream: UnixStream) {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut parts = line.split_whitespace();
+        let method = parts.next().unwrap_or_default().to_owned();
+        let path = parts.next().unwrap_or_default().to_owned();
+        let mut host = String::new();
+        let mut len = 0usize;
+        loop {
+            let mut h = String::new();
+            reader.read_line(&mut h).unwrap();
+            let h = h.trim_end();
+            if h.is_empty() {
+                break;
+            }
+            let (k, v) = h.split_once(':').unwrap();
+            if k.eq_ignore_ascii_case("content-length") {
+                len = v.trim().parse().unwrap();
+            }
+            if k.eq_ignore_ascii_case("host") {
+                host = v.trim().to_owned();
+            }
+        }
+        let mut body = vec![0u8; len];
+        reader.read_exact(&mut body).unwrap();
+        let body = String::from_utf8(body).unwrap();
+        self.seen.lock().unwrap().push(Seen {
+            method: method.clone(),
+            path: path.clone(),
+            host,
+            body: body.clone(),
+        });
+
+        let (status, out) = self.route(&method, &path, &body);
+        let mut stream = stream;
+        // Answer GETs chunked, like Go's net/http does for larger bodies,
+        // so the helper's chunked decoder is exercised.
+        if method == "GET" && status == 200 {
+            let mid = out.len() / 2;
+            let (a, b) = out.split_at(mid);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n",
+                a.len(),
+                b.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        } else {
+            let resp = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}",
+                out.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        }
+    }
+
+    fn route(&self, method: &str, path: &str, body: &str) -> (u16, String) {
+        let mut routes = self.routes.lock().unwrap();
+        let routes_path = "/config/apps/http/servers/keelhost/routes";
+        let find = |routes: &Vec<Value>, id: &str| {
+            routes
+                .iter()
+                .position(|r| r.get("@id").and_then(Value::as_str) == Some(id))
+        };
+        match (method, path) {
+            ("GET", p) if p == routes_path => (200, Value::Array(routes.clone()).to_string()),
+            ("POST", p) if p == routes_path => {
+                routes.push(serde_json::from_str(body).unwrap());
+                (200, String::new())
+            }
+            ("GET", p) if p.starts_with("/id/") => match find(&routes, &p[4..]) {
+                Some(i) => (200, routes[i].to_string()),
+                None => (404, json!({"error": "unknown object ID"}).to_string()),
+            },
+            ("PATCH", p) if p.starts_with("/id/") => match find(&routes, &p[4..]) {
+                Some(i) => {
+                    routes[i] = serde_json::from_str(body).unwrap();
+                    (200, String::new())
+                }
+                None => (404, json!({"error": "unknown object ID"}).to_string()),
+            },
+            _ => (400, json!({"error": "unsupported in fake"}).to_string()),
+        }
+    }
+
+    pub fn requests(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    pub fn routes(&self) -> Vec<Value> {
+        self.routes.lock().unwrap().clone()
+    }
+}
+
+/// A helper server running in a background thread, plus its fake Caddy.
+#[derive(Debug)]
+pub struct Harness {
+    pub dir: tempfile::TempDir,
+    pub helper_socket: PathBuf,
+    pub caddy: FakeCaddy,
+}
+
+impl Harness {
+    /// Starts a helper that allows `allowed_uids` (defaults to our own uid).
+    pub fn start(allowed_uids: Option<Vec<u32>>, initial_routes: Vec<Value>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let caddy = FakeCaddy::start(dir.path(), initial_routes);
+        let helper_socket = dir.path().join("helper.sock");
+        let config = Config {
+            socket_path: helper_socket.clone(),
+            allowed_uids: allowed_uids.unwrap_or_else(|| vec![current_uid()]),
+            caddy_admin_socket: caddy.socket.clone(),
+            io_timeout: Duration::from_secs(2),
+            ..Config::default()
+        };
+        let server = Server::new(config);
+        let listener = server.bind().unwrap();
+        thread::spawn(move || server.serve(&listener));
+        Harness {
+            dir,
+            helper_socket,
+            caddy,
+        }
+    }
+
+    pub fn connect(&self) -> UnixStream {
+        let s = UnixStream::connect(&self.helper_socket).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s
+    }
+
+    /// Sends one request and returns the response, or `None` if the helper
+    /// closed the connection without answering.
+    pub fn call(&self, req: &Request) -> Option<Response> {
+        let mut s = self.connect();
+        s.write_all(&encode_frame(req).unwrap()).unwrap();
+        read_response(&mut s)
+    }
+
+    /// Sends raw bytes (for malformed-input tests).
+    pub fn call_raw(&self, bytes: &[u8]) -> Option<Response> {
+        let mut s = self.connect();
+        s.write_all(bytes).unwrap();
+        read_response(&mut s)
+    }
+}
+
+pub fn read_response(s: &mut UnixStream) -> Option<Response> {
+    let mut header = [0u8; FRAME_HEADER_LEN];
+    if s.read_exact(&mut header).is_err() {
+        return None;
+    }
+    let len = decode_len(header).unwrap();
+    let mut body = vec![0u8; len];
+    s.read_exact(&mut body).unwrap();
+    Some(decode_response(&body).unwrap())
+}
+
+pub fn current_uid() -> u32 {
+    rustix::process::getuid().as_raw()
+}
