@@ -1,0 +1,31 @@
+[package]
+name = "keelhost-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+kh-protocol = { path = "../crates/kh-protocol" }
+keelhost-helper = { path = "../bins/keelhost-helper" }
+
+# Separate workspace: cargo-fuzz needs nightly and sanitizer flags.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "helper_request"
+path = "fuzz_targets/helper_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "caddy_http_response"
+path = "fuzz_targets/caddy_http_response.rs"
+test = false
+doc = false
+bench = false
