@@ -6,6 +6,7 @@
 mod app;
 mod error;
 mod job;
+pub mod net;
 mod plan;
 
 pub use app::{App, AppSlug, Deployment, DeploymentId, DeploymentState, Source};

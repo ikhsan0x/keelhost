@@ -1166,6 +1166,9 @@ dependencies = [
 name = "kh-metrics"
 version = "0.0.1"
 dependencies = [
+ "rustix",
+ "serde",
+ "tempfile",
  "thiserror",
 ]
 
@@ -1213,6 +1216,7 @@ name = "kh-store"
 version = "0.0.1"
 dependencies = [
  "hex",
+ "kh-metrics",
  "rusqlite",
  "serde",
  "serde_json",
