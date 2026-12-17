@@ -1,20 +1,24 @@
 //! The job runner: deploy, remove and re-route apps.
 
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use kh_core::source::GitUrl;
 use kh_core::{AppSlug, JobKind, Source};
 use kh_jobs::{Clock, Failure, Runner};
 use kh_protocol::{
-    AppDeployment, AppName, AppRef, ApplyRoute, EnvName, EnvValue, EnvVar, ImageRef, Limits,
-    OkDetail, Operation, PullImage, RunApp, Upstream,
+    AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnvName,
+    EnvValue, EnvVar, ErrorCode, ImageRef, Limits, OkDetail, Operation, PullImage, RunApp,
+    Upstream,
 };
 use kh_secrets::MasterKey;
 use kh_store::apps::{AppRow, state};
 use kh_store::jobs::JobRow;
 use kh_store::{Store, StoreError};
 
+use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
 
 /// Setting keys the workflow reads.
@@ -34,6 +38,11 @@ pub struct DeployerConfig {
     pub port_range: RangeInclusive<u16>,
     /// How long a new container has to answer its health probe.
     pub health_deadline: Duration,
+    /// Where build contexts are written; must match the helper's
+    /// `--build-dir`.
+    pub build_dir: PathBuf,
+    /// Limits for the build containers (`RUN` steps).
+    pub build_limits: BuildLimits,
 }
 
 impl Default for DeployerConfig {
@@ -41,21 +50,27 @@ impl Default for DeployerConfig {
         Self {
             port_range: 20000..=29999,
             health_deadline: Duration::from_secs(60),
+            build_dir: PathBuf::from("/var/lib/keelhost/builds"),
+            build_limits: BuildLimits {
+                memory_mib: 1024,
+                cpu_millis: 1000,
+            },
         }
     }
 }
 
-pub struct Deployer<H, D, P> {
+pub struct Deployer<H, D, P, F> {
     pub store: Arc<Store>,
     pub key: Arc<MasterKey>,
     pub helper: Arc<H>,
     pub dns: D,
     pub probe: P,
+    pub fetcher: F,
     pub config: DeployerConfig,
     pub clock: Clock,
 }
 
-impl<H, D, P> std::fmt::Debug for Deployer<H, D, P> {
+impl<H, D, P, F> std::fmt::Debug for Deployer<H, D, P, F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Deployer")
             .field("config", &self.config)
@@ -79,14 +94,32 @@ fn unexpected(op: &str, detail: &OkDetail) -> Failure {
     Failure::permanent(format!("unexpected helper answer to {op}: {detail:?}"))
 }
 
+fn fetch_fail(e: FetchError) -> Failure {
+    if e.is_transient() {
+        Failure::transient(format!("source: {e}"))
+    } else {
+        Failure::permanent(format!("source: {e}"))
+    }
+}
+
+/// Where the image of a deploy comes from.
+enum Plan {
+    Pull(ImageRef),
+    Build {
+        url: GitUrl,
+        branch: String,
+        kind: ContextKind,
+    },
+}
+
 /// The pieces of a stored app that a deploy needs, validated once.
 struct Target {
     row: AppRow,
     name: AppName,
-    image: ImageRef,
+    plan: Plan,
 }
 
-impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
+impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
     fn now(&self) -> i64 {
         (self.clock)()
     }
@@ -99,14 +132,31 @@ impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
             .ok_or_else(|| Failure::permanent("the app no longer exists"))?;
         let source: Source = serde_json::from_str(&row.source_json)
             .map_err(|e| Failure::permanent(format!("stored source is invalid: {e}")))?;
-        let Source::OciImage { reference } = source else {
-            return Err(Failure::permanent(
-                "only OCI image sources can be deployed in this version",
-            ));
+        source
+            .validate()
+            .map_err(|e| Failure::permanent(format!("stored source is invalid: {e}")))?;
+        let git = |url: &str| GitUrl::parse(url).map_err(|e| Failure::permanent(e.to_string()));
+        let plan = match source {
+            Source::OciImage { reference } => {
+                Plan::Pull(ImageRef::parse(&reference).map_err(Failure::permanent)?)
+            }
+            Source::GitDockerfile {
+                url,
+                branch,
+                dockerfile,
+            } => Plan::Build {
+                url: git(&url)?,
+                branch,
+                kind: ContextKind::Dockerfile(dockerfile),
+            },
+            Source::StaticSite { url, branch } => Plan::Build {
+                url: git(&url)?,
+                branch,
+                kind: ContextKind::StaticSite,
+            },
         };
-        let image = ImageRef::parse(&reference).map_err(Failure::permanent)?;
         let name = app_name(slug).map_err(|e| Failure::permanent(e.to_string()))?;
-        Ok(Target { row, name, image })
+        Ok(Target { row, name, plan })
     }
 
     fn env(&self, slug: &str) -> Result<Vec<EnvVar>, Failure> {
@@ -171,17 +221,7 @@ impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
         id: i64,
         hosts: Vec<kh_protocol::Hostname>,
     ) -> Result<(), Failure> {
-        let pull = Operation::DockerPullImage(PullImage {
-            image: t.image.clone(),
-        });
-        let digest = match self.helper.call(pull).await.map_err(helper_fail)? {
-            OkDetail::ImagePulled { digest } => digest,
-            other => return Err(unexpected("pull", &other)),
-        };
-        let port = self
-            .store
-            .assign_port(id, digest.as_str(), &self.config.port_range)
-            .map_err(store_fail)?;
+        // The network comes first: build steps run on it too.
         let app = AppRef {
             app: t.name.clone(),
         };
@@ -189,6 +229,27 @@ impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
             .call(Operation::DockerEnsureNetwork(app))
             .await
             .map_err(helper_fail)?;
+        let image = match &t.plan {
+            Plan::Pull(image) => {
+                let pull = Operation::DockerPullImage(PullImage {
+                    image: image.clone(),
+                });
+                match self.helper.call(pull).await.map_err(helper_fail)? {
+                    OkDetail::ImagePulled { digest } => image.pinned_to(&digest),
+                    other => return Err(unexpected("pull", &other)),
+                }
+            }
+            Plan::Build { url, branch, kind } => {
+                self.build(t, id, url, branch, kind.clone()).await?
+            }
+        };
+        let digest = image
+            .digest()
+            .ok_or_else(|| Failure::permanent("the image has no digest"))?;
+        let port = self
+            .store
+            .assign_port(id, digest.as_str(), &self.config.port_range)
+            .map_err(store_fail)?;
         let limits = Limits {
             memory_mib: t.row.limits.memory_mib,
             cpu_millis: t.row.limits.cpu_millis,
@@ -197,7 +258,7 @@ impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
         let run = RunApp {
             app: t.name.clone(),
             deployment: u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?,
-            image: t.image.pinned_to(&digest),
+            image,
             container_port: t.row.internal_port,
             host_port: port,
             limits,
@@ -221,6 +282,94 @@ impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
             .await
             .map_err(helper_fail)?;
         Ok(())
+    }
+
+    /// Clones and packs the source, has the helper build it and returns
+    /// the built image. The context file is removed whatever happens.
+    async fn build(
+        &self,
+        t: &Target,
+        id: i64,
+        url: &GitUrl,
+        branch: &str,
+        kind: ContextKind,
+    ) -> Result<ImageRef, Failure> {
+        let build = u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?;
+        let dest = self
+            .config
+            .build_dir
+            .join(t.name.as_str())
+            .join(format!("{build}.tar"));
+        let fetched = self
+            .fetcher
+            .fetch(FetchRequest {
+                url: url.clone(),
+                branch: branch.to_owned(),
+                kind,
+                dest: dest.clone(),
+            })
+            .await
+            .map_err(fetch_fail)?;
+        tracing::info!(
+            app = t.name.as_str(),
+            commit = %fetched.commit,
+            files = fetched.packed.files,
+            bytes = fetched.packed.bytes,
+            "source packed"
+        );
+        self.store
+            .start_build(id, &fetched.commit)
+            .map_err(store_fail)?;
+        let dockerfile = ContextPath::parse(&fetched.dockerfile).map_err(Failure::permanent);
+        let result = match dockerfile {
+            Ok(dockerfile) => {
+                let op = Operation::DockerBuildImage(BuildImage {
+                    app: t.name.clone(),
+                    build,
+                    dockerfile,
+                    limits: self.config.build_limits,
+                });
+                Ok(self.helper.call(op).await)
+            }
+            Err(f) => Err(f),
+        };
+        if let Err(e) = std::fs::remove_file(&dest) {
+            tracing::warn!(path = %dest.display(), error = %e, "could not remove build context");
+        }
+        let mut log = Vec::new();
+        if fetched.packed.skipped_links > 0 {
+            log.push(format!(
+                "note: {} symbolic links in the repository were left out of the build",
+                fetched.packed.skipped_links
+            ));
+        }
+        match result? {
+            Ok(OkDetail::ImageBuilt { image, log: out }) => {
+                log.extend(out);
+                self.store
+                    .set_build_log(id, &log.join("\n"))
+                    .map_err(store_fail)?;
+                Ok(image)
+            }
+            Ok(other) => Err(unexpected("build", &other)),
+            Err(HelperError::Refused {
+                code: ErrorCode::Upstream,
+                message,
+                ..
+            }) if message.contains(OkDetail::BUILD_LOG_MARKER) => {
+                // The build ran and failed: a problem in the source, so a
+                // retry would fail the same way.
+                let (reason, out) = message
+                    .split_once(OkDetail::BUILD_LOG_MARKER)
+                    .unwrap_or((&message, ""));
+                if !out.is_empty() {
+                    log.push(out.to_owned());
+                }
+                let _ = self.store.set_build_log(id, &log.join("\n"));
+                Err(Failure::permanent(reason.to_owned()))
+            }
+            Err(e) => Err(helper_fail(e)),
+        }
     }
 
     async fn retire_previous(&self, t: &Target, id: i64) -> Result<(), Failure> {
@@ -297,7 +446,7 @@ impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
     }
 }
 
-impl<H: Helper, D: Dns, P: Probe> Runner for Deployer<H, D, P> {
+impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
     async fn run(&self, job: &JobRow) -> Result<(), Failure> {
         let kind: JobKind = serde_json::from_str(&job.kind_json)
             .map_err(|e| Failure::permanent(format!("unknown job: {e}")))?;

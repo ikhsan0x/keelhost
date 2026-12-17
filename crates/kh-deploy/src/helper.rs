@@ -53,17 +53,28 @@ pub trait Helper: Send + Sync + 'static {
 pub struct HelperClient {
     socket: PathBuf,
     timeout: Duration,
+    build_timeout: Duration,
     next_id: AtomicU64,
 }
 
 impl HelperClient {
-    /// `timeout` must cover the slowest operation (an image pull).
+    /// `timeout` must cover the slowest operation other than a build (an
+    /// image pull). Builds use the same limit unless
+    /// [`HelperClient::with_build_timeout`] sets a longer one.
     pub fn new(socket: PathBuf, timeout: Duration) -> Self {
         Self {
             socket,
             timeout,
+            build_timeout: timeout,
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// Must be longer than the helper's own build timeout, so the helper
+    /// reports a stuck build instead of the panel giving up first.
+    pub fn with_build_timeout(mut self, timeout: Duration) -> Self {
+        self.build_timeout = timeout;
+        self
     }
 
     async fn exchange(&self, request: &Request) -> Result<OkDetail, HelperError> {
@@ -96,8 +107,12 @@ impl HelperClient {
 impl Helper for HelperClient {
     async fn call(&self, op: Operation) -> Result<OkDetail, HelperError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let timeout = match op {
+            Operation::DockerBuildImage(_) => self.build_timeout,
+            _ => self.timeout,
+        };
         let request = Request::new(id, op);
-        tokio::time::timeout(self.timeout, self.exchange(&request))
+        tokio::time::timeout(timeout, self.exchange(&request))
             .await
             .map_err(|_| HelperError::Unavailable("timed out".into()))?
     }

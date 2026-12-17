@@ -62,6 +62,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         "0003_alerts",
         include_str!("../../../migrations/state/0003_alerts.sql"),
     ),
+    (
+        "0004_builds",
+        include_str!("../../../migrations/state/0004_builds.sql"),
+    ),
 ];
 
 /// Versioned migrations for `metrics.db`, applied in order.

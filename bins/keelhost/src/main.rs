@@ -14,6 +14,10 @@
 //! | `KEELHOST_WEB_DIR` | `/usr/share/keelhost/web` (skipped if missing) |
 //! | `KEELHOST_HELPER_SOCKET` | `/run/keelhost/helper.sock` |
 //! | `KEELHOST_MASTER_KEY_FILE` | `$CREDENTIALS_DIRECTORY/keelhost-master-key` |
+//! | `KEELHOST_GIT` | `/usr/bin/git` |
+//!
+//! Git builds write their contexts to `$KEELHOST_STATE_DIR/builds` (the
+//! helper's `--build-dir`) and check out into `$KEELHOST_STATE_DIR/checkouts`.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -21,6 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use kh_deploy::source::{GitConfig, GitFetcher};
 use kh_deploy::{
     CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe, Monitor, MonitorConfig,
     WebhookNotifier,
@@ -36,6 +41,9 @@ const DEFAULT_WEB_DIR: &str = "/usr/share/keelhost/web";
 const DEFAULT_HELPER_SOCKET: &str = "/run/keelhost/helper.sock";
 /// Image pulls can be slow on a small VPS; every other helper call is quick.
 const HELPER_TIMEOUT: Duration = Duration::from_secs(600);
+/// Longer than the helper's own build limit (20 minutes by default), so a
+/// stuck build is reported by the helper rather than cut off here.
+const HELPER_BUILD_TIMEOUT: Duration = Duration::from_secs(25 * 60);
 /// At or below this much RAM the monitor samples half as often.
 const LOW_MEMORY_BYTES: u64 = 1100 * 1024 * 1024;
 
@@ -45,6 +53,7 @@ struct Config {
     web_dir: Option<PathBuf>,
     helper_socket: PathBuf,
     master_key_file: Option<PathBuf>,
+    git: PathBuf,
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -67,6 +76,7 @@ impl Config {
             web_dir: web_dir.join("200.html").is_file().then_some(web_dir),
             helper_socket: env_or("KEELHOST_HELPER_SOCKET", DEFAULT_HELPER_SOCKET).into(),
             master_key_file: std::env::var_os("KEELHOST_MASTER_KEY_FILE").map(PathBuf::from),
+            git: env_or("KEELHOST_GIT", "/usr/bin/git").into(),
         })
     }
 }
@@ -102,7 +112,10 @@ async fn main() -> anyhow::Result<()> {
             .with_context(|| format!("opening {}", metrics_path.display()))?,
     );
     let jobs = Arc::new(Notify::new());
-    let helper = Arc::new(HelperClient::new(cfg.helper_socket.clone(), HELPER_TIMEOUT));
+    let helper = Arc::new(
+        HelperClient::new(cfg.helper_socket.clone(), HELPER_TIMEOUT)
+            .with_build_timeout(HELPER_BUILD_TIMEOUT),
+    );
 
     let deployer = Deployer {
         store: store.clone(),
@@ -114,7 +127,15 @@ async fn main() -> anyhow::Result<()> {
             api_base: kh_cloudflare::API_BASE.to_owned(),
         },
         probe: HttpProbe::default(),
-        config: DeployerConfig::default(),
+        fetcher: GitFetcher::new(GitConfig {
+            git: cfg.git.clone(),
+            work_dir: cfg.state_dir.join("checkouts"),
+            ..GitConfig::default()
+        }),
+        config: DeployerConfig {
+            build_dir: cfg.state_dir.join("builds"),
+            ..DeployerConfig::default()
+        },
         clock: clock(),
     };
     let worker = kh_jobs::Worker::new(store.clone(), Arc::new(deployer), jobs.clone(), clock());
