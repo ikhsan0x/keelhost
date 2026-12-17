@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,17 +13,27 @@ pub struct Config {
     pub socket_gid: Option<u32>,
     /// Peer UIDs allowed to send requests (normally only the `keelhost` user).
     pub allowed_uids: Vec<u32>,
-    /// Caddy admin API Unix socket (mode 0600, owned by the helper's user).
+    /// Caddy admin API Unix socket (mode 0600, owned by the `caddy` user).
     pub caddy_admin_socket: PathBuf,
     /// Name of the Caddy HTTP server that holds Keelhost routes.
     pub caddy_server: String,
     /// Wildcard hosts need the DNS-01 Caddy build; off until that ships.
     pub allow_wildcard_hosts: bool,
-    /// Per-connection read/write timeout.
+    /// Docker Engine API socket. Only the helper ever opens it.
+    pub docker_socket: PathBuf,
+    /// Loopback ports app containers may be published on, and the only
+    /// loopback ports a Caddy route may target.
+    pub app_port_range: RangeInclusive<u16>,
+    /// Per-connection read/write timeout towards the panel and Caddy.
     pub io_timeout: Duration,
+    /// Per-read timeout while Docker streams an image pull.
+    pub pull_timeout: Duration,
     /// Requests served on one connection before it is closed.
     pub max_requests_per_connection: usize,
 }
+
+/// Default range for app ports on 127.0.0.1.
+pub const DEFAULT_APP_PORT_RANGE: RangeInclusive<u16> = 20000..=29999;
 
 impl Default for Config {
     fn default() -> Self {
@@ -31,10 +42,13 @@ impl Default for Config {
             socket_mode: 0o660,
             socket_gid: None,
             allowed_uids: Vec::new(),
-            caddy_admin_socket: PathBuf::from("/run/keelhost/caddy-admin.sock"),
+            caddy_admin_socket: PathBuf::from("/run/caddy/admin.sock"),
             caddy_server: "keelhost".to_owned(),
             allow_wildcard_hosts: false,
+            docker_socket: PathBuf::from("/run/docker.sock"),
+            app_port_range: DEFAULT_APP_PORT_RANGE,
             io_timeout: Duration::from_secs(5),
+            pull_timeout: Duration::from_secs(120),
             max_requests_per_connection: 32,
         }
     }

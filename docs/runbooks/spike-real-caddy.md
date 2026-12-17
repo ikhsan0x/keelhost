@@ -8,11 +8,11 @@ It was run once on 2026-12-17; the results are in the last section.
 
 1. Install Caddy v2.11.9 (official package or `packaging/caddy/build-caddy.sh`).
 2. `mkdir -p /run/keelhost && caddy run --config packaging/caddy/bootstrap.json`
-   - Check the socket mode: `stat -c '%a %U' /run/keelhost/caddy-admin.sock`
+   - Check the socket mode: `stat -c '%a %U' /run/caddy/admin.sock`
      → must be `600`. If this version does not support the `|0600` suffix,
      note it and use a `chmod` from the helper instead.
 3. Build and run the helper:
-   `cargo build -p keelhost-helper && sudo target/debug/keelhost-helper --socket /run/keelhost/helper.sock --allow-uid $(id -u <test-user>) --caddy-admin /run/keelhost/caddy-admin.sock`
+   `cargo build -p keelhost-helper && sudo target/debug/keelhost-helper --socket /run/keelhost/helper.sock --allow-uid $(id -u <test-user>) --caddy-admin /run/caddy/admin.sock`
 4. As `<test-user>`, send a `caddy.apply_route` request (see the format in
    `crates/kh-protocol/src/message.rs`, test `wire_format_is_stable`). Example
    in Python:
@@ -25,7 +25,7 @@ It was run once on 2026-12-17; the results are in the last section.
    s.sendall(struct.pack(">I", len(body)) + body)
    n = struct.unpack(">I", s.recv(4))[0]; print(s.recv(n).decode())
    ```
-5. Verify: `curl --unix-socket /run/keelhost/caddy-admin.sock -H 'Host: localhost' http://localhost/id/kh-route-demo`
+5. Verify: `curl --unix-socket /run/caddy/admin.sock -H 'Host: localhost' http://localhost/id/kh-route-demo`
 6. Negative tests: run step 4 as another user → the connection is closed with
    no answer; from inside a container, `/run/keelhost` is not visible.
 

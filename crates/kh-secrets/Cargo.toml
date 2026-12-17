@@ -1,0 +1,24 @@
+[package]
+name = "kh-secrets"
+description = "Secret encryption at rest, password hashing, TOTP and session tokens."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2.workspace = true
+chacha20poly1305.workspace = true
+data-encoding.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+hmac.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

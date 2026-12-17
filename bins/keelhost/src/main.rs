@@ -2,15 +2,80 @@
 //!
 //! Listens on loopback only. The panel is reached through an SSH tunnel,
 //! Cloudflare Access or WireGuard; it is never public by default.
+//!
+//! `keelhost openapi` prints the OpenAPI document and exits.
+//!
+//! Configuration comes from the environment (the systemd unit sets it):
+//!
+//! | Variable | Default |
+//! |---|---|
+//! | `KEELHOST_LISTEN` | `127.0.0.1:8470` |
+//! | `KEELHOST_STATE_DIR` | `/var/lib/keelhost` |
+//! | `KEELHOST_WEB_DIR` | `/usr/share/keelhost/web` (skipped if missing) |
+//! | `KEELHOST_HELPER_SOCKET` | `/run/keelhost/helper.sock` |
+//! | `KEELHOST_MASTER_KEY_FILE` | `$CREDENTIALS_DIRECTORY/keelhost-master-key` |
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
+use kh_deploy::{CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe};
+use kh_secrets::MasterKey;
+use kh_store::Store;
+use tokio::sync::{Notify, watch};
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:8470";
+const DEFAULT_STATE_DIR: &str = "/var/lib/keelhost";
+const DEFAULT_WEB_DIR: &str = "/usr/share/keelhost/web";
+const DEFAULT_HELPER_SOCKET: &str = "/run/keelhost/helper.sock";
+/// Image pulls can be slow on a small VPS; every other helper call is quick.
+const HELPER_TIMEOUT: Duration = Duration::from_secs(600);
+
+struct Config {
+    listen: SocketAddr,
+    state_dir: PathBuf,
+    web_dir: Option<PathBuf>,
+    helper_socket: PathBuf,
+    master_key_file: Option<PathBuf>,
+}
+
+fn env_or(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_owned())
+}
+
+impl Config {
+    fn from_env() -> anyhow::Result<Self> {
+        let listen: SocketAddr = env_or("KEELHOST_LISTEN", DEFAULT_LISTEN)
+            .parse()
+            .context("KEELHOST_LISTEN must be an ip:port")?;
+        anyhow::ensure!(
+            listen.ip().is_loopback(),
+            "refusing to listen on non-loopback address {listen}; expose the panel through a tunnel or Cloudflare Access"
+        );
+        let web_dir = PathBuf::from(env_or("KEELHOST_WEB_DIR", DEFAULT_WEB_DIR));
+        Ok(Self {
+            listen,
+            state_dir: env_or("KEELHOST_STATE_DIR", DEFAULT_STATE_DIR).into(),
+            web_dir: web_dir.join("200.html").is_file().then_some(web_dir),
+            helper_socket: env_or("KEELHOST_HELPER_SOCKET", DEFAULT_HELPER_SOCKET).into(),
+            master_key_file: std::env::var_os("KEELHOST_MASTER_KEY_FILE").map(PathBuf::from),
+        })
+    }
+}
+
+fn clock() -> Arc<dyn Fn() -> i64 + Send + Sync> {
+    Arc::new(kh_store::now)
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // `keelhost openapi` prints the API document for the web client
+    // generator (`bun run gen:api`) and exits.
+    if std::env::args().nth(1).as_deref() == Some("openapi") {
+        return print_openapi();
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -18,26 +83,78 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let listen: SocketAddr = std::env::var("KEELHOST_LISTEN")
-        .unwrap_or_else(|_| DEFAULT_LISTEN.to_owned())
-        .parse()
-        .context("KEELHOST_LISTEN must be an ip:port")?;
-    anyhow::ensure!(
-        listen.ip().is_loopback(),
-        "refusing to listen on non-loopback address {listen}; expose the panel through a tunnel or Cloudflare Access"
+    let cfg = Config::from_env()?;
+    let key = Arc::new(
+        MasterKey::load(cfg.master_key_file.as_deref())
+            .context("loading the master key (systemd credential or KEELHOST_MASTER_KEY_FILE)")?,
     );
+    let db = cfg.state_dir.join("state.db");
+    let store = Arc::new(Store::open(&db).with_context(|| format!("opening {}", db.display()))?);
+    let jobs = Arc::new(Notify::new());
 
-    let listener = tokio::net::TcpListener::bind(listen)
+    let deployer = Deployer {
+        store: store.clone(),
+        key: key.clone(),
+        helper: Arc::new(HelperClient::new(cfg.helper_socket.clone(), HELPER_TIMEOUT)),
+        dns: CloudflareDns {
+            store: store.clone(),
+            key: key.clone(),
+            api_base: kh_cloudflare::API_BASE.to_owned(),
+        },
+        probe: HttpProbe::default(),
+        config: DeployerConfig::default(),
+        clock: clock(),
+    };
+    let worker = kh_jobs::Worker::new(store.clone(), Arc::new(deployer), jobs.clone(), clock());
+
+    let config = kh_api::ApiConfig {
+        web_dir: cfg.web_dir.clone(),
+        ..kh_api::ApiConfig::default()
+    };
+    let state = kh_api::AppState::new(store, key, clock(), jobs, config);
+
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let worker_task = tokio::spawn(async move {
+        let mut stop = stop_rx;
+        if let Err(e) = worker
+            .run(async move { while stop.changed().await.is_ok() && !*stop.borrow() {} })
+            .await
+        {
+            tracing::error!(error = %e, "job worker stopped");
+        }
+    });
+
+    let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await
-        .with_context(|| format!("binding {listen}"))?;
-    tracing::info!(%listen, "keelhost listening");
-    axum_serve(listener).await
+        .with_context(|| format!("binding {}", cfg.listen))?;
+    tracing::info!(listen = %cfg.listen, web = cfg.web_dir.is_some(), "keelhost listening");
+    kh_api::serve(listener, state, shutdown_signal())
+        .await
+        .context("serving the API")?;
+
+    let _ = stop_tx.send(true);
+    let _ = worker_task.await;
+    Ok(())
 }
 
-async fn axum_serve(listener: tokio::net::TcpListener) -> anyhow::Result<()> {
-    kh_api::serve(listener, async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await
-    .context("serving the API")
+#[allow(clippy::print_stdout, reason = "the document is this command's output")]
+fn print_openapi() -> anyhow::Result<()> {
+    println!("{}", kh_api::openapi().to_pretty_json()?);
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+    tracing::info!("shutting down");
 }

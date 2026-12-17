@@ -1,8 +1,24 @@
-//! Deploy workflow. This crate turns domain values (`kh-core`) into typed
-//! helper requests (`kh-protocol`); it never talks to Docker or Caddy itself.
+//! Deploy workflow. This crate turns stored apps into typed helper
+//! requests (`kh-protocol`); it never talks to Docker or Caddy itself.
+//!
+//! A deploy is blue-green: the new container starts next to the old one on
+//! its own loopback port, must answer a health probe, and only then does
+//! the route move to it. The old container is removed after the switch. If
+//! anything fails before the switch, the new container is removed and the
+//! old one keeps serving.
 
-use kh_core::App;
-use kh_protocol::{AppName, ApplyRoute, Hostname, Operation, Request, Upstream};
+mod dns;
+mod helper;
+mod probe;
+mod workflow;
+
+pub use dns::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, CloudflareDns, Dns, DnsError, NoDns};
+pub use helper::{Helper, HelperClient, HelperError};
+pub use probe::{HttpProbe, Probe};
+pub use workflow::{Deployer, DeployerConfig, env_scope, settings};
+
+use kh_core::AppSlug;
+use kh_protocol::{AppName, Hostname};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -13,55 +29,18 @@ pub enum DeployError {
     InvalidForProtocol(String),
 }
 
-/// Builds the `caddy.apply_route` request for an app's container upstream.
-pub fn route_request(id: u64, app: &App) -> Result<Request, DeployError> {
-    if app.domains.is_empty() {
-        return Err(DeployError::NoDomains);
-    }
-    let hosts = app
-        .domains
-        .iter()
-        .map(|d| Hostname::parse(d).map_err(DeployError::InvalidForProtocol))
-        .collect::<Result<Vec<_>, _>>()?;
-    let name = AppName::parse(app.slug.as_str()).map_err(DeployError::InvalidForProtocol)?;
-    Ok(Request::new(
-        id,
-        Operation::CaddyApplyRoute(ApplyRoute {
-            app: name,
-            hosts,
-            upstream: Upstream::AppContainer {
-                port: app.internal_port,
-            },
-        }),
-    ))
+/// The helper's name for an app. Slugs are a subset of helper app names,
+/// so this only fails for reserved names.
+pub fn app_name(slug: &AppSlug) -> Result<AppName, DeployError> {
+    AppName::parse(slug.as_str()).map_err(DeployError::InvalidForProtocol)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kh_core::{AppSlug, Source};
-
-    fn app(domains: &[&str]) -> App {
-        App {
-            slug: AppSlug::parse("blog").unwrap(),
-            source: Source::OciImage {
-                reference: "ghcr.io/example/blog:1".into(),
-            },
-            domains: domains.iter().map(|s| s.to_string()).collect(),
-            internal_port: 8080,
-        }
+pub fn hostnames(domains: &[String]) -> Result<Vec<Hostname>, DeployError> {
+    if domains.is_empty() {
+        return Err(DeployError::NoDomains);
     }
-
-    #[test]
-    fn builds_route_request() {
-        let req = route_request(1, &app(&["blog.example.com"])).unwrap();
-        let json = serde_json::to_string(&req).unwrap();
-        assert!(json.contains(r#""upstream":{"kind":"app_container","port":8080}"#));
-    }
-
-    #[test]
-    fn rejects_bad_domains() {
-        assert_eq!(route_request(1, &app(&[])), Err(DeployError::NoDomains));
-        assert!(route_request(1, &app(&["localhost"])).is_err());
-    }
+    domains
+        .iter()
+        .map(|d| Hostname::parse(d).map_err(DeployError::InvalidForProtocol))
+        .collect()
 }

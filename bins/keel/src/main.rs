@@ -1,35 +1,113 @@
-//! `keel`: break-glass admin CLI, run as root over SSH.
+//! `keel`: break-glass admin CLI, run on the server over SSH.
 //!
-//! Planned commands: `keel recover`, `keel lockdown`, `keel ai off`.
+//! `bootstrap-token` and `gen-master-key` work today; `recover`,
+//! `lockdown` and `ai off` come in later phases.
 
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use anyhow::Context;
+use kh_secrets::{MasterKey, Token};
+use kh_store::Store;
 
 const USAGE: &str = "usage: keel <command>
 
 commands:
-  recover     reset the owner account and MFA (audited, notifies)
-  lockdown    revoke sessions and MCP tokens, disable AI, freeze deploys
-  ai off      disable every AI feature immediately
-  help        show this message";
+  bootstrap-token  print a one-time token for first-account setup (valid 30 minutes)
+  gen-master-key   print a new random master key (hex) for systemd-creds
+  recover          reset the owner account and MFA (audited, notifies)
+  lockdown         revoke sessions and MCP tokens, disable AI, freeze deploys
+  ai off           disable every AI feature immediately
+  help             show this message
+
+environment:
+  KEELHOST_STATE_DIR  where state.db lives (default /var/lib/keelhost)";
+
+const BOOTSTRAP_TTL_SECS: i64 = 30 * 60;
+
+fn state_db() -> PathBuf {
+    std::env::var_os("KEELHOST_STATE_DIR")
+        .map_or_else(|| PathBuf::from("/var/lib/keelhost"), PathBuf::from)
+        .join("state.db")
+}
+
+/// Effective uid of this process: `/proc/self` is owned by it.
+fn euid() -> Option<u32> {
+    std::fs::metadata("/proc/self").ok().map(|m| m.uid())
+}
+
+/// Refuses to touch `state.db` as a different user than its owner, so root
+/// never leaves root-owned WAL files the panel cannot open.
+fn check_owner(db: &Path) -> anyhow::Result<()> {
+    let meta = std::fs::metadata(db).with_context(|| {
+        format!(
+            "{} not found; start the keelhost service once first",
+            db.display()
+        )
+    })?;
+    if let Some(me) = euid() {
+        anyhow::ensure!(
+            me == meta.uid(),
+            "run this as the owner of {} (for example: sudo -u keelhost keel bootstrap-token)",
+            db.display()
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::print_stdout, reason = "the token is this command's output")]
+fn bootstrap_token() -> anyhow::Result<()> {
+    let db = state_db();
+    check_owner(&db)?;
+    let store = Store::open(&db).with_context(|| format!("opening {}", db.display()))?;
+    anyhow::ensure!(
+        store.user_count()? == 0,
+        "setup is already done; use `keel recover` to reset the owner account"
+    );
+    let token = Token::generate()?;
+    let expires = kh_store::now() + BOOTSTRAP_TTL_SECS;
+    store.create_bootstrap_token(&token.hash(), expires)?;
+    store.audit("keel", "bootstrap_token.created", "", "")?;
+    println!("{}", token.expose());
+    eprintln!("Paste this into the setup page within 30 minutes. It works once.");
+    Ok(())
+}
+
+#[allow(clippy::print_stdout, reason = "the key is this command's output")]
+fn gen_master_key() -> anyhow::Result<()> {
+    let key = MasterKey::generate()?;
+    println!("{}", key.to_hex().as_str());
+    Ok(())
+}
+
+fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
+    match words {
+        [] | ["help"] | ["--help"] | ["-h"] => {
+            eprintln!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        ["bootstrap-token"] => bootstrap_token().map(|()| ExitCode::SUCCESS),
+        ["gen-master-key"] => gen_master_key().map(|()| ExitCode::SUCCESS),
+        ["recover"] | ["lockdown"] | ["ai", "off"] => {
+            eprintln!("keel {}: not implemented yet", words.join(" "));
+            Ok(ExitCode::from(2))
+        }
+        _ => {
+            eprintln!("unknown command: {}\n\n{USAGE}", words.join(" "));
+            Ok(ExitCode::from(64))
+        }
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        [] | ["help"] | ["--help"] | ["-h"] => {
-            eprintln!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        ["recover"] | ["lockdown"] | ["ai", "off"] => {
-            eprintln!(
-                "keel {}: not implemented yet (phase 0 skeleton)",
-                words.join(" ")
-            );
-            ExitCode::from(2)
-        }
-        _ => {
-            eprintln!("unknown command: {}\n\n{USAGE}", words.join(" "));
-            ExitCode::from(64)
+    match run(&words) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("keel: {e:#}");
+            ExitCode::FAILURE
         }
     }
 }

@@ -1,0 +1,316 @@
+//! The job runner: deploy, remove and re-route apps.
+
+use std::ops::RangeInclusive;
+use std::sync::Arc;
+use std::time::Duration;
+
+use kh_core::{AppSlug, JobKind, Source};
+use kh_jobs::{Clock, Failure, Runner};
+use kh_protocol::{
+    AppDeployment, AppName, AppRef, ApplyRoute, EnvName, EnvValue, EnvVar, ImageRef, Limits,
+    OkDetail, Operation, PullImage, RunApp, Upstream,
+};
+use kh_secrets::MasterKey;
+use kh_store::apps::{AppRow, state};
+use kh_store::jobs::JobRow;
+use kh_store::{Store, StoreError};
+
+use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
+
+/// Setting keys the workflow reads.
+pub mod settings {
+    pub const PUBLIC_IPV4: &str = "server.public_ipv4";
+    pub const PUBLIC_IPV6: &str = "server.public_ipv6";
+}
+
+/// Scope under which an app's environment variables are sealed.
+pub fn env_scope(slug: &str) -> String {
+    format!("app:{slug}")
+}
+
+#[derive(Debug, Clone)]
+pub struct DeployerConfig {
+    /// Loopback ports for app containers; must match the helper's range.
+    pub port_range: RangeInclusive<u16>,
+    /// How long a new container has to answer its health probe.
+    pub health_deadline: Duration,
+}
+
+impl Default for DeployerConfig {
+    fn default() -> Self {
+        Self {
+            port_range: 20000..=29999,
+            health_deadline: Duration::from_secs(60),
+        }
+    }
+}
+
+pub struct Deployer<H, D, P> {
+    pub store: Arc<Store>,
+    pub key: Arc<MasterKey>,
+    pub helper: Arc<H>,
+    pub dns: D,
+    pub probe: P,
+    pub config: DeployerConfig,
+    pub clock: Clock,
+}
+
+impl<H, D, P> std::fmt::Debug for Deployer<H, D, P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Deployer")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+fn store_fail(e: StoreError) -> Failure {
+    Failure::transient(format!("state store: {e}"))
+}
+
+fn helper_fail(e: HelperError) -> Failure {
+    if e.is_transient() {
+        Failure::transient(e.to_string())
+    } else {
+        Failure::permanent(e.to_string())
+    }
+}
+
+fn unexpected(op: &str, detail: &OkDetail) -> Failure {
+    Failure::permanent(format!("unexpected helper answer to {op}: {detail:?}"))
+}
+
+/// The pieces of a stored app that a deploy needs, validated once.
+struct Target {
+    row: AppRow,
+    name: AppName,
+    image: ImageRef,
+}
+
+impl<H: Helper, D: crate::Dns, P: Probe> Deployer<H, D, P> {
+    fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    fn target(&self, slug: &AppSlug) -> Result<Target, Failure> {
+        let row = self
+            .store
+            .app(slug.as_str())
+            .map_err(store_fail)?
+            .ok_or_else(|| Failure::permanent("the app no longer exists"))?;
+        let source: Source = serde_json::from_str(&row.source_json)
+            .map_err(|e| Failure::permanent(format!("stored source is invalid: {e}")))?;
+        let Source::OciImage { reference } = source else {
+            return Err(Failure::permanent(
+                "only OCI image sources can be deployed in this version",
+            ));
+        };
+        let image = ImageRef::parse(&reference).map_err(Failure::permanent)?;
+        let name = app_name(slug).map_err(|e| Failure::permanent(e.to_string()))?;
+        Ok(Target { row, name, image })
+    }
+
+    fn env(&self, slug: &str) -> Result<Vec<EnvVar>, Failure> {
+        let scope = env_scope(slug);
+        let sealed = self.store.secrets(&scope).map_err(store_fail)?;
+        sealed
+            .into_iter()
+            .map(|(name, bytes)| {
+                let plain = self
+                    .key
+                    .open(&scope, &name, &bytes)
+                    .map_err(|e| Failure::permanent(format!("env {name}: {e}")))?;
+                let text = std::str::from_utf8(&plain)
+                    .map_err(|_| Failure::permanent(format!("env {name} is not UTF-8")))?;
+                Ok(EnvVar {
+                    name: EnvName::parse(&name).map_err(Failure::permanent)?,
+                    value: EnvValue::parse(text).map_err(Failure::permanent)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn ensure_dns(&self, domains: &[String]) -> Result<(), Failure> {
+        let ip = |key| self.store.setting(key).ok().flatten();
+        let v4 = ip(settings::PUBLIC_IPV4).and_then(|s| s.parse().ok());
+        let v6 = ip(settings::PUBLIC_IPV6).and_then(|s| s.parse().ok());
+        if v4.is_none() && v6.is_none() {
+            tracing::info!("no public address configured; leaving DNS alone");
+            return Ok(());
+        }
+        match self.dns.ensure(domains, v4, v6).await {
+            Ok(managed) => {
+                tracing::info!(managed, "DNS checked");
+                Ok(())
+            }
+            Err(e) if e.is_transient() => Err(Failure::transient(format!("DNS: {e}"))),
+            Err(e) => Err(Failure::permanent(format!("DNS: {e}"))),
+        }
+    }
+
+    async fn deploy(&self, slug: &AppSlug) -> Result<(), Failure> {
+        let t = self.target(slug)?;
+        let hosts = hostnames(&t.row.domains).map_err(|e| Failure::permanent(e.to_string()))?;
+        self.ensure_dns(&t.row.domains).await?;
+        let id = self
+            .store
+            .create_deployment(slug.as_str(), self.now())
+            .map_err(store_fail)?;
+        match self.start_and_route(&t, id, hosts).await {
+            Ok(()) => self.retire_previous(&t, id).await,
+            Err(f) => {
+                self.remove_container(&t.name, id).await;
+                let _ = self.store.fail_deployment(id, &f.message, self.now());
+                Err(f)
+            }
+        }
+    }
+
+    async fn start_and_route(
+        &self,
+        t: &Target,
+        id: i64,
+        hosts: Vec<kh_protocol::Hostname>,
+    ) -> Result<(), Failure> {
+        let pull = Operation::DockerPullImage(PullImage {
+            image: t.image.clone(),
+        });
+        let digest = match self.helper.call(pull).await.map_err(helper_fail)? {
+            OkDetail::ImagePulled { digest } => digest,
+            other => return Err(unexpected("pull", &other)),
+        };
+        let port = self
+            .store
+            .assign_port(id, digest.as_str(), &self.config.port_range)
+            .map_err(store_fail)?;
+        let app = AppRef {
+            app: t.name.clone(),
+        };
+        self.helper
+            .call(Operation::DockerEnsureNetwork(app))
+            .await
+            .map_err(helper_fail)?;
+        let limits = Limits {
+            memory_mib: t.row.limits.memory_mib,
+            cpu_millis: t.row.limits.cpu_millis,
+            pids: t.row.limits.pids,
+        };
+        let run = RunApp {
+            app: t.name.clone(),
+            deployment: u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?,
+            image: t.image.pinned_to(&digest),
+            container_port: t.row.internal_port,
+            host_port: port,
+            limits,
+            env: self.env(&t.row.slug)?,
+        };
+        self.helper
+            .call(Operation::DockerRunApp(run))
+            .await
+            .map_err(helper_fail)?;
+        self.probe
+            .wait_healthy(port, self.config.health_deadline)
+            .await
+            .map_err(|e| Failure::permanent(format!("the app did not answer on its port: {e}")))?;
+        let route = ApplyRoute {
+            app: t.name.clone(),
+            hosts,
+            upstream: Upstream::Loopback { port },
+        };
+        self.helper
+            .call(Operation::CaddyApplyRoute(route))
+            .await
+            .map_err(helper_fail)?;
+        Ok(())
+    }
+
+    async fn retire_previous(&self, t: &Target, id: i64) -> Result<(), Failure> {
+        let old = self
+            .store
+            .promote_deployment(&t.row.slug, id, self.now())
+            .map_err(store_fail)?;
+        for d in old {
+            self.remove_container(&t.name, d.id).await;
+        }
+        Ok(())
+    }
+
+    /// Best effort: a leftover container is reported, not fatal.
+    async fn remove_container(&self, app: &AppName, id: i64) {
+        let Ok(deployment) = u64::try_from(id) else {
+            return;
+        };
+        let op = Operation::DockerRemoveAppContainer(AppDeployment {
+            app: app.clone(),
+            deployment,
+        });
+        if let Err(e) = self.helper.call(op).await {
+            tracing::warn!(deployment = id, error = %e, "could not remove container");
+        }
+    }
+
+    async fn remove_app(&self, slug: &AppSlug) -> Result<(), Failure> {
+        let name = app_name(slug).map_err(|e| Failure::permanent(e.to_string()))?;
+        self.helper
+            .call(Operation::CaddyRemoveRoute(AppRef { app: name.clone() }))
+            .await
+            .map_err(helper_fail)?;
+        let deployments = self
+            .store
+            .deployments(slug.as_str(), u32::MAX)
+            .map_err(store_fail)?;
+        for d in deployments
+            .iter()
+            .filter(|d| d.state == state::LIVE || d.state == state::STARTING)
+        {
+            let op = Operation::DockerRemoveAppContainer(AppDeployment {
+                app: name.clone(),
+                deployment: u64::try_from(d.id).unwrap_or_default(),
+            });
+            self.helper.call(op).await.map_err(helper_fail)?;
+        }
+        self.store.delete_app(slug.as_str()).map_err(store_fail)?;
+        Ok(())
+    }
+
+    async fn reroute(&self, slug: &AppSlug) -> Result<(), Failure> {
+        let t = self.target(slug)?;
+        let live = self
+            .store
+            .live_deployment(slug.as_str())
+            .map_err(store_fail)?
+            .ok_or_else(|| Failure::permanent("the app has no live deployment"))?;
+        let port = live
+            .host_port
+            .ok_or_else(|| Failure::permanent("live deployment has no port"))?;
+        let hosts = hostnames(&t.row.domains).map_err(|e| Failure::permanent(e.to_string()))?;
+        self.ensure_dns(&t.row.domains).await?;
+        let route = ApplyRoute {
+            app: t.name,
+            hosts,
+            upstream: Upstream::Loopback { port },
+        };
+        self.helper
+            .call(Operation::CaddyApplyRoute(route))
+            .await
+            .map_err(helper_fail)
+            .map(|_| ())
+    }
+}
+
+impl<H: Helper, D: Dns, P: Probe> Runner for Deployer<H, D, P> {
+    async fn run(&self, job: &JobRow) -> Result<(), Failure> {
+        let kind: JobKind = serde_json::from_str(&job.kind_json)
+            .map_err(|e| Failure::permanent(format!("unknown job: {e}")))?;
+        match &kind {
+            JobKind::Deploy { app } => self.deploy(app).await,
+            JobKind::RemoveApp { app } => self.remove_app(app).await,
+            JobKind::ApplyRoute { app } => self.reroute(app).await,
+            JobKind::Rollback { .. } | JobKind::Backup { .. } => Err(Failure::permanent(
+                "this job kind is not supported in this version",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

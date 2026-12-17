@@ -1,13 +1,14 @@
-//! A deliberately tiny HTTP/1.1 client for the Caddy admin API over a Unix
-//! socket. The helper may not depend on HTTP crates (lint-arch), and the
-//! admin API needs only one request per connection with `Connection: close`.
+//! A deliberately tiny HTTP/1.1 client for the Caddy admin API and the
+//! Docker Engine API, both over Unix sockets. The helper may not depend on
+//! HTTP crates (lint-arch), and both APIs need only one request per
+//! connection with `Connection: close`.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-/// Largest response body the helper will buffer from Caddy.
+/// Default cap on a buffered response.
 pub const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug)]
@@ -15,18 +16,16 @@ pub enum HttpError {
     Io(std::io::Error),
     InvalidRequest(&'static str),
     InvalidResponse(&'static str),
-    TooLarge,
+    TooLarge(u64),
 }
 
 impl std::fmt::Display for HttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            HttpError::Io(e) => write!(f, "I/O error talking to Caddy: {e}"),
+            HttpError::Io(e) => write!(f, "I/O error on the API socket: {e}"),
             HttpError::InvalidRequest(m) => write!(f, "invalid request: {m}"),
-            HttpError::InvalidResponse(m) => write!(f, "invalid response from Caddy: {m}"),
-            HttpError::TooLarge => {
-                write!(f, "response from Caddy exceeds {MAX_RESPONSE_BYTES} bytes")
-            }
+            HttpError::InvalidResponse(m) => write!(f, "invalid HTTP response: {m}"),
+            HttpError::TooLarge(max) => write!(f, "response exceeds {max} bytes"),
         }
     }
 }
@@ -51,13 +50,27 @@ impl HttpResponse {
     }
 }
 
-/// Sends one request and reads the whole response.
+/// Sends one request and reads the whole response (at most
+/// [`MAX_RESPONSE_BYTES`]).
 pub fn request(
     socket: &Path,
     method: &str,
     path: &str,
     body: Option<&[u8]>,
     timeout: Duration,
+) -> Result<HttpResponse, HttpError> {
+    request_limited(socket, method, path, body, timeout, MAX_RESPONSE_BYTES)
+}
+
+/// Like [`request`], with a caller-chosen response cap. `timeout` applies
+/// to each read and write, not to the whole exchange.
+pub fn request_limited(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout: Duration,
+    max_bytes: u64,
 ) -> Result<HttpResponse, HttpError> {
     if !matches!(method, "GET" | "POST" | "PATCH" | "PUT" | "DELETE") {
         return Err(HttpError::InvalidRequest("unsupported method"));
@@ -73,7 +86,7 @@ pub fn request(
 
     let body = body.unwrap_or_default();
     // Caddy checks Host against its allowed origins; for a Unix socket the
-    // defaults include "localhost".
+    // defaults include "localhost". Docker ignores it.
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -84,9 +97,9 @@ pub fn request(
     stream.flush()?;
 
     let mut raw = Vec::new();
-    stream.take(MAX_RESPONSE_BYTES + 1).read_to_end(&mut raw)?;
-    if raw.len() as u64 > MAX_RESPONSE_BYTES {
-        return Err(HttpError::TooLarge);
+    stream.take(max_bytes + 1).read_to_end(&mut raw)?;
+    if raw.len() as u64 > max_bytes {
+        return Err(HttpError::TooLarge(max_bytes));
     }
     parse_response(&raw)
 }

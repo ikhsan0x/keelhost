@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+kh-secrets.workspace = true
+kh-store.workspace = true
 
 [lints]
 workspace = true

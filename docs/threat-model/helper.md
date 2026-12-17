@@ -9,7 +9,7 @@ independent second control.
 ```text
 browser ──HTTPS──> keelhost (non-root) ──/run/keelhost/helper.sock──> keelhost-helper (root)
                                                                         │
-                                       /run/keelhost/caddy-admin.sock <─┘ (0600, caddy/root only)
+                                                /run/caddy/admin.sock <─┘ (0600, caddy/root only)
 app container ──(no access to /run/keelhost, not mounted)
 ```
 
