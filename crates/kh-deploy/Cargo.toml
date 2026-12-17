@@ -1,6 +1,6 @@
 [package]
 name = "kh-deploy"
-description = "Deploy workflow; talks to keelhost-helper through kh-protocol."
+description = "Deploy workflow: DNS, image pull, hardened container, health probe, route switch, cleanup."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,12 +8,20 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+kh-cloudflare.workspace = true
 kh-core.workspace = true
+kh-jobs.workspace = true
 kh-protocol.workspace = true
+kh-secrets.workspace = true
+kh-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true

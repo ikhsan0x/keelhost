@@ -16,6 +16,10 @@ pub mod token;
 pub mod totp;
 pub mod vault;
 
+pub use token::Token;
+pub use totp::TotpSecret;
+pub use vault::MasterKey;
+
 use thiserror::Error;
 
 #[derive(Debug, Error)]
