@@ -15,9 +15,12 @@
 //! | `KEELHOST_HELPER_SOCKET` | `/run/keelhost/helper.sock` |
 //! | `KEELHOST_MASTER_KEY_FILE` | `$CREDENTIALS_DIRECTORY/keelhost-master-key` |
 //! | `KEELHOST_GIT` | `/usr/bin/git` |
+//! | `KEELHOST_RESTIC` | `/usr/bin/restic` |
 //!
 //! Git builds write their contexts to `$KEELHOST_STATE_DIR/builds` (the
 //! helper's `--build-dir`) and check out into `$KEELHOST_STATE_DIR/checkouts`.
+//! Backups stage in `$KEELHOST_STATE_DIR/backup-staging` and keep restic's
+//! cache in `$KEELHOST_STATE_DIR/restic-cache`.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -25,6 +28,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use kh_deploy::backup::Backups;
+use kh_deploy::backup::restic::{Restic, ResticConfig};
 use kh_deploy::source::{GitConfig, GitFetcher};
 use kh_deploy::{
     CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe, Monitor, MonitorConfig,
@@ -54,6 +59,7 @@ struct Config {
     helper_socket: PathBuf,
     master_key_file: Option<PathBuf>,
     git: PathBuf,
+    restic: PathBuf,
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -77,6 +83,7 @@ impl Config {
             helper_socket: env_or("KEELHOST_HELPER_SOCKET", DEFAULT_HELPER_SOCKET).into(),
             master_key_file: std::env::var_os("KEELHOST_MASTER_KEY_FILE").map(PathBuf::from),
             git: env_or("KEELHOST_GIT", "/usr/bin/git").into(),
+            restic: env_or("KEELHOST_RESTIC", "/usr/bin/restic").into(),
         })
     }
 }
@@ -157,12 +164,32 @@ async fn main() -> anyhow::Result<()> {
         HostCollector::new("/proc", cfg.state_dir.clone()),
     )
     .context("starting the monitor")?;
-    let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config);
+    let restic = Restic::new(ResticConfig {
+        restic: cfg.restic.clone(),
+        cache_dir: cfg.state_dir.join("restic-cache"),
+        ..ResticConfig::default()
+    });
+    let backups = Backups::new(
+        store.clone(),
+        key.clone(),
+        Arc::new(restic),
+        cfg.state_dir.join("backup-staging"),
+        clock(),
+    );
+    backups
+        .recover()
+        .context("cleaning up after an interrupted backup")?;
+    let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config)
+        .with_backups(backups.clone());
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut monitor_stop = stop_rx.clone();
     let monitor_task = tokio::spawn(monitor.run(async move {
         while monitor_stop.changed().await.is_ok() && !*monitor_stop.borrow() {}
+    }));
+    let mut backup_stop = stop_rx.clone();
+    let backup_task = tokio::spawn(backups.run_schedule(async move {
+        while backup_stop.changed().await.is_ok() && !*backup_stop.borrow() {}
     }));
     let worker_task = tokio::spawn(async move {
         let mut stop = stop_rx;
@@ -185,6 +212,7 @@ async fn main() -> anyhow::Result<()> {
     let _ = stop_tx.send(true);
     let _ = worker_task.await;
     let _ = monitor_task.await;
+    let _ = backup_task.await;
     Ok(())
 }
 
