@@ -1021,8 +1021,12 @@ name = "keel"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "kh-core",
+ "kh-deploy",
  "kh-secrets",
  "kh-store",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -1149,6 +1153,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
