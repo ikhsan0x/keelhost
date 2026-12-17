@@ -66,6 +66,37 @@ pub enum Source {
     StaticSite { url: String, branch: String },
 }
 
+impl Source {
+    /// Container port a static site's server listens on.
+    pub const STATIC_SITE_PORT: u16 = 8080;
+
+    /// Checks the fields that end up on a `git` command line or in a build
+    /// request. OCI references are checked by the helper protocol types.
+    pub fn validate(&self) -> Result<(), CoreError> {
+        match self {
+            Source::OciImage { .. } => Ok(()),
+            Source::GitDockerfile {
+                url,
+                branch,
+                dockerfile,
+            } => {
+                crate::source::GitUrl::parse(url)?;
+                crate::source::check_branch(branch)?;
+                crate::source::check_repo_path(dockerfile)
+            }
+            Source::StaticSite { url, branch } => {
+                crate::source::GitUrl::parse(url)?;
+                crate::source::check_branch(branch)
+            }
+        }
+    }
+
+    /// True for sources the panel builds from Git.
+    pub fn is_git(&self) -> bool {
+        !matches!(self, Source::OciImage { .. })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
     pub slug: AppSlug,

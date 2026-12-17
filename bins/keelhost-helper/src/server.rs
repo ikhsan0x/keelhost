@@ -1,12 +1,16 @@
 //! Socket server: bind, authenticate peers, read frames, dispatch.
 //!
-//! Connections are served one at a time. Caddy and firewall changes must
-//! not interleave, and the panel is the only client, so a sequential loop
-//! is both simpler and safer than a thread per connection.
+//! Each connection gets a thread (at most `max_connections`), but the
+//! operations themselves stay serialized: every operation except a build
+//! takes one lock, so Caddy and Docker changes never interleave. Builds
+//! take a lock of their own, so one long build runs at a time without
+//! blocking route changes or the monitor's reads.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use kh_protocol::{
     ErrorCode, FRAME_HEADER_LEN, OkDetail, Operation, ProtocolError, Request, Response, decode_len,
@@ -15,6 +19,7 @@ use kh_protocol::{
 
 use crate::caddy::{CaddyAdmin, CaddyError};
 use crate::config::Config;
+use crate::context;
 use crate::docker::{DockerApi, DockerError};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
@@ -24,6 +29,11 @@ pub struct Server {
     config: Config,
     caddy: CaddyAdmin,
     docker: DockerApi,
+    /// Held while any operation other than a build runs.
+    ops: Mutex<()>,
+    /// Held while a build runs.
+    builds: Mutex<()>,
+    connections: AtomicUsize,
 }
 
 impl Server {
@@ -42,6 +52,9 @@ impl Server {
             config,
             caddy,
             docker,
+            ops: Mutex::new(()),
+            builds: Mutex::new(()),
+            connections: AtomicUsize::new(0),
         }
     }
 
@@ -79,11 +92,28 @@ impl Server {
         Ok(listener)
     }
 
-    /// Accept loop. Never returns unless accepting itself fails.
-    pub fn serve(&self, listener: &UnixListener) -> std::io::Result<()> {
+    /// Accept loop. Never returns unless accepting itself fails. Past
+    /// `max_connections`, new connections are closed unanswered.
+    pub fn serve(self: Arc<Self>, listener: &UnixListener) -> std::io::Result<()> {
         loop {
             let (stream, _) = listener.accept()?;
-            self.handle_connection(stream);
+            let open = self.connections.fetch_add(1, Ordering::SeqCst);
+            if open >= self.config.max_connections {
+                self.connections.fetch_sub(1, Ordering::SeqCst);
+                log(format_args!("too many connections; closing a new one"));
+                continue;
+            }
+            let server = Arc::clone(&self);
+            let spawned = std::thread::Builder::new()
+                .name("helper-conn".into())
+                .spawn(move || {
+                    server.handle_connection(stream);
+                    server.connections.fetch_sub(1, Ordering::SeqCst);
+                });
+            if let Err(e) = spawned {
+                self.connections.fetch_sub(1, Ordering::SeqCst);
+                log(format_args!("could not start a connection thread: {e}"));
+            }
         }
     }
 
@@ -136,7 +166,14 @@ impl Server {
 
     /// Runs one validated request. Every path through here is logged.
     pub fn dispatch(&self, cred: &PeerCred, req: &Request) -> Response {
-        let resp = match self.run(&req.op) {
+        let lock = match req.op {
+            Operation::DockerBuildImage(_) => &self.builds,
+            _ => &self.ops,
+        };
+        // A poisoned lock only means an earlier request panicked; the
+        // guarded state is (), so carrying on is safe.
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let resp = match self.run(cred, &req.op) {
             Ok(detail) => Response::ok(req.id, detail),
             Err((code, message)) => Response::err(req.id, code, message),
         };
@@ -144,6 +181,7 @@ impl Server {
             kh_protocol::Outcome::Ok(_) => "ok".to_owned(),
             kh_protocol::Outcome::Err { code, .. } => format!("{code:?}"),
         };
+        drop(guard);
         log(format_args!(
             "uid={} pid={} id={} op={} result={result}",
             cred.uid,
@@ -155,7 +193,7 @@ impl Server {
     }
 
     /// Checks the invariants for `op`, then performs it.
-    fn run(&self, op: &Operation) -> Result<OkDetail, (ErrorCode, String)> {
+    fn run(&self, cred: &PeerCred, op: &Operation) -> Result<OkDetail, (ErrorCode, String)> {
         let ports = &self.config.app_port_range;
         match op {
             Operation::Ping => Ok(OkDetail::Pong),
@@ -216,6 +254,24 @@ impl Server {
                     containers,
                     truncated,
                 })
+            }
+            Operation::DockerBuildImage(args) => {
+                invariants::check_build(args).map_err(violation)?;
+                // The context must belong to the peer that asked for the
+                // build, not merely to some allowed uid.
+                let (mut file, len) = context::open(
+                    &self.config.build_dir,
+                    &args.app,
+                    args.build,
+                    &[cred.uid],
+                    self.config.max_build_context_bytes,
+                )
+                .map_err(|e| (ErrorCode::InvariantViolation, e.to_string()))?;
+                let (image, log) = self
+                    .docker
+                    .build_image(args, &mut file, len, self.config.build_timeout)
+                    .map_err(docker_err)?;
+                Ok(OkDetail::ImageBuilt { image, log })
             }
         }
     }

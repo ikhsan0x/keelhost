@@ -31,7 +31,20 @@ pub struct DockerState {
     pub tamper: Option<(String, Value)>,
     /// Pull answers 200 with this error inside the progress stream.
     pub pull_error: Option<String>,
+    /// Built image tag -> image inspect answer.
+    pub built: BTreeMap<String, Value>,
+    /// Build answers 200 with this error inside the output stream.
+    pub build_error: Option<String>,
+    /// Built images lose their labels, simulating a Dockerfile that
+    /// cleared them or a daemon that ignored the `labels` option.
+    pub build_drops_labels: bool,
+    /// How long a build takes.
+    pub build_delay: Option<std::time::Duration>,
 }
+
+/// Image id the fake gives every build.
+pub const FAKE_BUILD_ID: &str =
+    "sha256:2222222222222222222222222222222222222222222222222222222222222222";
 
 #[derive(Debug, Clone)]
 pub struct FakeDocker {
@@ -52,7 +65,11 @@ impl FakeDocker {
         let worker = fake.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
-                worker.handle(stream.unwrap());
+                // One thread per connection, like the daemon: a slow build
+                // must not hold up other requests.
+                let worker = worker.clone();
+                let stream = stream.unwrap();
+                thread::spawn(move || worker.handle(stream));
             }
         });
         fake
@@ -74,6 +91,9 @@ impl FakeDocker {
             return (400, msg("bad API version"));
         };
         let (route, query) = path.split_once('?').unwrap_or((path, ""));
+        if method == "POST" && route == "/build" {
+            return self.build(query);
+        }
         let mut st = self.state.lock().unwrap();
         match (method, route) {
             ("POST", "/images/create") => {
@@ -86,6 +106,13 @@ impl FakeDocker {
                 let sep = if tag.starts_with("sha256:") { "@" } else { ":" };
                 st.pulled.push(format!("{from}{sep}{tag}"));
                 (200, "{\"status\":\"Downloaded newer image\"}\n".into())
+            }
+            ("GET", r) if r.starts_with("/images/keelhost.invalid/") && r.ends_with("/json") => {
+                let tag = &r["/images/".len()..r.len() - "/json".len()];
+                match st.built.get(tag) {
+                    Some(info) => (200, info.to_string()),
+                    None => (404, msg("No such image")),
+                }
             }
             ("GET", r) if r.starts_with("/images/") && r.ends_with("/json") => {
                 let reference = &r["/images/".len()..r.len() - "/json".len()];
@@ -162,6 +189,39 @@ impl FakeDocker {
         }
     }
 
+    /// `POST /build`: records nothing beyond the request itself, answers
+    /// with an output stream and remembers the image under its tag.
+    fn build(&self, query: &str) -> (u16, String) {
+        let delay = self.state.lock().unwrap().build_delay;
+        if let Some(d) = delay {
+            thread::sleep(d);
+        }
+        let mut st = self.state.lock().unwrap();
+        let mut out = String::new();
+        for line in ["Step 1/2 : FROM nginx", "Step 2/2 : COPY . /srv"] {
+            out.push_str(&json!({ "stream": format!("{line}\n") }).to_string());
+            out.push('\n');
+        }
+        if let Some(e) = &st.build_error {
+            out.push_str(&json!({"errorDetail": {"message": e}, "error": e}).to_string());
+            out.push('\n');
+            return (200, out);
+        }
+        let tag = decode(&param(query, "t"));
+        let labels: Value = if st.build_drops_labels {
+            json!({})
+        } else {
+            serde_json::from_str(&decode(&param(query, "labels"))).unwrap()
+        };
+        st.built.insert(
+            tag,
+            json!({ "Id": FAKE_BUILD_ID, "Config": { "Labels": labels } }),
+        );
+        out.push_str(&json!({"aux": {"ID": FAKE_BUILD_ID}}).to_string());
+        out.push('\n');
+        (200, out)
+    }
+
     pub fn requests(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
     }
@@ -190,7 +250,13 @@ fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>) -> String {
     if let Some((k, v)) = tamper {
         host_config[k] = v;
     }
+    // Like the daemon: top-level `Image` is the resolved image id.
+    let id = match create["Image"].as_str() {
+        Some(i) if i.starts_with("sha256:") => i.to_owned(),
+        _ => FAKE_DIGEST.to_owned(),
+    };
     json!({
+        "Image": id,
         "Config": { "Labels": create["Labels"].clone(), "Image": create["Image"].clone() },
         "HostConfig": host_config,
         "State": { "Status": if *running { "running" } else { "created" }, "OOMKilled": false },
@@ -209,6 +275,24 @@ fn fake_stats(create: &Value) -> Value {
         "blkio_stats": {"io_service_bytes_recursive": [{"op": "read", "value": 4096}]},
         "pids_stats": {"current": 3}
     })
+}
+
+/// Percent-decoding for query values.
+pub fn decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap();
+            out.push(u8::from_str_radix(hex, 16).unwrap());
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
 }
 
 fn msg(m: &str) -> String {

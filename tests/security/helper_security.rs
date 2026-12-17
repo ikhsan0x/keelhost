@@ -4,10 +4,13 @@
 // Test-only crate: panicking on unexpected values is the point.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use keelhost_tests::{Harness, current_uid};
+use std::time::{Duration, Instant};
+
+use keelhost_tests::{FAKE_BUILD_ID, Harness, current_uid, decode};
 use kh_protocol::{
-    AppDeployment, AppName, AppRef, ApplyRoute, EnvName, EnvValue, EnvVar, ErrorCode, Hostname,
-    ImageRef, Limits, OkDetail, Operation, Outcome, PullImage, Request, RunApp, Upstream,
+    AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnvName,
+    EnvValue, EnvVar, ErrorCode, Hostname, ImageRef, Limits, OkDetail, Operation, Outcome,
+    PullImage, Request, RunApp, Upstream,
 };
 use serde_json::json;
 
@@ -138,7 +141,7 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":3,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":4,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
@@ -151,26 +154,46 @@ fn malformed_and_foreign_requests_are_rejected() {
             ErrorCode::UnsupportedVersion,
         ),
         (
-            frame(r#"{"version":2,"id":1,"op":{"name":"docker.stats"}}"#),
+            frame(r#"{"version":3,"id":1,"op":{"name":"docker.stats"}}"#),
             ErrorCode::UnsupportedVersion,
         ),
         // docker.stats takes no arguments: no filter, no container name.
         (
             frame(
-                r#"{"version":3,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
+                r#"{"version":4,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":3,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+                r#"{"version":4,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
+                r#"{"version":4,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
+            ),
+            ErrorCode::Malformed,
+        ),
+        // docker.build_image names no path or file: only an app, a build
+        // number and a Dockerfile path inside the context.
+        (
+            frame(
+                r#"{"version":4,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
+            ),
+            ErrorCode::Malformed,
+        ),
+        (
+            frame(
+                r#"{"version":4,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
+            ),
+            ErrorCode::Malformed,
+        ),
+        (
+            frame(
+                r#"{"version":4,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -339,4 +362,191 @@ fn stats_never_report_or_touch_foreign_containers() {
             r.path
         );
     }
+}
+
+fn build(app: &str, build: u64) -> Operation {
+    Operation::DockerBuildImage(BuildImage {
+        app: AppName::parse(app).unwrap(),
+        build,
+        dockerfile: ContextPath::parse("Dockerfile").unwrap(),
+        limits: BuildLimits {
+            memory_mib: 512,
+            cpu_millis: 1000,
+        },
+    })
+}
+
+fn built_image(resp: &kh_protocol::Response) -> ImageRef {
+    match &resp.outcome {
+        Outcome::Ok(OkDetail::ImageBuilt { image, .. }) => image.clone(),
+        other => panic!("expected ImageBuilt, got {other:?}"),
+    }
+}
+
+fn build_requests(h: &Harness) -> usize {
+    h.docker
+        .requests()
+        .iter()
+        .filter(|r| r.path.starts_with("/v1.44/build"))
+        .count()
+}
+
+#[test]
+fn build_runs_on_the_apps_network_and_the_image_is_run_by_id() {
+    let h = Harness::start(None, vec![]);
+    let context = b"not really a tar, the fake does not unpack it";
+    h.write_context("blog", 7, context);
+    let resp = h.call(&Request::new(1, build("blog", 7))).unwrap();
+    let image = built_image(&resp);
+    assert_eq!(
+        image.as_str(),
+        format!("keelhost.invalid/blog@{FAKE_BUILD_ID}")
+    );
+    let reqs = h.docker.requests();
+    let b = reqs
+        .iter()
+        .find(|r| r.path.starts_with("/v1.44/build?"))
+        .unwrap();
+    assert_eq!(b.body_len, context.len());
+    let query = decode(b.path.split_once('?').unwrap().1);
+    for part in [
+        "t=keelhost.invalid/blog:b7",
+        "networkmode=kh-net-blog",
+        "dockerfile=Dockerfile",
+        "pull=1",
+        "version=1",
+    ] {
+        assert!(query.contains(part), "{part} missing from {query}");
+    }
+    // The built image runs under its id, and the read-back checks it.
+    let mut run = run_app(PINNED, 20001);
+    run.image = image;
+    let resp = h
+        .call(&Request::new(2, Operation::DockerRunApp(run)))
+        .unwrap();
+    assert!(
+        matches!(resp.outcome, Outcome::Ok(_)),
+        "built image did not run: {resp:?}"
+    );
+    let st = h.docker.state.lock().unwrap();
+    assert_eq!(st.containers["kh-app-blog-d1"].0["Image"], FAKE_BUILD_ID);
+}
+
+#[test]
+fn build_context_must_be_a_plain_file_under_the_build_dir() {
+    let h = Harness::start(None, vec![]);
+    // Missing context.
+    let resp = h.call(&Request::new(1, build("blog", 1))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    // A symlink to a file the panel may not read.
+    std::fs::create_dir_all(h.build_dir().join("blog")).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", h.build_dir().join("blog/2.tar")).unwrap();
+    let resp = h.call(&Request::new(2, build("blog", 2))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    // A symlinked app directory.
+    let elsewhere = h.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("3.tar"), b"x").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, h.build_dir().join("shop")).unwrap();
+    let resp = h.call(&Request::new(3, build("shop", 3))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    // A hard link to another file.
+    let original = h.dir.path().join("original");
+    std::fs::write(&original, b"x").unwrap();
+    std::fs::hard_link(&original, h.build_dir().join("blog/4.tar")).unwrap();
+    let resp = h.call(&Request::new(4, build("blog", 4))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    // Build number 0 and a reserved app name.
+    h.write_context("blog", 0, b"x");
+    let resp = h.call(&Request::new(5, build("blog", 0))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    h.write_context("keelhost", 1, b"x");
+    let resp = h.call(&Request::new(6, build("keelhost", 1))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    assert_eq!(build_requests(&h), 0);
+}
+
+#[test]
+fn build_context_size_is_capped() {
+    let h = Harness::start_with(None, vec![], |c| c.max_build_context_bytes = 16);
+    h.write_context("blog", 1, &[0u8; 17]);
+    let resp = h.call(&Request::new(1, build("blog", 1))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    assert_eq!(build_requests(&h), 0);
+}
+
+#[test]
+fn an_app_cannot_run_or_pull_another_apps_build() {
+    let h = Harness::start(None, vec![]);
+    let mut run = run_app(PINNED, 20001);
+    run.image = ImageRef::parse(&format!("keelhost.invalid/shop@{FAKE_BUILD_ID}")).unwrap();
+    let resp = h
+        .call(&Request::new(1, Operation::DockerRunApp(run)))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    for image in ["keelhost.invalid/blog:b1", "keelhost.invalid/blog"] {
+        let resp = h
+            .call(&Request::new(
+                2,
+                Operation::DockerPullImage(PullImage {
+                    image: ImageRef::parse(image).unwrap(),
+                }),
+            ))
+            .unwrap();
+        assert_eq!(err_code(&resp), ErrorCode::InvariantViolation, "{image}");
+    }
+    assert!(h.docker.requests().is_empty());
+}
+
+#[test]
+fn build_errors_come_back_with_the_log_tail() {
+    let h = Harness::start(None, vec![]);
+    h.docker.state.lock().unwrap().build_error = Some("COPY failed: no such file".into());
+    h.write_context("blog", 1, b"x");
+    let resp = h.call(&Request::new(1, build("blog", 1))).unwrap();
+    let Outcome::Err { code, message } = &resp.outcome else {
+        panic!("expected an error, got {resp:?}");
+    };
+    assert_eq!(*code, ErrorCode::Upstream);
+    assert!(message.contains("COPY failed"), "{message}");
+    assert!(message.contains("Step 2/2"), "{message}");
+}
+
+#[test]
+fn a_build_without_keelhost_labels_is_not_accepted() {
+    let h = Harness::start(None, vec![]);
+    h.docker.state.lock().unwrap().build_drops_labels = true;
+    h.write_context("blog", 1, b"x");
+    let resp = h.call(&Request::new(1, build("blog", 1))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Conflict);
+}
+
+#[test]
+fn a_running_build_does_not_hold_up_other_operations() {
+    let h = Harness::start(None, vec![]);
+    h.docker.state.lock().unwrap().build_delay = Some(Duration::from_millis(1500));
+    h.write_context("blog", 1, b"x");
+    let builder = {
+        let mut s = h.connect();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        std::io::Write::write_all(
+            &mut s,
+            &kh_protocol::encode_frame(&Request::new(1, build("blog", 1))).unwrap(),
+        )
+        .unwrap();
+        s
+    };
+    // Give the build time to reach the daemon.
+    std::thread::sleep(Duration::from_millis(200));
+    let start = Instant::now();
+    let resp = h.call(&Request::new(2, Operation::DockerStats)).unwrap();
+    assert!(matches!(resp.outcome, Outcome::Ok(_)), "{resp:?}");
+    assert!(
+        start.elapsed() < Duration::from_millis(1000),
+        "stats waited for the build: {:?}",
+        start.elapsed()
+    );
+    let mut builder = builder;
+    let resp = keelhost_tests::read_response(&mut builder).unwrap();
+    built_image(&resp);
 }

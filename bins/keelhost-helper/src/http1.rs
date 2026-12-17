@@ -72,6 +72,56 @@ pub fn request_limited(
     timeout: Duration,
     max_bytes: u64,
 ) -> Result<HttpResponse, HttpError> {
+    let body = body.unwrap_or_default();
+    let len = body.len() as u64;
+    exchange(
+        socket,
+        method,
+        path,
+        "application/json",
+        &mut &body[..],
+        len,
+        timeout,
+        max_bytes,
+    )
+}
+
+/// Sends exactly `len` bytes read from `body` as the request body (an
+/// image build context), then reads the response like [`request_limited`].
+#[allow(clippy::too_many_arguments)]
+pub fn request_stream(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &mut dyn Read,
+    len: u64,
+    timeout: Duration,
+    max_bytes: u64,
+) -> Result<HttpResponse, HttpError> {
+    exchange(
+        socket,
+        method,
+        path,
+        content_type,
+        body,
+        len,
+        timeout,
+        max_bytes,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn exchange(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &mut dyn Read,
+    len: u64,
+    timeout: Duration,
+    max_bytes: u64,
+) -> Result<HttpResponse, HttpError> {
     if !matches!(method, "GET" | "POST" | "PATCH" | "PUT" | "DELETE") {
         return Err(HttpError::InvalidRequest("unsupported method"));
     }
@@ -80,20 +130,24 @@ pub fn request_limited(
             "path must be absolute and printable",
         ));
     }
+    if !matches!(content_type, "application/json" | "application/x-tar") {
+        return Err(HttpError::InvalidRequest("unsupported content type"));
+    }
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
 
-    let body = body.unwrap_or_default();
     // Caddy checks Host against its allowed origins; for a Unix socket the
     // defaults include "localhost". Docker ignores it.
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+         Content-Type: {content_type}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
+    let sent = std::io::copy(&mut body.take(len), &mut stream)?;
+    if sent != len {
+        return Err(HttpError::InvalidRequest("body is shorter than its length"));
+    }
     stream.flush()?;
 
     let mut raw = Vec::new();
