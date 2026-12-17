@@ -186,6 +186,12 @@ impl Harness {
         initial_routes: Vec<Value>,
         adjust: impl FnOnce(&mut Config),
     ) -> Self {
+        // The helper narrows the process-wide umask while it binds its
+        // socket. Tests run in parallel threads of one process, so another
+        // harness creating its temp dir or sockets at that moment would get
+        // unusable permissions. Serialise the whole setup.
+        static START: Mutex<()> = Mutex::new(());
+        let _guard = START.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let caddy = FakeCaddy::start(dir.path(), initial_routes);
         let docker = FakeDocker::start(dir.path());
@@ -219,15 +225,16 @@ impl Harness {
     /// Sends one request and returns the response, or `None` if the helper
     /// closed the connection without answering.
     pub fn call(&self, req: &Request) -> Option<Response> {
-        let mut s = self.connect();
-        s.write_all(&encode_frame(req).unwrap()).unwrap();
-        read_response(&mut s)
+        self.call_raw(&encode_frame(req).unwrap())
     }
 
     /// Sends raw bytes (for malformed-input tests).
     pub fn call_raw(&self, bytes: &[u8]) -> Option<Response> {
         let mut s = self.connect();
-        s.write_all(bytes).unwrap();
+        // A rejected peer may see the connection closed before its write
+        // finishes (broken pipe). That is the same outcome as no answer, and
+        // any answer already sent is still read below.
+        let _ = s.write_all(bytes);
         read_response(&mut s)
     }
 }
