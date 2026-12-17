@@ -1,5 +1,5 @@
-//! Test support: a fake Caddy admin API on a Unix socket and a helper
-//! harness. Test-only code, so `unwrap`/`expect` are acceptable here.
+//! Test support: fake Caddy admin and Docker Engine APIs on Unix sockets
+//! and a helper harness. Test-only code, so `unwrap`/`expect` are acceptable here.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -17,6 +17,9 @@ use std::time::Duration;
 use keelhost_helper::{Config, Server};
 use kh_protocol::{FRAME_HEADER_LEN, Request, Response, decode_len, decode_response, encode_frame};
 use serde_json::{Value, json};
+
+mod fake_docker;
+pub use fake_docker::{DockerState, FAKE_DIGEST, FakeDocker};
 
 /// One request the fake Caddy received.
 #[derive(Debug, Clone)]
@@ -55,39 +58,11 @@ impl FakeCaddy {
     }
 
     fn handle(&self, stream: UnixStream) {
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        let mut parts = line.split_whitespace();
-        let method = parts.next().unwrap_or_default().to_owned();
-        let path = parts.next().unwrap_or_default().to_owned();
-        let mut host = String::new();
-        let mut len = 0usize;
-        loop {
-            let mut h = String::new();
-            reader.read_line(&mut h).unwrap();
-            let h = h.trim_end();
-            if h.is_empty() {
-                break;
-            }
-            let (k, v) = h.split_once(':').unwrap();
-            if k.eq_ignore_ascii_case("content-length") {
-                len = v.trim().parse().unwrap();
-            }
-            if k.eq_ignore_ascii_case("host") {
-                host = v.trim().to_owned();
-            }
-        }
-        let mut body = vec![0u8; len];
-        reader.read_exact(&mut body).unwrap();
-        let body = String::from_utf8(body).unwrap();
-        self.seen.lock().unwrap().push(Seen {
-            method: method.clone(),
-            path: path.clone(),
-            host,
-            body: body.clone(),
-        });
-
+        let seen = read_http_request(&stream);
+        self.seen.lock().unwrap().push(seen.clone());
+        let Seen {
+            method, path, body, ..
+        } = seen;
         let (status, out) = self.route(&method, &path, &body);
         let mut stream = stream;
         // Answer GETs chunked, like Go's net/http does for larger bodies,
@@ -128,6 +103,13 @@ impl FakeCaddy {
                 Some(i) => (200, routes[i].to_string()),
                 None => (404, json!({"error": "unknown object ID"}).to_string()),
             },
+            ("DELETE", p) if p.starts_with("/id/") => match find(&routes, &p[4..]) {
+                Some(i) => {
+                    routes.remove(i);
+                    (200, String::new())
+                }
+                None => (404, json!({"error": "unknown object ID"}).to_string()),
+            },
             ("PATCH", p) if p.starts_with("/id/") => match find(&routes, &p[4..]) {
                 Some(i) => {
                     routes[i] = serde_json::from_str(body).unwrap();
@@ -148,27 +130,75 @@ impl FakeCaddy {
     }
 }
 
-/// A helper server running in a background thread, plus its fake Caddy.
+/// Reads one HTTP/1.1 request (request line, headers, Content-Length body).
+pub fn read_http_request(stream: &UnixStream) -> Seen {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_owned();
+    let path = parts.next().unwrap_or_default().to_owned();
+    let mut host = String::new();
+    let mut len = 0usize;
+    loop {
+        let mut h = String::new();
+        reader.read_line(&mut h).unwrap();
+        let h = h.trim_end();
+        if h.is_empty() {
+            break;
+        }
+        let (k, v) = h.split_once(':').unwrap();
+        if k.eq_ignore_ascii_case("content-length") {
+            len = v.trim().parse().unwrap();
+        }
+        if k.eq_ignore_ascii_case("host") {
+            host = v.trim().to_owned();
+        }
+    }
+    let mut body = vec![0u8; len];
+    reader.read_exact(&mut body).unwrap();
+    Seen {
+        method,
+        path,
+        host,
+        body: String::from_utf8(body).unwrap(),
+    }
+}
+
+/// A helper server running in a background thread, plus its fakes.
 #[derive(Debug)]
 pub struct Harness {
     pub dir: tempfile::TempDir,
     pub helper_socket: PathBuf,
     pub caddy: FakeCaddy,
+    pub docker: FakeDocker,
 }
 
 impl Harness {
     /// Starts a helper that allows `allowed_uids` (defaults to our own uid).
     pub fn start(allowed_uids: Option<Vec<u32>>, initial_routes: Vec<Value>) -> Self {
+        Self::start_with(allowed_uids, initial_routes, |_| {})
+    }
+
+    /// Like `start`, with a hook to adjust the helper's config.
+    pub fn start_with(
+        allowed_uids: Option<Vec<u32>>,
+        initial_routes: Vec<Value>,
+        adjust: impl FnOnce(&mut Config),
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let caddy = FakeCaddy::start(dir.path(), initial_routes);
+        let docker = FakeDocker::start(dir.path());
         let helper_socket = dir.path().join("helper.sock");
-        let config = Config {
+        let mut config = Config {
             socket_path: helper_socket.clone(),
             allowed_uids: allowed_uids.unwrap_or_else(|| vec![current_uid()]),
             caddy_admin_socket: caddy.socket.clone(),
+            docker_socket: docker.socket.clone(),
             io_timeout: Duration::from_secs(2),
             ..Config::default()
         };
+        adjust(&mut config);
         let server = Server::new(config);
         let listener = server.bind().unwrap();
         thread::spawn(move || server.serve(&listener));
@@ -176,6 +206,7 @@ impl Harness {
             dir,
             helper_socket,
             caddy,
+            docker,
         }
     }
 

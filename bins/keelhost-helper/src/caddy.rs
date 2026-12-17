@@ -1,10 +1,11 @@
-//! `caddy.apply_route`: create or replace one app's route through the Caddy
-//! admin API, which listens on a 0600 Unix socket owned by the helper.
+//! `caddy.apply_route` and `caddy.remove_route`: manage one app's route
+//! through the Caddy admin API, which listens on a 0600 Unix socket that only
+//! root and the `caddy` user can open.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kh_protocol::{ApplyRoute, RouteChange};
+use kh_protocol::{AppName, ApplyRoute, RouteChange};
 use serde_json::{Value, json};
 
 use crate::http1::{self, HttpError};
@@ -147,6 +148,32 @@ impl CaddyAdmin {
             )));
         }
         Ok((id, change))
+    }
+}
+
+impl CaddyAdmin {
+    /// Deletes the app's route. Returns whether it existed.
+    pub fn remove_route(&self, app: &AppName) -> Result<bool, CaddyError> {
+        let id = route_id(app);
+        let resp = http1::request(
+            &self.socket,
+            "DELETE",
+            &format!("/id/{id}"),
+            None,
+            self.timeout,
+        )?;
+        if resp.is_success() {
+            return Ok(true);
+        }
+        // Caddy answers an unknown @id with 404 (older builds: 400 "unknown object ID").
+        let body = String::from_utf8_lossy(&resp.body);
+        if resp.status == 404 || (resp.status == 400 && body.contains("unknown object ID")) {
+            return Ok(false);
+        }
+        Err(CaddyError::Status {
+            status: resp.status,
+            body: body.chars().take(512).collect(),
+        })
     }
 }
 
