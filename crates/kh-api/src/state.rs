@@ -1,0 +1,97 @@
+//! Shared state handed to every handler.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use kh_secrets::MasterKey;
+use kh_store::Store;
+use tokio::sync::Notify;
+
+/// Seconds since the Unix epoch. Injected so tests can move time.
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+#[derive(Debug, Clone)]
+pub struct ApiConfig {
+    /// Built web UI (`apps/web/build`). `None` serves the API only.
+    pub web_dir: Option<PathBuf>,
+    /// Cloudflare API base; a mock server in tests.
+    pub cloudflare_api: String,
+}
+
+impl Default for ApiConfig {
+    fn default() -> Self {
+        Self {
+            web_dir: None,
+            cloudflare_api: kh_cloudflare::API_BASE.to_owned(),
+        }
+    }
+}
+
+/// What [`AppState`] dereferences to. Fields stay crate-private.
+pub struct Inner {
+    pub(crate) store: Arc<Store>,
+    pub(crate) key: Arc<MasterKey>,
+    pub(crate) clock: Clock,
+    /// Wakes the job worker when a job is queued.
+    pub(crate) jobs: Arc<Notify>,
+    pub(crate) config: ApiConfig,
+}
+
+#[derive(Clone)]
+pub struct AppState(Arc<Inner>);
+
+impl std::fmt::Debug for Inner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inner")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState").finish_non_exhaustive()
+    }
+}
+
+impl std::ops::Deref for AppState {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        &self.0
+    }
+}
+
+impl AppState {
+    pub fn new(
+        store: Arc<Store>,
+        key: Arc<MasterKey>,
+        clock: Clock,
+        jobs: Arc<Notify>,
+        config: ApiConfig,
+    ) -> Self {
+        Self(Arc::new(Inner {
+            store,
+            key,
+            clock,
+            jobs,
+            config,
+        }))
+    }
+
+    pub(crate) fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// Appends to the audit log. A failed audit write fails the request:
+    /// an action that cannot be recorded should not happen silently.
+    pub(crate) fn audit(
+        &self,
+        actor: &str,
+        action: &str,
+        target: &str,
+        detail: &str,
+    ) -> crate::ApiResult<()> {
+        self.store.audit(actor, action, target, detail)?;
+        Ok(())
+    }
+}
