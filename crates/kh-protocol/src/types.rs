@@ -270,6 +270,97 @@ impl ImageRef {
     }
 }
 
+/// Registry name of images the helper builds itself. `.invalid` never
+/// resolves (RFC 2606), so such a name can never be pulled from anywhere,
+/// and a pushed image on a public registry can never pose as a local build.
+pub const BUILT_IMAGE_REGISTRY: &str = "keelhost.invalid";
+
+impl ImageRef {
+    /// Repository of an app's local builds: `keelhost.invalid/<app>`.
+    pub fn built_repository(app: &AppName) -> String {
+        format!("{BUILT_IMAGE_REGISTRY}/{}", app.as_str())
+    }
+
+    /// The tag a build gets: `keelhost.invalid/<app>:b<build>`.
+    pub fn built_tag(app: &AppName, build: u64) -> String {
+        format!("{}:b{build}", Self::built_repository(app))
+    }
+
+    /// `keelhost.invalid/<app>@<image id>`, the pinned name of a build.
+    pub fn built(app: &AppName, image_id: &ImageDigest) -> ImageRef {
+        let repository = Self::built_repository(app);
+        ImageRef {
+            raw: format!("{repository}@{}", image_id.as_str()),
+            repository,
+            tag: None,
+            digest: Some(image_id.clone()),
+        }
+    }
+
+    /// True when the reference names a local build (any app's).
+    pub fn is_built(&self) -> bool {
+        self.repository
+            .strip_prefix(BUILT_IMAGE_REGISTRY)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
+/// A path inside a build context, such as `Dockerfile` or
+/// `docker/web.Dockerfile`: relative, `/`-separated, no `.` or `..`
+/// components, nothing that reads as an option.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ContextPath(String);
+
+impl ContextPath {
+    pub const MAX_LEN: usize = 200;
+
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let ok = !raw.is_empty()
+            && raw.len() <= Self::MAX_LEN
+            && raw.split('/').all(|c| {
+                !c.is_empty()
+                    && c != "."
+                    && c != ".."
+                    && !c.starts_with('-')
+                    && c.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            });
+        if ok {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(format!("invalid path in build context {raw:?}"))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ContextPath {
+    type Error = String;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
+}
+
+impl From<ContextPath> for String {
+    fn from(value: ContextPath) -> Self {
+        value.0
+    }
+}
+
+/// Resource limits of one image build. Builds get no pids limit because
+/// the Engine API has no such build option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildLimits {
+    pub memory_mib: u32,
+    /// CPU in thousandths of a core (1000 = one core).
+    pub cpu_millis: u32,
+}
+
 fn looks_like_registry(first: &str) -> bool {
     first.contains('.') || first.contains(':') || first == "localhost"
 }
@@ -504,6 +595,50 @@ mod tests {
             format!("ghcr.io/acme/web@sha256:{}", "a".repeat(64))
         );
         assert_eq!(ImageRef::parse(p.as_str()).unwrap(), p);
+    }
+
+    #[test]
+    fn built_images() {
+        let app = AppName::parse("blog").unwrap();
+        let id = ImageDigest::parse(&format!("sha256:{}", "b".repeat(64))).unwrap();
+        let r = ImageRef::built(&app, &id);
+        assert!(r.is_built() && r.is_pinned());
+        assert_eq!(r.repository(), "keelhost.invalid/blog");
+        assert_eq!(ImageRef::parse(r.as_str()).unwrap(), r);
+        assert_eq!(ImageRef::built_tag(&app, 7), "keelhost.invalid/blog:b7");
+        assert!(ImageRef::parse(&ImageRef::built_tag(&app, 7)).is_ok());
+        for other in [
+            "nginx",
+            "keelhost.invalidx/blog",
+            "ghcr.io/keelhost.invalid/x",
+        ] {
+            assert!(!ImageRef::parse(other).unwrap().is_built(), "{other}");
+        }
+    }
+
+    #[test]
+    fn context_paths() {
+        for ok in [
+            "Dockerfile",
+            "docker/web.Dockerfile",
+            ".keelhost.Dockerfile",
+        ] {
+            assert!(ContextPath::parse(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "/Dockerfile",
+            "../x",
+            "a/../b",
+            "./x",
+            "a//b",
+            "-f",
+            "a b",
+            "a\\b",
+            "a/",
+        ] {
+            assert!(ContextPath::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

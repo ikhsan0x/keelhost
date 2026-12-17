@@ -1,9 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppName, EnvVar, Hostname, ImageDigest, ImageRef, Limits, ProtocolError, Upstream};
+use crate::{
+    AppName, BuildLimits, ContextPath, EnvVar, Hostname, ImageDigest, ImageRef, Limits,
+    ProtocolError, Upstream,
+};
 
 /// Bumped on any incompatible change. Both sides must match exactly.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 
 /// Panel -> helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +60,10 @@ pub enum Operation {
     /// Resource counters of every Keelhost-managed container. Read-only.
     #[serde(rename = "docker.stats")]
     DockerStats,
+    /// Build an image from a context tarball the panel left at a path the
+    /// helper derives from the app and build number.
+    #[serde(rename = "docker.build_image")]
+    DockerBuildImage(BuildImage),
 }
 
 impl Operation {
@@ -71,6 +78,7 @@ impl Operation {
             Operation::DockerRemoveAppContainer(_) => "docker.remove_app_container",
             Operation::DockerAppStatus(_) => "docker.app_status",
             Operation::DockerStats => "docker.stats",
+            Operation::DockerBuildImage(_) => "docker.build_image",
         }
     }
 }
@@ -106,6 +114,20 @@ pub struct AppDeployment {
 #[serde(deny_unknown_fields)]
 pub struct PullImage {
     pub image: ImageRef,
+}
+
+/// One image build. The request names no file path: the helper opens
+/// `<build dir>/<app>/<build>.tar` itself, and fixes the tag, network and
+/// every other build option.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildImage {
+    pub app: AppName,
+    /// Build number, unique per app (the deploy uses its deployment id).
+    pub build: u64,
+    /// Dockerfile inside the context.
+    pub dockerfile: ContextPath,
+    pub limits: BuildLimits,
 }
 
 /// Everything the helper needs to start one deployment. There is no field
@@ -243,6 +265,19 @@ pub enum OkDetail {
         /// True when more managed containers exist than fit one answer.
         truncated: bool,
     },
+    ImageBuilt {
+        /// `keelhost.invalid/<app>@<image id>`, ready for `docker.run_app`.
+        image: ImageRef,
+        /// The last lines of build output, at most [`OkDetail::MAX_LOG_LINES`].
+        log: Vec<String>,
+    },
+}
+
+impl OkDetail {
+    /// Build output lines returned with a build result or failure.
+    pub const MAX_LOG_LINES: usize = 60;
+    /// Characters kept per build output line.
+    pub const MAX_LOG_LINE: usize = 240;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,18 +363,18 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":3,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
+            r#"{"version":4,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
         );
     }
 
     #[test]
     fn rejects_other_versions_before_parsing_the_rest() {
-        let body = br#"{"version":4,"id":1,"op":{"name":"future.op"}}"#;
+        let body = br#"{"version":5,"id":1,"op":{"name":"future.op"}}"#;
         assert!(matches!(
             decode_request(body),
             Err(ProtocolError::UnsupportedVersion {
-                got: 4,
-                supported: 3
+                got: 5,
+                supported: 4
             })
         ));
     }
@@ -347,11 +382,11 @@ mod tests {
     #[test]
     fn rejects_unknown_operations_and_fields() {
         for body in [
-            r#"{"version":3,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
-            r#"{"version":3,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
-            r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
-            r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
-            r#"{"version":3,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":4,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
+            r#"{"version":4,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
+            r#"{"version":4,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
+            r#"{"version":4,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":4,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
         ] {
             assert!(decode_request(body.as_bytes()).is_err(), "{body}");
         }
@@ -361,7 +396,7 @@ mod tests {
     fn run_app_rejects_unsafe_extras() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":3,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":4,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = wrap(&format!("{base}}}"));
         assert!(decode_request(ok.as_bytes()).is_ok(), "{ok}");
@@ -384,7 +419,7 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_env_values() {
-        let body = r#"{"version":3,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
+        let body = r#"{"version":4,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
         let req = decode_request(body.as_bytes()).unwrap();
         assert!(!format!("{req:?}").contains("canary-7f3a"));
     }
@@ -419,10 +454,52 @@ mod tests {
 
     #[test]
     fn stats_takes_no_arguments() {
-        let ok = br#"{"version":3,"id":1,"op":{"name":"docker.stats"}}"#;
+        let ok = br#"{"version":4,"id":1,"op":{"name":"docker.stats"}}"#;
         assert_eq!(decode_request(ok).unwrap().op, Operation::DockerStats);
-        let extra = br#"{"version":3,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
+        let extra = br#"{"version":4,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
         assert!(decode_request(extra).is_err());
+    }
+
+    #[test]
+    fn build_image_takes_no_path_or_options() {
+        let base = r#"{"app":"blog","build":12,"dockerfile":"Dockerfile","limits":{"memory_mib":1024,"cpu_millis":1000}"#;
+        let wrap = |args: &str| {
+            format!(r#"{{"version":4,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
+        };
+        assert!(decode_request(wrap(&format!("{base}}}")).as_bytes()).is_ok());
+        for extra in [
+            r#","context":"/etc""#,
+            r#","path":"/root/x.tar""#,
+            r#","network_mode":"host""#,
+            r#","tag":"nginx:latest""#,
+            r#","buildargs":{"A":"b"}"#,
+            r#","remote":"https://example.com/x.tar""#,
+        ] {
+            let body = wrap(&format!("{base}{extra}}}"));
+            assert!(decode_request(body.as_bytes()).is_err(), "{extra}");
+        }
+        for path in ["/etc/passwd", "../x", "a/../../b", "-f"] {
+            let body = wrap(&format!("{}}}", base.replace("Dockerfile", path)));
+            assert!(decode_request(body.as_bytes()).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn build_answer_for_the_maximum_fits_one_frame() {
+        let app = AppName::parse(&"a".repeat(AppName::MAX_LEN)).unwrap();
+        let id = ImageDigest::parse(&format!("sha256:{}", "f".repeat(64))).unwrap();
+        let line =
+            "\u{1b}".repeat(OkDetail::MAX_LOG_LINE / 6) + &"x".repeat(OkDetail::MAX_LOG_LINE);
+        let line: String = line.chars().take(OkDetail::MAX_LOG_LINE).collect();
+        let resp = Response::ok(
+            u64::MAX,
+            OkDetail::ImageBuilt {
+                image: ImageRef::built(&app, &id),
+                log: vec![line; OkDetail::MAX_LOG_LINES],
+            },
+        );
+        let frame = encode_frame(&resp).unwrap();
+        assert_eq!(decode_response(&frame[FRAME_HEADER_LEN..]).unwrap(), resp);
     }
 
     #[test]

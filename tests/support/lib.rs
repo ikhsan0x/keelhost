@@ -19,7 +19,7 @@ use kh_protocol::{FRAME_HEADER_LEN, Request, Response, decode_len, decode_respon
 use serde_json::{Value, json};
 
 mod fake_docker;
-pub use fake_docker::{DockerState, FAKE_DIGEST, FakeDocker};
+pub use fake_docker::{DockerState, FAKE_BUILD_ID, FAKE_DIGEST, FakeDocker, decode};
 
 /// One request the fake Caddy received.
 #[derive(Debug, Clone)]
@@ -27,7 +27,10 @@ pub struct Seen {
     pub method: String,
     pub path: String,
     pub host: String,
+    /// The body as text (lossy: build contexts are binary tar data).
     pub body: String,
+    /// The body's length in bytes.
+    pub body_len: usize,
 }
 
 /// In-memory stand-in for Caddy's admin API, covering only the endpoints
@@ -172,7 +175,8 @@ pub fn read_http_request(stream: &UnixStream) -> Seen {
         method,
         path,
         host,
-        body: String::from_utf8(body).unwrap(),
+        body_len: body.len(),
+        body: String::from_utf8_lossy(&body).into_owned(),
     }
 }
 
@@ -207,7 +211,10 @@ impl Harness {
         let caddy = FakeCaddy::start(dir.path(), initial_routes);
         let docker = FakeDocker::start(dir.path());
         let helper_socket = dir.path().join("helper.sock");
+        let build_dir = dir.path().join("builds");
+        std::fs::create_dir(&build_dir).unwrap();
         let mut config = Config {
+            build_dir,
             socket_path: helper_socket.clone(),
             allowed_uids: allowed_uids.unwrap_or_else(|| vec![current_uid()]),
             caddy_admin_socket: caddy.socket.clone(),
@@ -216,7 +223,7 @@ impl Harness {
             ..Config::default()
         };
         adjust(&mut config);
-        let server = Server::new(config);
+        let server = std::sync::Arc::new(Server::new(config));
         let listener = server.bind().unwrap();
         thread::spawn(move || server.serve(&listener));
         Harness {
@@ -225,6 +232,20 @@ impl Harness {
             caddy,
             docker,
         }
+    }
+
+    /// Where the helper looks for build contexts.
+    pub fn build_dir(&self) -> PathBuf {
+        self.dir.path().join("builds")
+    }
+
+    /// Writes a build context the way the panel would.
+    pub fn write_context(&self, app: &str, build: u64, bytes: &[u8]) -> PathBuf {
+        let dir = self.build_dir().join(app);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{build}.tar"));
+        std::fs::write(&path, bytes).unwrap();
+        path
     }
 
     pub fn connect(&self) -> UnixStream {
