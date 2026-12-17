@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use kh_deploy::backup::Backups;
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
@@ -37,6 +38,8 @@ pub struct Inner {
     /// Wakes the job worker when a job is queued.
     pub(crate) jobs: Arc<Notify>,
     pub(crate) config: ApiConfig,
+    /// Off-site backups; `None` when the panel runs without them.
+    pub(crate) backups: Option<Arc<Backups>>,
 }
 
 #[derive(Clone)]
@@ -79,7 +82,23 @@ impl AppState {
             clock,
             jobs,
             config,
+            backups: None,
         }))
+    }
+
+    /// Adds the backup service. Call right after [`AppState::new`].
+    #[must_use]
+    pub fn with_backups(self, backups: Arc<Backups>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.backups = Some(backups);
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!("backups were added after the state was shared; they stay off");
+                Self(shared)
+            }
+        }
     }
 
     pub(crate) fn now(&self) -> i64 {
