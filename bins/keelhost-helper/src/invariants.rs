@@ -102,6 +102,11 @@ pub fn check_pull(image: &ImageRef) -> Result<(), Violation> {
     Ok(())
 }
 
+/// `docker.stats` takes no arguments and only reads. What keeps it safe is
+/// in `docker::parse_managed_list`: only containers whose labels and name
+/// both say they are Keelhost's are ever inspected.
+pub fn check_stats() {}
+
 pub fn check_deployment(deployment: u64) -> Result<(), Violation> {
     if deployment == 0 || deployment > 999_999_999 {
         return violation("deployment number must be between 1 and 999999999");

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use keelhost_tests::{FAKE_DIGEST, Harness, current_uid};
 use kh_protocol::{
-    AppDeployment, AppName, AppRef, ContainerState, EnvName, EnvValue, EnvVar, ImageRef, Limits,
-    OkDetail, Operation, Outcome, PullImage, Request, RunApp,
+    AppDeployment, AppName, AppRef, ContainerState, EnvName, EnvValue, EnvVar, ImageDigest,
+    ImageRef, Limits, OkDetail, Operation, Outcome, PullImage, Request, RunApp,
 };
 use serde_json::json;
 
@@ -130,6 +130,44 @@ fn deploy_cycle_against_fake_docker() {
         body["HostConfig"]["PortBindings"]["8080/tcp"][0]["HostIp"],
         "127.0.0.1"
     );
+}
+
+#[test]
+fn stats_report_running_apps_against_fake_docker() {
+    let h = Harness::start(None, vec![]);
+    let name = AppName::parse("blog").unwrap();
+    ok(
+        &h,
+        Operation::DockerEnsureNetwork(AppRef { app: name.clone() }),
+    );
+    let pinned = ImageRef::parse("nginx:1.27")
+        .unwrap()
+        .pinned_to(&ImageDigest::parse(FAKE_DIGEST).unwrap());
+    ok(
+        &h,
+        Operation::DockerRunApp(run_app("blog", pinned, 8080, 20001)),
+    );
+    h.docker.add_foreign_container("portainer");
+    let OkDetail::ContainerStats {
+        containers,
+        truncated,
+    } = ok(&h, Operation::DockerStats)
+    else {
+        panic!("expected ContainerStats");
+    };
+    assert!(!truncated);
+    assert_eq!(containers.len(), 1);
+    let c = &containers[0];
+    assert_eq!(c.app, name);
+    assert_eq!(c.deployment, 1);
+    assert_eq!(c.state, ContainerState::Running);
+    assert_eq!(c.cpu_ns, 2_000_000_000);
+    // usage minus inactive_file, as `docker stats` shows it.
+    assert_eq!(c.mem_bytes, 20 * 1024 * 1024);
+    assert_eq!(c.mem_limit_bytes, 128 * 1024 * 1024);
+    assert_eq!((c.net_rx_bytes, c.net_tx_bytes), (1000, 2000));
+    assert_eq!(c.blk_read_bytes, 4096);
+    assert_eq!(c.pids, 3);
 }
 
 /// GETs `/` on 127.0.0.1:`port` until it answers or `deadline` passes.

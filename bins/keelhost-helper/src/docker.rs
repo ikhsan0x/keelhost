@@ -11,11 +11,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kh_protocol::{AppName, ContainerState, ImageDigest, ImageRef, RunApp};
+use kh_protocol::{AppName, ContainerSample, ContainerState, ImageDigest, ImageRef, RunApp};
 use serde_json::{Value, json};
 
 use crate::http1::{self, HttpError};
-use crate::invariants::{MANAGED_LABEL, container_name, network_name};
+use crate::invariants::{
+    CONTAINER_PREFIX, MANAGED_LABEL, check_deployment, container_name, network_name,
+};
 
 /// Engine API version. Docker 25+ supports it; Docker 29 dropped older ones.
 pub const API_VERSION: &str = "v1.44";
@@ -280,6 +282,174 @@ impl DockerApi {
         };
         check_managed(info.get("Config").unwrap_or(&Value::Null), app, &name)?;
         Ok(parse_status(&info))
+    }
+
+    /// Counters for every managed container, capped at
+    /// [`ContainerSample::MAX_PER_ANSWER`]. Returns (samples, truncated).
+    /// Only containers that carry the Keelhost labels and the name the
+    /// helper would have given them are read; anything else is skipped.
+    pub fn stats(&self) -> Result<(Vec<ContainerSample>, bool), DockerError> {
+        let list = self.call("GET", MANAGED_LIST_PATH, None)?;
+        let mut managed = parse_managed_list(&list);
+        let truncated = managed.len() > ContainerSample::MAX_PER_ANSWER;
+        managed.truncate(ContainerSample::MAX_PER_ANSWER);
+        let mut out = Vec::with_capacity(managed.len());
+        for m in managed {
+            let name = container_name(&m.app, m.deployment);
+            // The container may vanish between the list and these calls.
+            let Some(info) = self.get_optional(&format!("/containers/{name}/json"))? else {
+                continue;
+            };
+            if check_managed(info.get("Config").unwrap_or(&Value::Null), &m.app, &name).is_err() {
+                continue;
+            }
+            let (state, restart_count, oom_killed) = parse_status(&info);
+            let counters = if state == ContainerState::Running {
+                match self.get_optional(&format!(
+                    "/containers/{name}/stats?stream=false&one-shot=true"
+                ))? {
+                    Some(stats) => parse_stats(&stats),
+                    None => Counters::default(),
+                }
+            } else {
+                Counters::default()
+            };
+            out.push(ContainerSample {
+                app: m.app,
+                deployment: m.deployment,
+                state,
+                restart_count,
+                oom_killed,
+                cpu_ns: counters.cpu_ns,
+                mem_bytes: counters.mem_bytes,
+                mem_limit_bytes: counters.mem_limit_bytes,
+                net_rx_bytes: counters.net_rx_bytes,
+                net_tx_bytes: counters.net_tx_bytes,
+                blk_read_bytes: counters.blk_read_bytes,
+                blk_write_bytes: counters.blk_write_bytes,
+                pids: counters.pids,
+            });
+        }
+        Ok((out, truncated))
+    }
+}
+
+/// `GET /containers/json?all=true` filtered on the managed label
+/// (`filters={"label":["keelhost.managed=true"]}`, URL-encoded).
+pub const MANAGED_LIST_PATH: &str =
+    "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22keelhost.managed%3Dtrue%22%5D%7D";
+
+/// A managed container found in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Managed {
+    pub app: AppName,
+    pub deployment: u64,
+}
+
+/// Picks the containers that carry valid Keelhost labels and whose name is
+/// exactly the one the helper derives from them. Sorted by name.
+pub fn parse_managed_list(list: &Value) -> Vec<Managed> {
+    let mut out: Vec<Managed> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let labels = c.get("Labels")?;
+            let label = |k: &str| labels.get(k).and_then(Value::as_str);
+            if label(MANAGED_LABEL) != Some("true") {
+                return None;
+            }
+            let app = AppName::parse(label(APP_LABEL)?).ok()?;
+            let deployment: u64 = label(DEPLOYMENT_LABEL)?.parse().ok()?;
+            check_deployment(deployment).ok()?;
+            let want = format!("/{}", container_name(&app, deployment));
+            let named = c
+                .get("Names")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|n| n == want);
+            (named && want.starts_with(&format!("/{CONTAINER_PREFIX}")))
+                .then_some(Managed { app, deployment })
+        })
+        .collect();
+    out.sort_by(|a, b| (a.app.as_str(), a.deployment).cmp(&(b.app.as_str(), b.deployment)));
+    out.dedup();
+    out
+}
+
+/// Cumulative counters from one stats answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counters {
+    pub cpu_ns: u64,
+    pub mem_bytes: u64,
+    pub mem_limit_bytes: u64,
+    pub net_rx_bytes: u64,
+    pub net_tx_bytes: u64,
+    pub blk_read_bytes: u64,
+    pub blk_write_bytes: u64,
+    pub pids: u32,
+}
+
+/// Reads `GET /containers/{id}/stats?stream=false` output. Missing or odd
+/// fields count as zero. Memory excludes the page cache the way `docker
+/// stats` does (`inactive_file` on cgroup v2, `total_inactive_file` on v1).
+pub fn parse_stats(v: &Value) -> Counters {
+    let num = |v: Option<&Value>| v.and_then(Value::as_u64).unwrap_or(0);
+    let mem = v.get("memory_stats").unwrap_or(&Value::Null);
+    let usage = num(mem.get("usage"));
+    let cache = mem
+        .get("stats")
+        .map(|s| {
+            s.get("inactive_file")
+                .or_else(|| s.get("total_inactive_file"))
+        })
+        .and_then(|c| c.and_then(Value::as_u64))
+        .unwrap_or(0);
+    let (mut rx, mut tx) = (0u64, 0u64);
+    for (_, iface) in v
+        .get("networks")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        rx = rx.saturating_add(num(iface.get("rx_bytes")));
+        tx = tx.saturating_add(num(iface.get("tx_bytes")));
+    }
+    let (mut read, mut write) = (0u64, 0u64);
+    for entry in v
+        .get("blkio_stats")
+        .and_then(|b| b.get("io_service_bytes_recursive"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let value = num(entry.get("value"));
+        match entry
+            .get("op")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("read") => read = read.saturating_add(value),
+            Some("write") => write = write.saturating_add(value),
+            _ => {}
+        }
+    }
+    Counters {
+        cpu_ns: num(v
+            .get("cpu_stats")
+            .and_then(|c| c.get("cpu_usage"))
+            .and_then(|c| c.get("total_usage"))),
+        mem_bytes: usage.saturating_sub(cache),
+        mem_limit_bytes: num(mem.get("limit")),
+        net_rx_bytes: rx,
+        net_tx_bytes: tx,
+        blk_read_bytes: read,
+        blk_write_bytes: write,
+        pids: u32::try_from(num(v.get("pids_stats").and_then(|p| p.get("current"))))
+            .unwrap_or(u32::MAX),
     }
 }
 
@@ -611,6 +781,66 @@ mod tests {
     fn status_parsing() {
         let info = json!({"State": {"Status": "running", "OOMKilled": false}, "RestartCount": 2});
         assert_eq!(parse_status(&info), (ContainerState::Running, 2, false));
+    }
+
+    #[test]
+    fn managed_list_keeps_only_well_formed_keelhost_containers() {
+        let entry = |name: &str, app: &str, dep: &str| {
+            json!({"Names": [format!("/{name}")], "Labels": {
+                "keelhost.managed": "true", "keelhost.app": app, "keelhost.deployment": dep}})
+        };
+        let list = json!([
+            entry("kh-app-shop-d2", "shop", "2"),
+            entry("kh-app-blog-d4", "blog", "4"),
+            // Name does not match the labels: someone else's container.
+            entry("portainer", "blog", "5"),
+            // Invalid app name and deployment numbers.
+            entry("kh-app-../x-d1", "../x", "1"),
+            entry("kh-app-blog-d0", "blog", "0"),
+            entry("kh-app-blog-dx", "blog", "x"),
+            // Reserved-free but unlabeled as managed.
+            json!({"Names": ["/kh-app-blog-d9"], "Labels": {"keelhost.app": "blog", "keelhost.deployment": "9"}}),
+            json!("garbage"),
+        ]);
+        let got = parse_managed_list(&list);
+        let names: Vec<String> = got
+            .iter()
+            .map(|m| container_name(&m.app, m.deployment))
+            .collect();
+        assert_eq!(names, vec!["kh-app-blog-d4", "kh-app-shop-d2"]);
+        assert!(parse_managed_list(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn stats_parsing_matches_docker_cli_arithmetic() {
+        let v = json!({
+            "cpu_stats": {"cpu_usage": {"total_usage": 123_000_000_u64}},
+            "memory_stats": {"usage": 50_000_000_u64, "limit": 268_435_456_u64, "stats": {"inactive_file": 10_000_000_u64}},
+            "networks": {"eth0": {"rx_bytes": 100, "tx_bytes": 200}, "eth1": {"rx_bytes": 1, "tx_bytes": 2}},
+            "blkio_stats": {"io_service_bytes_recursive": [
+                {"major": 8, "minor": 0, "op": "read", "value": 4096},
+                {"major": 8, "minor": 0, "op": "Write", "value": 8192},
+                {"major": 8, "minor": 0, "op": "total", "value": 99}
+            ]},
+            "pids_stats": {"current": 7}
+        });
+        assert_eq!(
+            parse_stats(&v),
+            Counters {
+                cpu_ns: 123_000_000,
+                mem_bytes: 40_000_000,
+                mem_limit_bytes: 268_435_456,
+                net_rx_bytes: 101,
+                net_tx_bytes: 202,
+                blk_read_bytes: 4096,
+                blk_write_bytes: 8192,
+                pids: 7,
+            }
+        );
+        assert_eq!(parse_stats(&json!(null)), Counters::default());
+        // Cache larger than usage never underflows.
+        let odd = json!({"memory_stats": {"usage": 1, "stats": {"total_inactive_file": 5}}});
+        assert_eq!(parse_stats(&odd).mem_bytes, 0);
     }
 
     #[test]
