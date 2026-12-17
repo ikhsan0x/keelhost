@@ -21,6 +21,22 @@ pub enum JobKind {
     ApplyRoute {
         app: AppSlug,
     },
+    /// Removes the app's route and containers, then its records.
+    RemoveApp {
+        app: AppSlug,
+    },
+}
+
+impl JobKind {
+    pub fn app(&self) -> &AppSlug {
+        match self {
+            JobKind::Deploy { app }
+            | JobKind::Rollback { app, .. }
+            | JobKind::Backup { app }
+            | JobKind::ApplyRoute { app }
+            | JobKind::RemoveApp { app } => app,
+        }
+    }
 }
 
 /// Durable job lifecycle. Transitions are validated so the job engine
