@@ -9,6 +9,7 @@ Operations and spikes:
 - [git-builds.md](git-builds.md): apps built from Git, build failures and build logs.
 - [backups.md](backups.md): off-site backups to S3/R2 and restoring on a new server.
 - [volumes.md](volumes.md): app volumes, their size limit, growing and removing them by hand.
+- [ssh.md](ssh.md): key-only SSH with `keel ssh`, the connection rate limit, and getting back in after a lockout.
 
 Incident runbooks (not written yet, target before beta): compromised app,
 stolen owner session, fully compromised server (move to a new VPS from a
