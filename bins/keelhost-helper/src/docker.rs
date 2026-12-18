@@ -215,9 +215,15 @@ impl DockerApi {
 
     /// Creates, verifies and starts one deployment's container.
     /// Returns (container name, container id).
-    pub fn run_app(&self, req: &RunApp) -> Result<(String, String), DockerError> {
+    /// `volume_source` is the host directory behind `req.volume`, chosen
+    /// by the helper (see `volume::Volumes::bind_source`).
+    pub fn run_app(
+        &self,
+        req: &RunApp,
+        volume_source: Option<&str>,
+    ) -> Result<(String, String), DockerError> {
         let name = container_name(&req.app, req.deployment);
-        let body = container_config(req);
+        let body = container_config(req, volume_source);
         let resp = self.raw(
             "POST",
             &format!("/containers/create?name={name}"),
@@ -247,7 +253,7 @@ impl DockerApi {
 
         let started = self
             .call("GET", &format!("/containers/{name}/json"), None)
-            .and_then(|info| verify_container(&info, req))
+            .and_then(|info| verify_container(&info, req, volume_source))
             .and_then(|()| self.call("POST", &format!("/containers/{name}/start"), None));
         if let Err(e) = started {
             // Never leave a half-made container behind.
@@ -698,8 +704,14 @@ pub fn run_image(req: &RunApp) -> String {
     }
 }
 
+/// The one bind mount a container may have: the app's volume, when the
+/// request asks for it and the helper found its source.
+fn volume_bind<'a>(req: &'a RunApp, source: Option<&'a str>) -> Option<(&'a str, &'a str)> {
+    Some((source?, req.volume.as_ref()?.as_str()))
+}
+
 /// The container definition. Everything security-relevant is fixed here.
-pub fn container_config(req: &RunApp) -> Value {
+pub fn container_config(req: &RunApp, volume_source: Option<&str>) -> Value {
     let port_key = format!("{}/tcp", req.container_port);
     let env: Vec<String> = req
         .env
@@ -709,6 +721,18 @@ pub fn container_config(req: &RunApp) -> Value {
     let memory = i64::from(req.limits.memory_mib) * 1024 * 1024;
     let nano_cpus = i64::from(req.limits.cpu_millis) * 1_000_000;
     let network = network_name(&req.app);
+    let mounts: Vec<Value> = volume_bind(req, volume_source)
+        .map(|(source, target)| {
+            json!({
+                "Type": "bind",
+                "Source": source,
+                "Target": target,
+                "ReadOnly": false,
+                "BindOptions": { "Propagation": "rprivate", "NonRecursive": true },
+            })
+        })
+        .into_iter()
+        .collect();
     json!({
         "Image": run_image(req),
         "Env": env,
@@ -729,6 +753,7 @@ pub fn container_config(req: &RunApp) -> Value {
             "ReadonlyRootfs": true,
             "Tmpfs": { "/tmp": "rw,noexec,nosuid,nodev,size=64m" },
             "Binds": [],
+            "Mounts": mounts,
             "Memory": memory,
             "MemorySwap": memory,
             "NanoCpus": nano_cpus,
@@ -746,7 +771,11 @@ pub fn container_config(req: &RunApp) -> Value {
 
 /// Reads the created container back and checks the settings that matter,
 /// in case the daemon's defaults or a future API change altered them.
-pub fn verify_container(info: &Value, req: &RunApp) -> Result<(), DockerError> {
+pub fn verify_container(
+    info: &Value,
+    req: &RunApp,
+    volume_source: Option<&str>,
+) -> Result<(), DockerError> {
     let fail = |m: &str| Err(DockerError::VerifyFailed(m.to_owned()));
     let hc = info.get("HostConfig").unwrap_or(&Value::Null);
     if hc.get("Privileged").and_then(Value::as_bool) != Some(false) {
@@ -803,6 +832,9 @@ pub fn verify_container(info: &Value, req: &RunApp) -> Result<(), DockerError> {
     if !binds_empty {
         return fail("container has bind mounts");
     }
+    if !mounts_match(hc, info, volume_bind(req, volume_source)) {
+        return fail("container has mounts other than its own volume");
+    }
     let bindings = hc
         .get("PortBindings")
         .and_then(Value::as_object)
@@ -832,6 +864,48 @@ pub fn verify_container(info: &Value, req: &RunApp) -> Result<(), DockerError> {
     Ok(())
 }
 
+/// `HostConfig.Mounts` must be exactly the expected volume (or nothing),
+/// and among the mounts Docker reports, the only bind mount may be that
+/// volume. Image `VOLUME`s show up as `volume` mounts and are allowed.
+fn mounts_match(hc: &Value, info: &Value, want: Option<(&str, &str)>) -> bool {
+    let requested: Vec<&Value> = match hc.get("Mounts") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().collect(),
+        _ => return false,
+    };
+    let requested_ok = match (want, requested.as_slice()) {
+        (None, []) => true,
+        (Some((source, target)), [m]) => {
+            m.get("Type").and_then(Value::as_str) == Some("bind")
+                && m.get("Source").and_then(Value::as_str) == Some(source)
+                && m.get("Target").and_then(Value::as_str) == Some(target)
+                && m.get("ReadOnly").and_then(Value::as_bool) != Some(true)
+        }
+        _ => false,
+    };
+    if !requested_ok {
+        return false;
+    }
+    let actual = match info.get("Mounts") {
+        None | Some(Value::Null) => return true,
+        Some(Value::Array(a)) => a,
+        _ => return false,
+    };
+    let binds: Vec<&Value> = actual
+        .iter()
+        .filter(|m| m.get("Type").and_then(Value::as_str) != Some("volume"))
+        .collect();
+    match (want, binds.as_slice()) {
+        (None, []) => true,
+        (Some((source, target)), [m]) => {
+            m.get("Type").and_then(Value::as_str) == Some("bind")
+                && m.get("Source").and_then(Value::as_str) == Some(source)
+                && m.get("Destination").and_then(Value::as_str) == Some(target)
+        }
+        _ => false,
+    }
+}
+
 pub fn parse_status(info: &Value) -> (ContainerState, u32, bool) {
     let state = info.get("State").unwrap_or(&Value::Null);
     let status = match state.get("Status").and_then(Value::as_str) {
@@ -858,7 +932,7 @@ pub fn parse_status(info: &Value) -> (ContainerState, u32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kh_protocol::{EnvName, EnvValue, EnvVar, Limits};
+    use kh_protocol::{EnvName, EnvValue, EnvVar, Limits, MountPath};
 
     const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -878,18 +952,21 @@ mod tests {
                 name: EnvName::parse("GREETING").unwrap(),
                 value: EnvValue::parse("hi").unwrap(),
             }],
+            volume: None,
         }
     }
 
+    const SOURCE: &str = "/var/lib/keelhost-volumes/mnt/blog/data";
+
     /// What Docker reports back for `container_config(run())`.
     fn inspected() -> Value {
-        let cfg = container_config(&run());
+        let cfg = container_config(&run(), None);
         json!({ "HostConfig": cfg["HostConfig"].clone(), "Config": { "Labels": cfg["Labels"].clone() } })
     }
 
     #[test]
     fn config_has_p0_hardening() {
-        let c = container_config(&run());
+        let c = container_config(&run(), None);
         let hc = &c["HostConfig"];
         assert_eq!(hc["CapDrop"], json!(["ALL"]));
         assert_eq!(hc["Privileged"], json!(false));
@@ -909,7 +986,7 @@ mod tests {
 
     #[test]
     fn verify_accepts_what_we_asked_for() {
-        assert!(verify_container(&inspected(), &run()).is_ok());
+        assert!(verify_container(&inspected(), &run(), None).is_ok());
     }
 
     #[test]
@@ -936,7 +1013,10 @@ mod tests {
         for (key, value) in tweaks {
             let mut info = inspected();
             info["HostConfig"][key] = value.clone();
-            assert!(verify_container(&info, &run()).is_err(), "{key}={value}");
+            assert!(
+                verify_container(&info, &run(), None).is_err(),
+                "{key}={value}"
+            );
         }
     }
 
@@ -1128,11 +1208,75 @@ mod tests {
         let id = ImageDigest::parse(DIGEST).unwrap();
         r.image = ImageRef::built(&r.app, &id);
         assert_eq!(run_image(&r), DIGEST);
-        assert_eq!(container_config(&r)["Image"], DIGEST);
+        assert_eq!(container_config(&r, None)["Image"], DIGEST);
         let mut info = inspected();
         info["Image"] = json!(DIGEST);
-        assert!(verify_container(&info, &r).is_ok());
+        assert!(verify_container(&info, &r, None).is_ok());
         info["Image"] = json!(format!("sha256:{}", "9".repeat(64)));
-        assert!(verify_container(&info, &r).is_err());
+        assert!(verify_container(&info, &r, None).is_err());
+    }
+
+    fn with_volume() -> RunApp {
+        let mut r = run();
+        r.volume = Some(MountPath::parse("/data").unwrap());
+        r
+    }
+
+    #[test]
+    fn volumes_are_one_private_bind() {
+        let r = with_volume();
+        let c = container_config(&r, Some(SOURCE));
+        let hc = &c["HostConfig"];
+        assert_eq!(hc["Binds"], json!([]));
+        assert_eq!(
+            hc["Mounts"],
+            json!([{
+                "Type": "bind",
+                "Source": SOURCE,
+                "Target": "/data",
+                "ReadOnly": false,
+                "BindOptions": {"Propagation": "rprivate", "NonRecursive": true},
+            }])
+        );
+        assert_eq!(
+            container_config(&run(), None)["HostConfig"]["Mounts"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn verify_checks_the_volume_mount() {
+        let r = with_volume();
+        let c = container_config(&r, Some(SOURCE));
+        let mut info = json!({
+            "HostConfig": c["HostConfig"].clone(),
+            "Config": { "Labels": c["Labels"].clone() },
+            "Mounts": [{"Type": "bind", "Source": SOURCE, "Destination": "/data", "RW": true}],
+        });
+        assert!(verify_container(&info, &r, Some(SOURCE)).is_ok());
+        // Docker's own anonymous volumes (image VOLUME lines) are tolerated.
+        info["Mounts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"Type": "volume", "Name": "abc", "Destination": "/cache"}));
+        assert!(verify_container(&info, &r, Some(SOURCE)).is_ok());
+
+        let mut extra = info.clone();
+        extra["Mounts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"Type": "bind", "Source": "/", "Destination": "/host"}));
+        assert!(verify_container(&extra, &r, Some(SOURCE)).is_err());
+
+        let mut moved = info.clone();
+        moved["HostConfig"]["Mounts"][0]["Source"] = json!("/etc");
+        assert!(verify_container(&moved, &r, Some(SOURCE)).is_err());
+
+        let mut unasked = inspected();
+        unasked["HostConfig"]["Mounts"] = c["HostConfig"]["Mounts"].clone();
+        assert!(verify_container(&unasked, &run(), None).is_err());
+        let mut unasked = inspected();
+        unasked["Mounts"] = info["Mounts"].clone();
+        assert!(verify_container(&unasked, &run(), None).is_err());
     }
 }

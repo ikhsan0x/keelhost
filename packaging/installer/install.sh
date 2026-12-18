@@ -19,6 +19,7 @@ LIB=/usr/lib/keelhost
 WEB=/usr/share/keelhost/web
 ETC=/etc/keelhost
 STATE=/var/lib/keelhost
+VOLUMES=/var/lib/keelhost-volumes
 UNITS=/etc/systemd/system
 MIN_RAM_MB=900
 MIN_DISK_MB=5000
@@ -145,6 +146,9 @@ install_files() {
 	run install -d -m 0700 -o keelhost -g keelhost "$STATE/checkouts" "$STATE/builds"
 	# Backups: restic's cache and the per-run staging copy (see backups.md).
 	run install -d -m 0700 -o keelhost -g keelhost "$STATE/restic-cache" "$STATE/backup-staging"
+	# App volumes (ADR-0012): root-owned and outside the panel's state, so
+	# the panel user can neither read the images nor reach the mounts.
+	run install -d -m 0711 -o root -g root "$VOLUMES"
 	run install -m 0755 "$BUNDLE/keelhost" "$BUNDLE/keelhost-helper" "$BUNDLE/keel" "$LIB/"
 	run install -m 0755 "$PKG/firewall/keelhost-firewall.sh" "$LIB/"
 	run ln -sf "$LIB/keel" /usr/bin/keel
@@ -176,6 +180,11 @@ configure_host() {
 	log "Applying kernel hardening (sysctl)"
 	run install -m 0644 "$PKG/sysctl/90-keelhost.conf" /etc/sysctl.d/
 	run sysctl --quiet --system
+	# App volumes are loop-mounted ext4 images.
+	write_file 0644 /etc/modules-load.d/keelhost.conf <<-MODULES
+		loop
+	MODULES
+	run modprobe loop
 }
 
 configure_caddy() {
@@ -205,9 +214,13 @@ create_master_key() {
 
 start_services() {
 	log "Starting services"
-	run install -m 0644 "$PKG/systemd/keelhost-helper.service" "$PKG/systemd/keelhost.service" "$UNITS/"
+	run install -m 0644 "$PKG/systemd/keelhost-helper.service" "$PKG/systemd/keelhost.service" \
+		"$PKG/systemd/keelhost-volumes.service" "$PKG/systemd/keelhost-volumes.path" "$UNITS/"
 	run systemctl daemon-reload
-	run systemctl enable docker keelhost-firewall caddy keelhost-helper keelhost
+	run systemctl enable docker keelhost-firewall caddy keelhost-volumes.service keelhost-volumes.path \
+		keelhost-helper keelhost
+	run systemctl start keelhost-volumes.path
+	run systemctl start keelhost-volumes.service
 	run systemctl restart docker
 	run systemctl restart keelhost-firewall caddy keelhost-helper keelhost
 }
@@ -237,8 +250,9 @@ print_next_steps() {
 
 uninstall() {
 	log "Removing Keelhost services and files"
-	run systemctl disable --now keelhost keelhost-helper keelhost-firewall || true
-	run rm -f "$UNITS/keelhost.service" "$UNITS/keelhost-helper.service" "$UNITS/keelhost-firewall.service"
+	run systemctl disable --now keelhost keelhost-helper keelhost-firewall keelhost-volumes.path keelhost-volumes.service || true
+	run rm -f "$UNITS/keelhost.service" "$UNITS/keelhost-helper.service" "$UNITS/keelhost-firewall.service" \
+		"$UNITS/keelhost-volumes.service" "$UNITS/keelhost-volumes.path" /etc/modules-load.d/keelhost.conf
 	run rm -f "$UNITS/caddy.service.d/keelhost.conf" /etc/sysctl.d/90-keelhost.conf /usr/bin/keel
 	run rm -rf "$LIB" "$(dirname "$WEB")"
 	run systemctl daemon-reload
@@ -246,8 +260,19 @@ uninstall() {
 		confirm "Delete $STATE and $ETC, including the master key and every app's settings?" || return 0
 		run rm -rf "$STATE" "$ETC"
 		run userdel keelhost || true
+		# App data is never deleted by --yes alone: it needs an answer typed here.
+		if [[ -d $VOLUMES ]] && { ((!ASSUME_YES)) || ((DRY_RUN)); } &&
+			confirm "Also delete every app volume in $VOLUMES, with the apps' data?"; then
+			local m
+			for m in "$VOLUMES"/mnt/*; do
+				[[ -d $m ]] && mountpoint -q "$m" && run umount "$m"
+			done
+			run rm -rf "$VOLUMES"
+		elif [[ -d $VOLUMES ]]; then
+			log "Kept the app volumes in $VOLUMES. See docs/runbooks/volumes.md to remove them."
+		fi
 	else
-		log "Kept $STATE and $ETC (use --purge to delete them). App containers were left running."
+		log "Kept $STATE, $ETC and $VOLUMES (use --purge to delete them). App containers were left running."
 	fi
 }
 

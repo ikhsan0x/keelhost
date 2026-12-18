@@ -6,11 +6,12 @@
 
 use std::time::{Duration, Instant};
 
-use keelhost_tests::{FAKE_BUILD_ID, Harness, current_uid, decode};
+use keelhost_helper::volume::{VolumeConfig, VolumeOwner};
+use keelhost_tests::{FAKE_BUILD_ID, Harness, current_gid, current_uid, decode};
 use kh_protocol::{
-    AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnvName,
-    EnvValue, EnvVar, ErrorCode, Hostname, ImageRef, Limits, OkDetail, Operation, Outcome,
-    PullImage, Request, RunApp, Upstream,
+    AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
+    EnvName, EnvValue, EnvVar, ErrorCode, Hostname, ImageRef, Limits, MountPath, OkDetail,
+    Operation, Outcome, PullImage, Request, RunApp, Upstream,
 };
 use serde_json::json;
 
@@ -141,7 +142,7 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":4,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":5,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
@@ -160,20 +161,20 @@ fn malformed_and_foreign_requests_are_rejected() {
         // docker.stats takes no arguments: no filter, no container name.
         (
             frame(
-                r#"{"version":4,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
+                r#"{"version":5,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":4,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+                r#"{"version":5,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":4,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
+                r#"{"version":5,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -181,19 +182,19 @@ fn malformed_and_foreign_requests_are_rejected() {
         // number and a Dockerfile path inside the context.
         (
             frame(
-                r#"{"version":4,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
+                r#"{"version":5,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":4,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
+                r#"{"version":5,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":4,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
+                r#"{"version":5,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -221,6 +222,7 @@ fn run_app(image: &str, host_port: u16) -> RunApp {
             pids: 128,
         },
         env: vec![],
+        volume: None,
     }
 }
 
@@ -549,4 +551,252 @@ fn a_running_build_does_not_hold_up_other_operations() {
     let mut builder = builder;
     let resp = keelhost_tests::read_response(&mut builder).unwrap();
     built_image(&resp);
+}
+
+// ---- Volumes (ADR-0012) ----
+//
+// The helper never mounts anything itself; `keelhost-volumes.service`
+// does. These tests point the helper at a fake mount table and a fake
+// /sys/block so "mounted" can be simulated without root.
+
+struct VolumeEnv {
+    h: Harness,
+    dir: std::path::PathBuf,
+    root: std::path::PathBuf,
+}
+
+impl VolumeEnv {
+    fn start() -> Self {
+        let mut paths = None;
+        let h = Harness::start_with(None, vec![], |c| {
+            use std::os::unix::fs::PermissionsExt;
+            let root = c.build_dir.parent().unwrap().to_path_buf();
+            let dir = root.join("volumes");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
+            std::fs::write(root.join("mountinfo"), "").unwrap();
+            std::fs::create_dir(root.join("block")).unwrap();
+            let mut v = VolumeConfig::new(dir.clone());
+            v.dir_owner = current_uid();
+            v.owner = VolumeOwner::Fixed {
+                uid: current_uid(),
+                gid: current_gid(),
+            };
+            v.mount_timeout = Duration::from_millis(300);
+            v.min_free_bytes = 0;
+            v.mountinfo = root.join("mountinfo");
+            v.sys_block = root.join("block");
+            c.volumes = Some(v);
+            paths = Some((dir, root));
+        });
+        let (dir, root) = paths.unwrap();
+        VolumeEnv { h, dir, root }
+    }
+
+    fn image(&self, app: &str) -> std::path::PathBuf {
+        self.dir.join("images").join(format!("{app}.img"))
+    }
+
+    /// Pretends `keelhost-volumes.service` mounted `app`'s image from
+    /// /dev/loop<n>, with `backing` as the loop device's file.
+    fn fake_mount(&self, app: &str, n: u32, backing: &std::path::Path) {
+        let mount = self.dir.join("mnt").join(app);
+        std::fs::create_dir_all(mount.join("data")).unwrap();
+        let line = format!(
+            "90 29 7:{n} / {} rw,nosuid,nodev,noexec,noatime - ext4 /dev/loop{n} rw\n",
+            mount.display()
+        );
+        let table = self.root.join("mountinfo");
+        let mut all = std::fs::read_to_string(&table).unwrap();
+        all.push_str(&line);
+        std::fs::write(&table, all).unwrap();
+        let sys = self
+            .root
+            .join("block")
+            .join(format!("loop{n}"))
+            .join("loop");
+        std::fs::create_dir_all(&sys).unwrap();
+        std::fs::write(sys.join("backing_file"), format!("{}\n", backing.display())).unwrap();
+    }
+}
+
+fn ensure(app: &str, size_mib: u32) -> Request {
+    Request::new(
+        11,
+        Operation::VolumeEnsure(EnsureVolume {
+            app: AppName::parse(app).unwrap(),
+            size_mib,
+        }),
+    )
+}
+
+fn with_volume(path: &str) -> RunApp {
+    let mut r = run_app(PINNED, 20001);
+    r.volume = Some(MountPath::parse(path).unwrap());
+    r
+}
+
+#[test]
+fn volumes_are_refused_when_no_volume_dir_is_configured() {
+    let h = Harness::start(None, vec![]);
+    let resp = h.call(&ensure("blog", 64)).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Conflict);
+    let resp = h
+        .call(&Request::new(
+            1,
+            Operation::DockerRunApp(with_volume("/data")),
+        ))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Conflict);
+    assert!(h.docker.requests().is_empty());
+}
+
+#[test]
+fn volume_invariant_violations_are_rejected_before_any_disk_or_docker_work() {
+    let env = VolumeEnv::start();
+    for req in [
+        ensure("blog", 1),
+        ensure("blog", 2_000_000),
+        ensure("keelhost", 64),
+        Request::new(1, Operation::DockerRunApp(with_volume("/proc/self"))),
+        Request::new(1, Operation::DockerRunApp(with_volume("/etc"))),
+        Request::new(1, Operation::DockerRunApp(with_volume("/dev/shm"))),
+    ] {
+        let resp = env.h.call(&req).unwrap();
+        assert_eq!(err_code(&resp), ErrorCode::InvariantViolation, "{req:?}");
+    }
+    assert!(!env.dir.join("images").exists());
+    assert!(env.h.docker.requests().is_empty());
+}
+
+#[test]
+fn a_volume_is_created_then_waits_for_the_mount_unit() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = VolumeEnv::start();
+    // Not mounted by anyone: the helper creates the image, asks the
+    // mount unit, and gives up when the mount does not show.
+    let resp = env.h.call(&ensure("blog", 64)).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Upstream);
+    let image = env.image("blog");
+    let meta = std::fs::metadata(&image).unwrap();
+    assert_eq!(meta.len(), 64 << 20);
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    assert!(env.dir.join(".sync").is_file());
+    // No staging leftovers next to the image.
+    let names: Vec<_> = std::fs::read_dir(env.dir.join("images"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("blog.img")]);
+
+    // The size is the quota and cannot be changed by asking again.
+    let resp = env.h.call(&ensure("blog", 128)).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Conflict);
+
+    // Running with a volume that is not mounted never reaches Docker.
+    let resp = env
+        .h
+        .call(&Request::new(
+            2,
+            Operation::DockerRunApp(with_volume("/data")),
+        ))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Upstream);
+    assert!(env.h.docker.requests().is_empty());
+
+    env.fake_mount("blog", 7, &image);
+    let resp = env.h.call(&ensure("blog", 64)).unwrap();
+    match resp.outcome {
+        Outcome::Ok(OkDetail::VolumeReady {
+            created,
+            size_bytes,
+        }) => {
+            assert!(!created);
+            assert_eq!(size_bytes, 64 << 20);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let resp = env
+        .h
+        .call(&Request::new(
+            3,
+            Operation::DockerRunApp(with_volume("/data")),
+        ))
+        .unwrap();
+    assert!(matches!(resp.outcome, Outcome::Ok(_)), "{resp:?}");
+    let state = env.h.docker.state.lock().unwrap();
+    let (create, _) = state.containers.values().next().unwrap();
+    let mounts = &create["HostConfig"]["Mounts"];
+    assert_eq!(mounts.as_array().unwrap().len(), 1);
+    assert_eq!(
+        mounts[0]["Source"],
+        json!(env.dir.join("mnt/blog/data").to_str().unwrap())
+    );
+    assert_eq!(mounts[0]["Target"], json!("/data"));
+    assert_eq!(create["HostConfig"]["Binds"], json!([]));
+}
+
+#[test]
+fn a_mount_from_another_file_does_not_count() {
+    let env = VolumeEnv::start();
+    let _ = env.h.call(&ensure("blog", 64)).unwrap();
+    // Something is mounted at blog's mount point, but its loop device is
+    // backed by a different file: not blog's volume.
+    let other = env.root.join("other.img");
+    std::fs::write(&other, b"").unwrap();
+    env.fake_mount("blog", 3, &other);
+    let resp = env.h.call(&ensure("blog", 64)).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Upstream);
+    let resp = env
+        .h
+        .call(&Request::new(
+            1,
+            Operation::DockerRunApp(with_volume("/data")),
+        ))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Upstream);
+    assert!(env.h.docker.requests().is_empty());
+}
+
+#[test]
+fn volume_paths_through_symlinks_are_refused() {
+    let env = VolumeEnv::start();
+    let elsewhere = env.root.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, env.dir.join("images")).unwrap();
+    let resp = env.h.call(&ensure("blog", 64)).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Internal);
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+    let env = VolumeEnv::start();
+    std::fs::create_dir(env.dir.join("images")).unwrap();
+    let target = env.root.join("victim");
+    std::fs::write(&target, b"keep me").unwrap();
+    std::os::unix::fs::symlink(&target, env.image("blog")).unwrap();
+    let resp = env.h.call(&ensure("blog", 64)).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Internal);
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+}
+
+#[test]
+fn volume_list_reports_only_valid_app_images() {
+    let env = VolumeEnv::start();
+    let _ = env.h.call(&ensure("blog", 64)).unwrap();
+    env.fake_mount("blog", 7, &env.image("blog"));
+    let images = env.dir.join("images");
+    std::fs::write(images.join("keelhost.img"), b"").unwrap();
+    std::fs::write(images.join("Not An App.img"), b"").unwrap();
+    std::fs::write(images.join("notes.txt"), b"").unwrap();
+    let resp = env.h.call(&Request::new(5, Operation::VolumeList)).unwrap();
+    match resp.outcome {
+        Outcome::Ok(OkDetail::Volumes { volumes, truncated }) => {
+            assert!(!truncated);
+            assert_eq!(volumes.len(), 1);
+            assert_eq!(volumes[0].app.as_str(), "blog");
+            assert!(volumes[0].mounted);
+            assert!(volumes[0].used_bytes.is_some());
+        }
+        other => panic!("{other:?}"),
+    }
 }

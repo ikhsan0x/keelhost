@@ -5,8 +5,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use kh_core::{AppSlug, JobKind, RiskLevel, Source};
 use kh_deploy::env_scope;
-use kh_protocol::{EnvName, EnvValue, Hostname, ImageRef};
-use kh_store::apps::{AppLimits, AppRow, DeploymentRow, NewApp};
+use kh_protocol::{EnsureVolume, EnvName, EnvValue, Hostname, ImageRef, MountPath};
+use kh_store::apps::{AppLimits, AppRow, AppVolume, DeploymentRow, NewApp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -53,6 +53,53 @@ impl Limits {
             pids: self.pids,
         })
     }
+}
+
+/// A persistent volume for the app (ADR-0012). Its size is fixed once the
+/// volume exists and is also the app's disk quota.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VolumeBody {
+    /// Absolute path inside the container, e.g. `/data`. Not `/etc`, and
+    /// not under `/proc`, `/sys`, `/dev` or `/tmp`.
+    pub(crate) path: String,
+    /// Size in MiB (64 to 1048576).
+    pub(crate) size_mib: u32,
+}
+
+impl VolumeBody {
+    fn validate(&self) -> ApiResult<AppVolume> {
+        let path = MountPath::parse(self.path.trim()).map_err(ApiError::BadRequest)?;
+        if path.is_reserved() {
+            return Err(ApiError::bad(format!(
+                "a volume cannot be mounted at {}",
+                path.as_str()
+            )));
+        }
+        if !EnsureVolume::SIZE_MIB.contains(&self.size_mib) {
+            return Err(ApiError::bad(format!(
+                "volume size must be {} to {} MiB",
+                EnsureVolume::SIZE_MIB.start(),
+                EnsureVolume::SIZE_MIB.end()
+            )));
+        }
+        Ok(AppVolume {
+            path: path.as_str().to_owned(),
+            size_mib: self.size_mib,
+        })
+    }
+}
+
+/// An app's volume with its last known usage.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct VolumeView {
+    pub(crate) path: String,
+    pub(crate) size_mib: u32,
+    /// Bytes in use at the last check, when the volume is mounted.
+    pub(crate) used_bytes: Option<u64>,
+    /// Whether the volume was mounted at the last check. Absent until the
+    /// volume has been created and checked once.
+    pub(crate) mounted: Option<bool>,
 }
 
 /// Where an app's code comes from.
@@ -149,6 +196,8 @@ pub(crate) struct CreateApp {
     pub(crate) domains: Vec<String>,
     #[serde(default)]
     pub(crate) limits: Option<Limits>,
+    #[serde(default)]
+    pub(crate) volume: Option<VolumeBody>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -185,6 +234,7 @@ pub(crate) struct AppView {
     pub(crate) internal_port: u16,
     pub(crate) domains: Vec<String>,
     pub(crate) limits: Limits,
+    pub(crate) volume: Option<VolumeView>,
     pub(crate) live: Option<DeploymentView>,
 }
 
@@ -214,6 +264,20 @@ fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
     let source = serde_json::from_str::<Source>(&row.source_json)
         .map_err(|e| ApiError::Internal(format!("stored source of {}: {e}", row.slug)))?;
     let live = state.store.live_deployment(&row.slug)?.map(Into::into);
+    let volume = match row.volume {
+        Some(v) => {
+            let usage = latest_volumes(state)?
+                .into_iter()
+                .find(|u| u.app == row.slug);
+            Some(VolumeView {
+                path: v.path,
+                size_mib: v.size_mib,
+                used_bytes: usage.as_ref().and_then(|u| u.used_bytes),
+                mounted: usage.map(|u| u.mounted),
+            })
+        }
+        None => None,
+    };
     Ok(AppView {
         slug: row.slug,
         source: SourceBody::from_source(source),
@@ -224,8 +288,32 @@ fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
             cpu_millis: row.limits.cpu_millis,
             pids: row.limits.pids,
         },
+        volume,
         live,
     })
+}
+
+/// A volume can outlive its app (deleting an app keeps the data), so a new
+/// app with the same slug finds it again. Its size must match.
+fn check_leftover(state: &AppState, slug: &str, volume: &AppVolume) -> ApiResult<()> {
+    if let Some(found) = latest_volumes(state)?.into_iter().find(|u| u.app == slug)
+        && found.size_bytes != u64::from(volume.size_mib) << 20
+    {
+        return Err(ApiError::Conflict(format!(
+            "a {} MiB volume from an earlier app named {slug} is still on this server",
+            found.size_bytes >> 20
+        )));
+    }
+    Ok(())
+}
+
+fn latest_volumes(state: &AppState) -> ApiResult<Vec<kh_metrics::VolumeUsage>> {
+    Ok(state
+        .metrics
+        .latest_volumes()
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map(|(_, v)| v)
+        .unwrap_or_default())
 }
 
 fn load(state: &AppState, raw: &str) -> ApiResult<AppRow> {
@@ -288,6 +376,10 @@ pub(crate) async fn create_app(
     };
     let domains = validate_domains(&req.domains)?;
     let limits = req.limits.unwrap_or_default().validate()?;
+    let volume = req.volume.as_ref().map(VolumeBody::validate).transpose()?;
+    if let Some(v) = &volume {
+        check_leftover(&state, s.as_str(), v)?;
+    }
     let source_json =
         serde_json::to_string(&source).map_err(|e| ApiError::Internal(e.to_string()))?;
     let new = NewApp {
@@ -296,6 +388,7 @@ pub(crate) async fn create_app(
         internal_port,
         limits,
         domains: &domains,
+        volume: volume.as_ref(),
     };
     state.store.create_app(&new, state.now())?;
     state.audit(&auth.username, "app.create", s.as_str(), &described)?;
@@ -379,6 +472,97 @@ pub(crate) async fn deploy_app(
         },
     )?;
     Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+#[utoipa::path(put, path = "/api/apps/{slug}/volume", tag = "apps",
+    params(("slug" = String, Path, description = "App slug")),
+    request_body = VolumeBody,
+    responses((status = 200, body = AppView, description = "Saved; applies on the next deploy"),
+        (status = 400, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "The size of an existing volume cannot change")))]
+pub(crate) async fn put_volume(
+    State(state): State<AppState>,
+    auth: Authed,
+    Path(raw): Path<String>,
+    Json(body): Json<VolumeBody>,
+) -> ApiResult<Json<AppView>> {
+    auth.require(RiskLevel::Medium, state.now())?;
+    let row = load(&state, &raw)?;
+    let volume = body.validate()?;
+    if let Some(old) = &row.volume
+        && old.size_mib != volume.size_mib
+    {
+        return Err(ApiError::Conflict(format!(
+            "the volume is {} MiB; changing its size is not supported yet",
+            old.size_mib
+        )));
+    }
+    if row.volume.is_none() {
+        check_leftover(&state, &row.slug, &volume)?;
+    }
+    state
+        .store
+        .set_app_volume(&row.slug, &volume, state.now())?;
+    state.audit(
+        &auth.username,
+        "app.volume.set",
+        &row.slug,
+        &format!("{} ({} MiB)", volume.path, volume.size_mib),
+    )?;
+    let row = load(&state, &raw)?;
+    Ok(Json(view(&state, row)?))
+}
+
+/// A volume on this server, with or without an app.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct VolumeListItem {
+    pub(crate) app: String,
+    pub(crate) size_bytes: u64,
+    pub(crate) mounted: bool,
+    pub(crate) used_bytes: Option<u64>,
+    /// False when the app was deleted and its data was kept.
+    pub(crate) has_app: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct VolumeList {
+    /// When the volumes were last checked (Unix seconds); absent before the
+    /// first check or when volumes are not set up on this server.
+    pub(crate) checked_at: Option<i64>,
+    pub(crate) volumes: Vec<VolumeListItem>,
+}
+
+#[utoipa::path(get, path = "/api/volumes", tag = "apps",
+    responses((status = 200, body = VolumeList), (status = 401, body = ErrorBody)))]
+pub(crate) async fn list_volumes(
+    State(state): State<AppState>,
+    _auth: Authed,
+) -> ApiResult<Json<VolumeList>> {
+    let latest = state
+        .metrics
+        .latest_volumes()
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let Some((at, usage)) = latest else {
+        return Ok(Json(VolumeList {
+            checked_at: None,
+            volumes: Vec::new(),
+        }));
+    };
+    let apps = state.store.app_slugs()?;
+    let volumes = usage
+        .into_iter()
+        .map(|u| VolumeListItem {
+            has_app: apps.contains(&u.app),
+            app: u.app,
+            size_bytes: u.size_bytes,
+            mounted: u.mounted,
+            used_bytes: u.used_bytes,
+        })
+        .collect();
+    Ok(Json(VolumeList {
+        checked_at: Some(at),
+        volumes,
+    }))
 }
 
 #[utoipa::path(put, path = "/api/apps/{slug}/env/{name}", tag = "apps",

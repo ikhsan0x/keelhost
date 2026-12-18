@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use kh_metrics::{ContainerSample, HostSample, ProbeResult};
+use kh_metrics::{ContainerSample, HostSample, ProbeResult, VolumeUsage};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
@@ -138,6 +138,19 @@ impl MetricsDb {
         self.latest_json("probe_samples", "results_json")
     }
 
+    pub fn insert_volumes(&self, at: i64, volumes: &[VolumeUsage]) -> Result<()> {
+        let json = serde_json::to_string(volumes)?;
+        self.conn().execute(
+            "INSERT OR REPLACE INTO volume_samples (at, volumes_json) VALUES (?1, ?2)",
+            (at, json),
+        )?;
+        Ok(())
+    }
+
+    pub fn latest_volumes(&self) -> Result<Option<(i64, Vec<VolumeUsage>)>> {
+        self.latest_json("volume_samples", "volumes_json")
+    }
+
     fn latest_json<T: serde::de::DeserializeOwned>(
         &self,
         table: &str,
@@ -247,7 +260,12 @@ impl MetricsDb {
     /// WAL so the file shrinks back. Returns the number of rows deleted.
     pub fn prune(&self, before: i64) -> Result<usize> {
         let mut total = 0;
-        for table in ["host_samples", "container_samples", "probe_samples"] {
+        for table in [
+            "host_samples",
+            "container_samples",
+            "probe_samples",
+            "volume_samples",
+        ] {
             loop {
                 let n = self.conn().execute(
                     &format!(

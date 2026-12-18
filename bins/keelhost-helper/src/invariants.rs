@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use kh_protocol::{AppName, ApplyRoute, BuildImage, ImageRef, RunApp, Upstream};
+use kh_protocol::{
+    AppName, ApplyRoute, BuildImage, EnsureVolume, ImageRef, MountPath, RunApp, Upstream,
+};
 
 /// App names that would be confusing or collide with Keelhost's own routes.
 pub const RESERVED_APP_NAMES: &[&str] = &["keelhost", "caddy", "helper", "panel", "admin"];
@@ -127,6 +129,33 @@ pub fn check_build(req: &BuildImage) -> Result<(), Violation> {
     Ok(())
 }
 
+/// Volume sizes the helper creates: 64 MiB to 1 TiB.
+pub const VOLUME_MIB: RangeInclusive<u32> = EnsureVolume::SIZE_MIB;
+
+pub fn check_ensure_volume(req: &EnsureVolume) -> Result<(), Violation> {
+    check_app(&req.app)?;
+    if !VOLUME_MIB.contains(&req.size_mib) {
+        return violation(format!(
+            "volume size {} MiB is outside {}-{} MiB",
+            req.size_mib,
+            VOLUME_MIB.start(),
+            VOLUME_MIB.end()
+        ));
+    }
+    Ok(())
+}
+
+pub fn check_mount_path(path: &MountPath) -> Result<(), Violation> {
+    if path.is_reserved() {
+        return violation(format!("a volume cannot be mounted at {}", path.as_str()));
+    }
+    Ok(())
+}
+
+/// `volume.list` takes no arguments and only reads files the helper
+/// names itself.
+pub fn check_volume_list() {}
+
 /// `docker.stats` takes no arguments and only reads. What keeps it safe is
 /// in `docker::parse_managed_list`: only containers whose labels and name
 /// both say they are Keelhost's are ever inspected.
@@ -192,6 +221,9 @@ pub fn check_run_app(req: &RunApp, app_ports: &RangeInclusive<u16>) -> Result<()
     if total > MAX_ENV_BYTES {
         return violation("environment is too large");
     }
+    if let Some(path) = &req.volume {
+        check_mount_path(path)?;
+    }
     Ok(())
 }
 
@@ -249,6 +281,51 @@ mod tests {
                 pids: 256,
             },
             env: vec![],
+            volume: None,
+        }
+    }
+
+    #[test]
+    fn volume_sizes_and_mount_paths() {
+        let ensure = |app: &str, size_mib| EnsureVolume {
+            app: AppName::parse(app).unwrap(),
+            size_mib,
+        };
+        assert!(check_ensure_volume(&ensure("blog", 1024)).is_ok());
+        for bad in [
+            ensure("blog", 0),
+            ensure("blog", 63),
+            ensure("blog", 1_048_577),
+            ensure("keelhost", 1024),
+        ] {
+            assert!(check_ensure_volume(&bad).is_err(), "{bad:?}");
+        }
+        let with = |path: &str| RunApp {
+            volume: Some(MountPath::parse(path).unwrap()),
+            ..run("blog")
+        };
+        for ok in [
+            "/data",
+            "/var/lib/postgresql/data",
+            "/etc/app",
+            "/procfs",
+            "/tmpdata",
+        ] {
+            assert!(check_run_app(&with(ok), &PORTS).is_ok(), "{ok}");
+        }
+        for bad in [
+            "/proc",
+            "/proc/sys",
+            "/sys/fs/cgroup",
+            "/dev",
+            "/dev/shm",
+            "/tmp",
+            "/tmp/x",
+            "/etc",
+            "/etc/hosts",
+            "/etc/resolv.conf",
+        ] {
+            assert!(check_run_app(&with(bad), &PORTS).is_err(), "{bad}");
         }
     }
 

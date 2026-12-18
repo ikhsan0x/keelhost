@@ -3,20 +3,34 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use kh_protocol::AppName;
+use kh_protocol::{AppName, VolumeInfo};
 use kh_store::apps::{AppLimits, NewApp};
 
 use super::*;
 
-struct StatsHelper(Mutex<Vec<Wire>>);
+/// Container stats, and volumes (`None`: the helper has no volume dir).
+struct StatsHelper(Mutex<Vec<Wire>>, Mutex<Option<Vec<VolumeInfo>>>);
 
 impl Helper for StatsHelper {
     async fn call(&self, op: Operation) -> Result<OkDetail, HelperError> {
-        assert_eq!(op, Operation::DockerStats, "the monitor only reads stats");
-        Ok(OkDetail::ContainerStats {
-            containers: self.0.lock().unwrap().clone(),
-            truncated: false,
-        })
+        match op {
+            Operation::DockerStats => Ok(OkDetail::ContainerStats {
+                containers: self.0.lock().unwrap().clone(),
+                truncated: false,
+            }),
+            Operation::VolumeList => match self.1.lock().unwrap().clone() {
+                Some(volumes) => Ok(OkDetail::Volumes {
+                    volumes,
+                    truncated: false,
+                }),
+                None => Err(HelperError::Refused {
+                    op: "volume.list",
+                    code: ErrorCode::Conflict,
+                    message: "volumes are not set up".into(),
+                }),
+            },
+            other => panic!("the monitor only reads, not {other:?}"),
+        }
     }
 }
 
@@ -67,6 +81,7 @@ fn setup(disk_full: bool) -> Setup {
                 internal_port: 8080,
                 limits: AppLimits::default(),
                 domains: &["blog.example.com".to_owned()],
+                volume: None,
             },
             1,
         )
@@ -84,7 +99,10 @@ fn setup(disk_full: bool) -> Setup {
     std::fs::write(root.join("loadavg"), "0.1 0.1 0.1 1/1 1\n").unwrap();
     std::fs::write(root.join("net/dev"), "a\nb\n").unwrap();
     let metrics = Arc::new(MetricsDb::open_in_memory().unwrap());
-    let helper = Arc::new(StatsHelper(Mutex::new(vec![wire(0, 0, false)])));
+    let helper = Arc::new(StatsHelper(
+        Mutex::new(vec![wire(0, 0, false)]),
+        Mutex::new(None),
+    ));
     let notes = Arc::new(Recorder::default());
     let now = Arc::new(AtomicI64::new(1000));
     let clock_now = now.clone();
@@ -205,4 +223,36 @@ async fn prune_keeps_the_retention_window() {
     s.monitor.host_tick().await.unwrap();
     assert_eq!(s.monitor.prune().unwrap(), 1);
     assert_eq!(s.metrics.host_series(0, 1).unwrap().len(), 1);
+}
+
+fn volume(used: Option<u64>) -> VolumeInfo {
+    VolumeInfo {
+        app: AppName::parse("blog").unwrap(),
+        size_bytes: 1 << 30,
+        mounted: used.is_some(),
+        used_bytes: used,
+        avail_bytes: used.map(|u| (1 << 30) - u),
+    }
+}
+
+#[tokio::test]
+async fn volume_usage_is_stored_and_a_full_volume_alerts() {
+    let mut s = setup(false);
+    // No volume dir on the helper: nothing stored, no error.
+    s.monitor.volumes_tick().await.unwrap();
+    assert!(s.metrics.latest_volumes().unwrap().is_none());
+
+    *s.helper.1.lock().unwrap() = Some(vec![volume(Some(1 << 29))]);
+    s.monitor.volumes_tick().await.unwrap();
+    let (_, latest) = s.metrics.latest_volumes().unwrap().unwrap();
+    assert_eq!(latest[0].used_bytes, Some(1 << 29));
+    assert!(s.notes.0.lock().unwrap().is_empty());
+
+    s.now.store(1060, Ordering::SeqCst);
+    *s.helper.1.lock().unwrap() = Some(vec![volume(Some((1 << 30) - (1 << 20)))]);
+    s.monitor.volumes_tick().await.unwrap();
+    assert_eq!(
+        *s.notes.0.lock().unwrap(),
+        [("volume_full:blog".to_owned(), true)]
+    );
 }
