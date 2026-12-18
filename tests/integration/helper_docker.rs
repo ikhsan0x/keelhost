@@ -50,6 +50,7 @@ fn run_app(app: &str, image: ImageRef, container_port: u16, host_port: u16) -> R
             name: EnvName::parse("GREETING").unwrap(),
             value: EnvValue::parse("hello").unwrap(),
         }],
+        volume: None,
     }
 }
 

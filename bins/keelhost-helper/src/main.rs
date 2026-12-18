@@ -6,14 +6,21 @@
 //!                   [--caddy-admin <path>] [--caddy-server <name>]
 //!                   [--docker-socket <path>] [--app-ports <first>-<last>]
 //!                   [--build-dir <path>] [--build-timeout-secs <n>]
+//!                   [--volume-dir <path>] [--volume-owner remap|<uid>:<gid>]
+//!   keelhost-helper mount-volumes --volume-dir <path>
+//!
+//! `mount-volumes` is run by `keelhost-volumes.service`, in the host's
+//! mount namespace, not by the helper service (ADR-0012).
 
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
+use keelhost_helper::volume::{VolumeConfig, VolumeOwner};
 use keelhost_helper::{Config, Server};
 
 fn parse_args(args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
     let mut config = Config::default();
+    let mut volume_owner = None;
     let mut args = args.peekable();
     while let Some(flag) = args.next() {
         let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
@@ -35,13 +42,66 @@ fn parse_args(args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
                 }
                 config.build_timeout = std::time::Duration::from_secs(secs);
             }
+            "--volume-dir" => config.volumes = Some(VolumeConfig::new(absolute(&value()?)?)),
+            "--volume-owner" => volume_owner = Some(parse_owner(&value()?)?),
             other => bail!("unknown argument {other:?}"),
         }
+    }
+    if let Some(owner) = volume_owner {
+        config
+            .volumes
+            .as_mut()
+            .context("--volume-owner needs --volume-dir")?
+            .owner = owner;
     }
     if config.allowed_uids.is_empty() {
         bail!("at least one --allow-uid is required (normally the keelhost user)");
     }
     Ok(config)
+}
+
+fn absolute(raw: &str) -> anyhow::Result<PathBuf> {
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        bail!("{raw:?} must be an absolute path");
+    }
+    Ok(path)
+}
+
+/// `remap` (Docker's `dockremap` range) or a fixed `<uid>:<gid>`.
+fn parse_owner(raw: &str) -> anyhow::Result<VolumeOwner> {
+    if raw == "remap" {
+        return Ok(VolumeOwner::default());
+    }
+    let (uid, gid) = raw
+        .split_once(':')
+        .context("--volume-owner expects remap or <uid>:<gid>")?;
+    Ok(VolumeOwner::Fixed {
+        uid: uid.parse().context("--volume-owner uid")?,
+        gid: gid.parse().context("--volume-owner gid")?,
+    })
+}
+
+/// `keelhost-helper mount-volumes --volume-dir <path> [--mount <path>]`.
+fn mount_volumes(args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut dir = None;
+    let mut mount = PathBuf::from("/usr/bin/mount");
+    let mut args = args.peekable();
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--volume-dir" => dir = Some(absolute(&value()?)?),
+            "--mount" => mount = absolute(&value()?)?,
+            other => bail!("unknown argument {other:?}"),
+        }
+    }
+    let config = VolumeConfig::new(dir.context("--volume-dir is required")?);
+    let failed =
+        keelhost_helper::volume::mount_all(&config, &mount).map_err(|e| anyhow::anyhow!("{e}"))?;
+    if failed > 0 {
+        bail!("{failed} volume(s) could not be mounted");
+    }
+    Ok(())
 }
 
 /// Parses `20000-29999`. Ports below 1024 are refused.
@@ -57,7 +117,12 @@ fn parse_port_range(s: &str) -> anyhow::Result<std::ops::RangeInclusive<u16>> {
 }
 
 fn main() -> anyhow::Result<()> {
-    let config = parse_args(std::env::args().skip(1))?;
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("mount-volumes") {
+        args.next();
+        return mount_volumes(args);
+    }
+    let config = parse_args(args)?;
     if !config.build_dir.is_absolute() {
         bail!("--build-dir must be an absolute path");
     }

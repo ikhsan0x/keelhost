@@ -351,6 +351,67 @@ impl From<ContextPath> for String {
     }
 }
 
+/// Absolute path inside a container where an app's volume is mounted,
+/// such as `/data` or `/var/lib/app`: `/`-separated, no `.` or `..`
+/// components, not `/` itself, nothing that reads as an option.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct MountPath(String);
+
+impl MountPath {
+    pub const MAX_LEN: usize = 200;
+    /// Most path components a mount path may have.
+    pub const MAX_DEPTH: usize = 16;
+
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let ok = raw.len() <= Self::MAX_LEN
+            && raw.strip_prefix('/').is_some_and(|rest| {
+                let parts: Vec<&str> = rest.split('/').collect();
+                parts.len() <= Self::MAX_DEPTH
+                    && parts.iter().all(|c| {
+                        !c.is_empty()
+                            && *c != "."
+                            && *c != ".."
+                            && !c.starts_with('-')
+                            && c.bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')
+                            })
+                    })
+            });
+        if ok {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(format!("invalid mount path {raw:?}"))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// True when this path is `prefix` or lies below it.
+    pub fn is_within(&self, prefix: &str) -> bool {
+        self.0 == prefix
+            || self
+                .0
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
+impl TryFrom<String> for MountPath {
+    type Error = String;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
+}
+
+impl From<MountPath> for String {
+    fn from(value: MountPath) -> Self {
+        value.0
+    }
+}
+
 /// Resource limits of one image build. Builds get no pids limit because
 /// the Engine API has no such build option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -510,6 +571,35 @@ pub struct Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mount_paths() {
+        for ok in ["/data", "/var/lib/app", "/srv/my-app_1.0/x"] {
+            assert!(MountPath::parse(ok).is_ok(), "{ok}");
+        }
+        let deep = "/a".repeat(MountPath::MAX_DEPTH + 1);
+        let long = format!("/{}", "a".repeat(MountPath::MAX_LEN));
+        for bad in [
+            "",
+            "/",
+            "data",
+            "//data",
+            "/data/",
+            "/data/../etc",
+            "/./data",
+            "/-v",
+            "/da ta",
+            "/data:ro",
+            "/data\\x",
+            deep.as_str(),
+            long.as_str(),
+        ] {
+            assert!(MountPath::parse(bad).is_err(), "{bad}");
+        }
+        let p = MountPath::parse("/proc/self").unwrap();
+        assert!(p.is_within("/proc"));
+        assert!(!MountPath::parse("/process").unwrap().is_within("/proc"));
+    }
 
     #[test]
     fn hostname_accepts_public_names() {

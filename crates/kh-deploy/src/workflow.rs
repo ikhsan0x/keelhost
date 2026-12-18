@@ -263,6 +263,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             host_port: port,
             limits,
             env: self.env(&t.row.slug)?,
+            volume: None,
         };
         self.helper
             .call(Operation::DockerRunApp(run))

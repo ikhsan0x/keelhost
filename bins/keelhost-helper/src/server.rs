@@ -23,12 +23,14 @@ use crate::context;
 use crate::docker::{DockerApi, DockerError};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
+use crate::volume::{VolumeError, Volumes};
 
 #[derive(Debug)]
 pub struct Server {
     config: Config,
     caddy: CaddyAdmin,
     docker: DockerApi,
+    volumes: Option<Volumes>,
     /// Held while any operation other than a build runs.
     ops: Mutex<()>,
     /// Held while a build runs.
@@ -48,10 +50,12 @@ impl Server {
             config.io_timeout,
             config.pull_timeout,
         );
+        let volumes = config.volumes.clone().map(Volumes::new);
         Self {
             config,
             caddy,
             docker,
+            volumes,
             ops: Mutex::new(()),
             builds: Mutex::new(()),
             connections: AtomicUsize::new(0),
@@ -221,7 +225,18 @@ impl Server {
             }
             Operation::DockerRunApp(args) => {
                 invariants::check_run_app(args, ports).map_err(violation)?;
-                let (container, container_id) = self.docker.run_app(args).map_err(docker_err)?;
+                // The bind source is derived from the app name, and only
+                // exists while that app's own image is mounted.
+                let source = match &args.volume {
+                    Some(_) => Some(self.volumes()?.bind_source(&args.app).map_err(volume_err)?),
+                    None => None,
+                };
+                let source = source.as_deref().and_then(std::path::Path::to_str);
+                if args.volume.is_some() && source.is_none() {
+                    return Err((ErrorCode::Internal, "volume path is not UTF-8".into()));
+                }
+                let (container, container_id) =
+                    self.docker.run_app(args, source).map_err(docker_err)?;
                 Ok(OkDetail::AppStarted {
                     container,
                     container_id,
@@ -273,7 +288,29 @@ impl Server {
                     .map_err(docker_err)?;
                 Ok(OkDetail::ImageBuilt { image, log })
             }
+            Operation::VolumeEnsure(args) => {
+                invariants::check_ensure_volume(args).map_err(violation)?;
+                let (created, size_bytes) = self
+                    .volumes()?
+                    .ensure(&args.app, args.size_mib)
+                    .map_err(volume_err)?;
+                Ok(OkDetail::VolumeReady {
+                    created,
+                    size_bytes,
+                })
+            }
+            Operation::VolumeList => {
+                invariants::check_volume_list();
+                let (volumes, truncated) = self.volumes()?.list().map_err(volume_err)?;
+                Ok(OkDetail::Volumes { volumes, truncated })
+            }
         }
+    }
+
+    fn volumes(&self) -> Result<&Volumes, OpError> {
+        self.volumes
+            .as_ref()
+            .ok_or_else(|| volume_err(VolumeError::Disabled))
     }
 }
 
@@ -293,6 +330,17 @@ fn caddy_err(e: CaddyError) -> OpError {
         CaddyError::HostConflict { .. } => (ErrorCode::Conflict, e.to_string()),
         _ => (ErrorCode::Upstream, e.to_string()),
     }
+}
+
+fn volume_err(e: VolumeError) -> OpError {
+    let code = match e {
+        VolumeError::Disabled | VolumeError::SizeMismatch { .. } | VolumeError::NoSpace { .. } => {
+            ErrorCode::Conflict
+        }
+        VolumeError::NotMounted(_) | VolumeError::Mkfs(_) => ErrorCode::Upstream,
+        VolumeError::Unsafe(_) | VolumeError::Io(_) => ErrorCode::Internal,
+    };
+    (code, e.to_string())
 }
 
 fn docker_err(e: DockerError) -> OpError {

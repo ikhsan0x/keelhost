@@ -2,6 +2,8 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::volume::VolumeConfig;
+
 /// Runtime configuration. Defaults match the packaged systemd unit.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -40,6 +42,8 @@ pub struct Config {
     /// Connections served at the same time. Builds are long, so they run
     /// beside other requests; everything else is still one at a time.
     pub max_connections: usize,
+    /// App volumes; `None` turns `volume.*` and volume mounts off.
+    pub volumes: Option<VolumeConfig>,
 }
 
 /// Default range for app ports on 127.0.0.1.
@@ -64,6 +68,7 @@ impl Default for Config {
             max_build_context_bytes: 512 * 1024 * 1024,
             build_timeout: Duration::from_secs(20 * 60),
             max_connections: 8,
+            volumes: None,
         }
     }
 }

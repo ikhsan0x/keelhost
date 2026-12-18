@@ -6,7 +6,8 @@
 //!
 //! Operations: Caddy routes and hardened app containers through the Docker
 //! Engine API, and image builds from contexts the panel prepares (protocol
-//! v4, see ADR-0007 and ADR-0010).
+//! v4, see ADR-0007 and ADR-0010), and per-app volume images that a
+//! separate unit mounts (protocol v5, ADR-0012).
 
 pub mod caddy;
 pub mod config;
@@ -16,6 +17,7 @@ pub mod http1;
 pub mod invariants;
 pub mod peer;
 pub mod server;
+pub mod volume;
 
 pub use config::Config;
 pub use server::Server;
