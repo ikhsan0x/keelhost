@@ -1,37 +1,403 @@
 # Keelhost
 
-A lightweight, secure, self-hosted hosting panel for small VPSes (target: panel +
-helper < 100 MB RSS on a 1 GB VPS), with AI ops that can never bypass approval.
+A lightweight, security-first, self-hosted hosting panel for small Linux
+VPSes. Deploy container images, Dockerfiles from Git and static sites behind
+automatic HTTPS, with backups, monitoring and an audit log, from one panel
+built to stay small on a 1 GB server.
 
-> Status: **phase 0** (repo skeleton + helper spike). Not ready for use.
+> [!WARNING]
+> **Alpha. Do not use it on a server you care about yet.**
+> The features below have unit and integration tests, and several were run
+> against the real tools (Caddy 2.11.9, Docker 29.10.1, restic 0.16.4 with a
+> local S3 server, OpenSSH 9.6). But nobody has run the whole installer on a
+> real VPS yet, and these have not been tried for real: Cloudflare DNS and
+> Let's Encrypt certificates, Cloudflare R2 or AWS S3, the web UI in a
+> browser, the systemd units on a real host, and Debian 12. There are no
+> release builds yet; you build the bundle yourself. If you try it, use a
+> fresh, disposable VPS, and please report what happened.
 
-## Architecture at a glance
+## Contents
 
-- `keelhost`: non-root control plane (API, UI, job engine).
-- `keelhost-helper`: minimal root helper. The only process that touches
-  Docker, Caddy and the firewall. It accepts typed operations from an allowlist
-  over a Unix socket checked with `SO_PEERCRED`.
-- `keel`: break-glass CLI (`recover`, `lockdown`, `ai off`).
-- `keelhost-agent`: remote node agent (P2).
+- [What it does](#what-it-does)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Tutorial: from a fresh VPS to your first app](#tutorial-from-a-fresh-vps-to-your-first-app)
+  - [1. Build the bundle](#1-build-the-bundle)
+  - [2. Install on the server](#2-install-on-the-server)
+  - [3. Open the panel and create your account](#3-open-the-panel-and-create-your-account)
+  - [4. Server addresses and Cloudflare](#4-server-addresses-and-cloudflare)
+  - [5. Deploy your first app](#5-deploy-your-first-app)
+  - [6. Set up backups](#6-set-up-backups)
+  - [7. Allow SSH keys only](#7-allow-ssh-keys-only)
+  - [Check the server](#check-the-server)
+  - [Uninstall](#uninstall)
+- [The `keel` command](#the-keel-command)
+- [Documentation](#documentation)
+- [Development](#development)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
-See `docs/adr/` for architecture decisions and `docs/threat-model/` for the
-threat model.
+## What it does
+
+Working now (alpha):
+
+- **Deploy apps** from a public container image, from a public Git
+  repository with a Dockerfile, or as a static site from Git. Each app gets
+  its own Docker network, memory and CPU limits, a health check before
+  traffic switches, and build logs for Git builds.
+- **HTTPS** through Caddy. With a Cloudflare API token, deploys also create
+  the DNS records for each domain.
+- **Volumes**: one persistent directory per app, with a fixed size limit.
+- **Backups** of the panel's database and master key to an S3-compatible
+  bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, MinIO) with restic,
+  on a daily schedule, and restore onto a new server with `keel restore`.
+- **Monitoring**: host and container charts, alerts (disk full, memory or
+  CPU high, app down, restart loop, out of memory, volume almost full,
+  backup failed), and one HTTPS webhook for Slack or Discord.
+- **Security**: password plus authenticator-app login with recovery codes,
+  a fresh second factor for risky actions, a hash-chained audit log, secrets
+  sealed with a master key kept in `systemd-creds`, a firewall that keeps
+  containers away from the host and cloud metadata, key-only SSH with
+  automatic rollback, and automatic security updates.
+
+Planned, not built yet: the AI operations layer and MCP server (AI may only
+propose plans that you approve), `keel recover`, `keel lockdown` and
+`keel ai off`, remote nodes, private Git repositories, app volumes in
+backups, and signed release builds. Architecture decisions are in
+[docs/adr/](docs/adr/README.md).
+
+## How it works
+
+```
+ browser ──SSH tunnel──▶ keelhost (panel, non-root, 127.0.0.1:8470)
+                              │  typed operations from an allowlist,
+                              ▼  over a Unix socket checked with SO_PEERCRED
+                         keelhost-helper (root) ──▶ Docker, Caddy, firewall, volumes
+```
+
+- `keelhost`: the panel (API, web UI, job engine). Runs as the `keelhost`
+  user and never touches Docker or Caddy itself.
+- `keelhost-helper`: a small root helper. The only process that talks to
+  Docker, Caddy and the firewall, and only through a fixed list of checked
+  operations ([ADR-0001](docs/adr/0001-model-dua-proses.md),
+  [ADR-0007](docs/adr/0007-protokol-helper.md),
+  [threat model](docs/threat-model/helper.md)).
+- `keel`: the admin command you run on the server over SSH.
+- Caddy serves the apps on ports 80 and 443. Apps listen on 127.0.0.1 only.
+
+The panel itself is never exposed to the internet: you reach it through an
+SSH tunnel.
+
+## Requirements
+
+**Server**
+
+- A fresh Ubuntu 24.04 or Debian 12 VPS with systemd 250 or newer.
+- At least 1 GB RAM and 5 GB free on `/var`.
+- A public IPv4 address (IPv6 optional).
+- SSH login with a key, and ports 80 and 443 free.
+- Open to the internet: 22 (SSH), 80 and 443. Nothing else is needed.
+
+The installer adds `docker.io`, `iptables`, `git`, `restic` and
+`unattended-upgrades` from the distribution.
+
+**A domain** you can point at the server. Optional: a Cloudflare zone and an
+API token with *Zone · DNS · Edit* on that zone only, so deploys create the
+DNS records for you. Without it, you create the A/AAAA records yourself.
+
+**To build the bundle** (on another Linux machine, see below): Rust 1.97.0
+(pinned in `rust-toolchain.toml`), Bun (CI uses 1.4.4), and Go (to build
+Caddy with xcaddy).
+
+## Tutorial: from a fresh VPS to your first app
+
+Read [docs/runbooks/install.md](docs/runbooks/install.md) as well before you
+start; it has more detail and the full list of checks.
+
+### 1. Build the bundle
+
+There are no release downloads yet. Build the bundle on a Linux machine with
+the same OS version and CPU architecture as your server:
+
+```sh
+git clone https://github.com/ikhsan0x/keelhost.git
+cd keelhost
+cargo build --release -p keelhost -p keelhost-helper -p keel
+(cd apps/web && bun install --frozen-lockfile && bun run build)
+packaging/caddy/build-caddy.sh dist/
+cp target/release/{keelhost,keelhost-helper,keel} dist/
+cp -R apps/web/build dist/web
+```
+
+`dist/` now holds `keelhost`, `keelhost-helper`, `keel`, `caddy` and `web/`.
+`build-caddy.sh` builds Caddy 2.11.9 with the Cloudflare DNS module.
+
+### 2. Install on the server
+
+Copy the repository's `packaging/` directory and `dist/` to the server, side
+by side:
+
+```sh
+# on your computer, in the repository
+rsync -a packaging dist you@server:keelhost/
+```
+
+On the server, preview every change first, then install:
+
+```sh
+cd ~/keelhost
+sudo packaging/installer/install.sh --bundle dist --dry-run
+sudo packaging/installer/install.sh --bundle dist
+```
+
+The installer checks the server, installs Docker with a hardened
+configuration (userns-remap, ports published on 127.0.0.1, no traffic
+between containers), the firewall service, Caddy, the panel and the helper,
+seals a new master key with `systemd-creds`, and prints a **setup token**
+that is valid for 30 minutes. Every step it takes:
+[packaging/installer/README.md](packaging/installer/README.md).
+
+You can add `--harden-ssh` to allow SSH keys only right away; read
+[step 7](#7-allow-ssh-keys-only) first.
+
+### 3. Open the panel and create your account
+
+The panel listens on `127.0.0.1:8470` only. From your computer, open a
+tunnel and keep it open:
+
+```sh
+ssh -L 8470:127.0.0.1:8470 you@server
+```
+
+Then go to <http://localhost:8470>:
+
+1. Paste the setup token and choose a username. If the token expired, get a
+   new one on the server with `sudo -u keelhost keel bootstrap-token`.
+2. Add the secret the page shows to your authenticator app (any TOTP app).
+3. Choose a password of at least 12 characters, enter the code from the app,
+   and press **Create account**.
+4. Save the recovery codes somewhere safe. They are shown only once, and each
+   one signs you in once if you lose your phone.
+
+### 4. Server addresses and Cloudflare
+
+Open **Settings**:
+
+- **Server addresses**: the server's public IPv4 (and IPv6 if it has one).
+  Deploys point each app's domains at these addresses through Cloudflare.
+  Leave both empty to manage DNS yourself.
+- **Cloudflare**: paste the API token (*Zone · DNS · Edit*, your zone only).
+  Keelhost checks it with Cloudflare, then stores it encrypted.
+- **Alert webhook** (optional): an HTTPS URL for Slack or Discord. Press
+  **Send a test** to check it.
+
+Without a Cloudflare token, point an A record (and AAAA) for each domain at
+the server before you deploy, so Caddy can get the certificate.
+
+### 5. Deploy your first app
+
+On the **Apps** page, fill in **New app**:
+
+1. A name (lowercase letters, digits and dashes).
+2. A source:
+   - **Container image**, for example `nginxinc/nginx-unprivileged:alpine`
+     with port `8080`.
+   - **Git repository with a Dockerfile**: a public `https://` Git URL, the
+     branch and the Dockerfile path, plus the port the app listens on.
+   - **Static site from Git**: a public `https://` Git URL and the branch.
+     Every file in the branch is served as is; nothing is built.
+3. One or more domains, for example `app.example.com`.
+4. Optional: **Keep data in a volume**, with the path inside the container
+   (for example `/data`) and the size in MiB. The size cannot be changed
+   later from the panel.
+
+Press **Create**, open the app, and press **Deploy**. The deploy creates the
+DNS records (with a Cloudflare token), pulls or builds the image, starts the
+container, waits for it to answer, then adds the Caddy route, and Caddy gets
+the certificate. Check it:
+
+```sh
+curl -sI https://app.example.com
+```
+
+Environment variables, deployments and build logs are on the app page.
+When a deploy fails, see [docs/runbooks/git-builds.md](docs/runbooks/git-builds.md)
+for builds and [docs/runbooks/volumes.md](docs/runbooks/volumes.md) for
+volumes.
+
+### 6. Set up backups
+
+Backups hold the panel's database (apps, domains, settings, users, audit
+log, sealed secrets) and the master key. App images and app volumes are
+**not** included yet.
+
+1. Create a bucket and an access key that can only use that bucket.
+2. On the **Backups** page, fill in the target: endpoint, bucket, a prefix
+   per server (for example `vps-1`), region, the access key, and a
+   repository password of at least 16 characters. **Store that password
+   outside the server**: without it no backup can be restored.
+3. Press **Save target**, then **Back up now**, and check that the run
+   succeeds under **Recent runs**.
+4. Under **Schedule**, tick **Back up once a day**, choose how many daily,
+   weekly and monthly snapshots to keep, and press **Save schedule**.
+
+To restore onto a new server, install Keelhost there without finishing the
+setup page, then, over SSH as root:
+
+```sh
+set -a; . /root/keelhost-backup.env; set +a   # your KEELHOST_BACKUP_* settings
+keel snapshots
+keel restore latest            # download and check only
+systemctl stop keelhost
+keel restore latest --apply    # replace the database and master key
+systemctl start keelhost
+```
+
+Endpoints for R2 and S3, what goes in `keelhost-backup.env`, protecting
+backups from a compromised server, and common errors:
+[docs/runbooks/backups.md](docs/runbooks/backups.md).
+
+### 7. Allow SSH keys only
+
+Do this once you can log in with a key, with your provider's web console at
+hand in case you lock yourself out.
+
+```sh
+sudo keel ssh status              # who can log in with a key
+sudo keel ssh harden --dry-run    # what would change
+sudo keel ssh harden
+```
+
+Keep that session open. From a **new** terminal, log in again with your key
+and run:
+
+```sh
+sudo keel ssh confirm
+```
+
+If you don't confirm within 10 minutes (`--minutes N` to change it), or the
+server restarts first, the old settings come back. `sudo keel ssh rollback`
+undoes it at any time. The default `--root-login no` needs an account in the
+`sudo` group with your key; use `--root-login prohibit-password` if you only
+have root. The firewall also drops new SSH connections from an address that
+opens more than 10 a minute. Details and how to get back in:
+[docs/runbooks/ssh.md](docs/runbooks/ssh.md).
+
+### Check the server
+
+```sh
+systemctl status docker keelhost-firewall caddy keelhost-helper keelhost
+ss -ltnp        # app ports and 8470 only on 127.0.0.1
+```
+
+From another machine, a port scan should show only 22, 80 and 443 open.
+The full list of checks is in [docs/runbooks/install.md](docs/runbooks/install.md#checks).
+
+### Uninstall
+
+```sh
+sudo packaging/installer/install.sh --uninstall           # keeps data
+sudo packaging/installer/install.sh --uninstall --purge   # deletes data too
+```
+
+`--purge` asks again before it deletes app volumes. App containers keep
+running; list them with
+`docker ps -a --filter label=keelhost.managed=true` and remove them with
+`docker rm -f`.
+
+## The `keel` command
+
+Run on the server over SSH. `keel help` prints the same list.
+
+| Command | What it does |
+| --- | --- |
+| `keel bootstrap-token` | One-time token for first-account setup, valid 30 minutes. Run as `sudo -u keelhost`. |
+| `keel gen-master-key` | Print a new random master key (the installer uses it). |
+| `keel snapshots` | List the off-site backups (root). |
+| `keel restore [SNAPSHOT\|latest] [--apply]` | Download a backup and check it; with `--apply`, replace `state.db` and the master key (root, panel stopped). |
+| `keel ssh status` | Show the SSH login settings and who can log in with a key. |
+| `keel ssh harden [--root-login no\|prohibit-password] [--minutes N] [--dry-run]` | Key-only SSH logins, rolled back after N minutes (default 10) unless confirmed (root). |
+| `keel ssh confirm` | Keep the hardened settings. Run it from a new SSH login (root). |
+| `keel ssh rollback` | Remove the Keelhost SSH settings (root). |
+
+`keel recover`, `keel lockdown` and `keel ai off` appear in `keel help` but
+are not implemented yet.
+
+`snapshots` and `restore` read the repository from `KEELHOST_BACKUP_ENDPOINT`,
+`KEELHOST_BACKUP_BUCKET`, `KEELHOST_BACKUP_PREFIX`, `KEELHOST_BACKUP_REGION`,
+`KEELHOST_BACKUP_ACCESS_KEY_ID`, `KEELHOST_BACKUP_SECRET_ACCESS_KEY` and
+`KEELHOST_BACKUP_PASSWORD`.
+
+## Documentation
+
+- [docs/runbooks/](docs/runbooks/README.md): install, monitoring and alerts,
+  Git builds, backups and restore, volumes, SSH, and the Caddy and port-scan
+  spikes. Each one says what has and has not been tested.
+- [docs/adr/](docs/adr/README.md): architecture decisions. Most are still
+  `proposed`.
+- [docs/threat-model/helper.md](docs/threat-model/helper.md): the root
+  helper's threat model.
+- [packaging/installer/README.md](packaging/installer/README.md): what the
+  installer changes on the server.
 
 ## Development
 
-```bash
+Layout: `crates/` (libraries), `bins/` (`keelhost`, `keelhost-helper`,
+`keel`, `keelhost-agent`), `apps/web` (SvelteKit SPA), `migrations/`,
+`packaging/`, `tests/`, `fuzz/`, `docs/`, `xtask/`.
+
+```sh
 cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo xtask lint-arch          # dependency rules between crates
-cargo deny check               # licenses, advisories, sources
-bun install && bun run build   # UI (apps/web)
+cargo fmt --all -- --check
+cargo xtask lint-arch                             # dependency rules between crates
+cargo deny check                                  # licenses, advisories, sources
+bun install && bun run build && bun run check     # web UI
 ```
 
-The repo layout follows blueprint v2: `crates/` (libraries), `bins/` (binaries),
-`apps/web` (SvelteKit SPA), `migrations/`, `packaging/`, `tests/`, `fuzz/`,
-`docs/`, `xtask/`.
+Tests that need a Docker daemon, root, restic or an S3 server are marked
+`#[ignore]` and say what they need; run them with `--ignored`. Fuzz targets
+are in [fuzz/](fuzz/README.md).
+
+CI (`.github/workflows/`):
+
+- `ci`, on every pull request and on `main`: `cargo fmt`, clippy,
+  `cargo test`, `cargo xtask lint-arch`, shellcheck on every `*.sh`, and the
+  web UI check and build (the generated API client must match
+  `openapi.json`).
+- `security`, on every pull request, on `main` and nightly: `cargo deny`,
+  `cargo audit` and semgrep.
+- `fuzz`, nightly: fuzzing of the helper's request and response parsers.
+
+A pull request that changes only documentation (`*.md`, `docs/`,
+`LICENSE`) skips the `ci` and `security` jobs; they show as skipped, which
+GitHub counts as passed. Pushes to `main` always run everything.
+
+## Contributing
+
+Issues and pull requests are welcome. The project is early, so please open
+an issue before a large change, and:
+
+- Read [CLAUDE.md](CLAUDE.md): its crate dependency rules and hard rules
+  (no `unsafe`, no `unwrap` outside tests, no shell commands or free-form
+  paths in any operation, no secrets in logs) apply to everyone.
+- Use [Conventional Commits](https://www.conventionalcommits.org/)
+  (`feat(helper): ...`, `fix(api): ...`).
+- Fill in the pull request template, including the threat-model questions
+  when you touch the helper, the protocol, auth, secrets, networking or
+  packaging. Changes to the helper or the protocol need a test in
+  `tests/security/`.
+- Write an ADR in `docs/adr/` for an architecture decision.
+
+## Security
+
+Please report vulnerabilities privately with GitHub's
+**Report a vulnerability** button on the Security tab, not in a public
+issue. See [SECURITY.md](SECURITY.md).
 
 ## License
 
-Not decided yet (see ADR-0002).
+Not decided yet. The choice between AGPL-3.0 and Apache-2.0 is open in
+[ADR-0002](docs/adr/0002-lisensi.md).
