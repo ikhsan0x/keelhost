@@ -385,6 +385,10 @@ an issue before a large change, and:
   paths in any operation, no secrets in logs) apply to everyone.
 - Use [Conventional Commits](https://www.conventionalcommits.org/)
   (`feat(helper): ...`, `fix(api): ...`).
+- Commits and pull requests carry no AI co-author trailer or "Generated
+  with" line. `.claude/settings.json` turns this off for Claude Code, and
+  `git config core.hooksPath scripts/git-hooks` enables a `commit-msg` hook
+  that removes such lines from any tool.
 - Fill in the pull request template, including the threat-model questions
   when you touch the helper, the protocol, auth, secrets, networking or
   packaging. Changes to the helper or the protocol need a test in
