@@ -26,6 +26,15 @@ impl Default for AppLimits {
     }
 }
 
+/// An app's persistent volume (ADR-0012): where it is mounted in the
+/// container, and its fixed size, which is also its disk quota.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppVolume {
+    pub path: String,
+    pub size_mib: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppRow {
     pub slug: String,
@@ -34,6 +43,7 @@ pub struct AppRow {
     pub internal_port: u16,
     pub limits: AppLimits,
     pub domains: Vec<String>,
+    pub volume: Option<AppVolume>,
     pub created_at: i64,
 }
 
@@ -44,6 +54,7 @@ pub struct NewApp<'a> {
     pub internal_port: u16,
     pub limits: AppLimits,
     pub domains: &'a [String],
+    pub volume: Option<&'a AppVolume>,
 }
 
 /// Deployment states as stored (`kh_core::DeploymentState`, snake_case).
@@ -99,13 +110,15 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO apps (slug, source_json, internal_port, limits_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            "INSERT INTO apps (slug, source_json, internal_port, limits_json, volume_json,
+             created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
             (
                 app.slug,
                 app.source_json,
                 app.internal_port,
                 serde_json::to_string(&app.limits)?,
+                app.volume.map(serde_json::to_string).transpose()?,
                 now,
             ),
         )
@@ -137,7 +150,8 @@ impl Store {
         let conn = self.conn();
         let row = conn
             .query_row(
-                "SELECT slug, source_json, internal_port, limits_json, created_at FROM apps WHERE slug = ?1",
+                "SELECT slug, source_json, internal_port, limits_json, created_at, volume_json
+                 FROM apps WHERE slug = ?1",
                 [slug],
                 |r| {
                     Ok((
@@ -146,11 +160,13 @@ impl Store {
                         r.get::<_, u16>(2)?,
                         r.get::<_, String>(3)?,
                         r.get::<_, i64>(4)?,
+                        r.get::<_, Option<String>>(5)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((slug, source_json, internal_port, limits_json, created_at)) = row else {
+        let Some((slug, source_json, internal_port, limits_json, created_at, volume_json)) = row
+        else {
             return Ok(None);
         };
         let mut stmt =
@@ -164,8 +180,21 @@ impl Store {
             internal_port,
             limits: serde_json::from_str(&limits_json)?,
             domains,
+            volume: volume_json
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?,
             created_at,
         }))
+    }
+
+    /// Sets or replaces the app's volume. Returns false if there is no
+    /// such app. Callers keep the size fixed once a volume exists.
+    pub fn set_app_volume(&self, slug: &str, volume: &AppVolume, now: i64) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE apps SET volume_json = ?2, updated_at = ?3 WHERE slug = ?1",
+            (slug, serde_json::to_string(volume)?, now),
+        )? == 1)
     }
 
     pub fn app_slugs(&self) -> Result<Vec<String>> {
@@ -323,9 +352,24 @@ mod tests {
                 internal_port: 8080,
                 limits: AppLimits::default(),
                 domains: &domains,
+                volume: None,
             },
             1,
         )
+    }
+
+    #[test]
+    fn volumes_are_stored_with_the_app() {
+        let s = Store::open_in_memory().unwrap();
+        app(&s, "blog", &[]).unwrap();
+        assert_eq!(s.app("blog").unwrap().unwrap().volume, None);
+        let v = AppVolume {
+            path: "/data".into(),
+            size_mib: 1024,
+        };
+        assert!(s.set_app_volume("blog", &v, 2).unwrap());
+        assert!(!s.set_app_volume("shop", &v, 2).unwrap());
+        assert_eq!(s.app("blog").unwrap().unwrap().volume, Some(v));
     }
 
     #[test]

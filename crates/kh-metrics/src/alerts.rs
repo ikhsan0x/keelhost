@@ -1,6 +1,7 @@
 //! Basic alert rules from the blueprint: disk over 85 %, memory high for a
 //! while, an app that stops answering, restart loops, OOM kills, and a
-//! container pinned near its CPU limit for 10 minutes.
+//! container pinned near its CPU limit for 10 minutes, and an app volume
+//! that is nearly full.
 //!
 //! The [`Evaluator`] is a state machine: it returns a [`Signal`] only when
 //! an alert opens or resolves, never on every sample.
@@ -9,6 +10,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use crate::VolumeUsage;
 use crate::container::ContainerSample;
 use crate::host::HostSample;
 
@@ -26,6 +28,8 @@ pub struct Thresholds {
     /// Restarts within `restart_window_secs` that count as a loop.
     pub restarts: u32,
     pub restart_window_secs: i64,
+    /// Percent of an app volume in use.
+    pub volume_pct: f64,
 }
 
 impl Default for Thresholds {
@@ -39,6 +43,7 @@ impl Default for Thresholds {
             probe_failures: 3,
             restarts: 3,
             restart_window_secs: 600,
+            volume_pct: 90.0,
         }
     }
 }
@@ -52,6 +57,7 @@ pub enum AlertKind {
     RestartLoop,
     OomKilled,
     CpuHigh,
+    VolumeFull,
 }
 
 impl AlertKind {
@@ -63,6 +69,7 @@ impl AlertKind {
             AlertKind::RestartLoop => "restart_loop",
             AlertKind::OomKilled => "oom_killed",
             AlertKind::CpuHigh => "cpu_high",
+            AlertKind::VolumeFull => "volume_full",
         }
     }
 
@@ -74,6 +81,7 @@ impl AlertKind {
             AlertKind::RestartLoop,
             AlertKind::OomKilled,
             AlertKind::CpuHigh,
+            AlertKind::VolumeFull,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -252,6 +260,26 @@ impl Evaluator {
         .collect()
     }
 
+    /// Volume usage for every app volume the helper reported. A volume
+    /// that is not mounted keeps its alert as it was: its usage is unknown.
+    pub fn volumes(&mut self, usage: &[VolumeUsage]) -> Vec<Signal> {
+        let limit = self.th.volume_pct;
+        usage
+            .iter()
+            .filter_map(|v| {
+                let pct = v.used_pct()?;
+                let app = v.app.as_str();
+                self.set(AlertKind::VolumeFull, Some(app), pct >= limit, || {
+                    if pct >= limit {
+                        format!("the volume of {app} is {pct:.0}% full")
+                    } else {
+                        format!("the volume of {app} is back to {pct:.0}%")
+                    }
+                })
+            })
+            .collect()
+    }
+
     /// Resolves per-app alerts for apps that no longer exist and drops
     /// their state.
     pub fn retain_apps(&mut self, apps: &BTreeSet<String>) -> Vec<Signal> {
@@ -315,6 +343,29 @@ mod tests {
 
     fn keys(signals: &[Signal]) -> Vec<(String, bool)> {
         signals.iter().map(|s| (s.key.clone(), s.firing)).collect()
+    }
+
+    fn volume(app: &str, used: Option<u64>) -> VolumeUsage {
+        VolumeUsage {
+            app: app.into(),
+            size_bytes: 1000,
+            mounted: used.is_some(),
+            used_bytes: used,
+        }
+    }
+
+    #[test]
+    fn volume_full_opens_and_resolves_once() {
+        let mut e = Evaluator::new(Thresholds::default(), []);
+        assert!(e.volumes(&[volume("blog", Some(500))]).is_empty());
+        let s = e.volumes(&[volume("blog", Some(950)), volume("shop", Some(10))]);
+        assert_eq!(keys(&s), vec![("volume_full:blog".into(), true)]);
+        assert!(e.volumes(&[volume("blog", Some(960))]).is_empty());
+        // Unmounted: usage unknown, the alert stays as it is.
+        assert!(e.volumes(&[volume("blog", None)]).is_empty());
+        let s = e.volumes(&[volume("blog", Some(100))]);
+        assert_eq!(keys(&s), vec![("volume_full:blog".into(), false)]);
+        assert_eq!(AlertKind::parse("volume_full"), Some(AlertKind::VolumeFull));
     }
 
     #[test]

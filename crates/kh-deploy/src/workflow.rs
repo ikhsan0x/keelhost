@@ -9,9 +9,9 @@ use kh_core::source::GitUrl;
 use kh_core::{AppSlug, JobKind, Source};
 use kh_jobs::{Clock, Failure, Runner};
 use kh_protocol::{
-    AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnvName,
-    EnvValue, EnvVar, ErrorCode, ImageRef, Limits, OkDetail, Operation, PullImage, RunApp,
-    Upstream,
+    AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
+    EnvName, EnvValue, EnvVar, ErrorCode, ImageRef, Limits, MountPath, OkDetail, Operation,
+    PullImage, RunApp, Upstream,
 };
 use kh_secrets::MasterKey;
 use kh_store::apps::{AppRow, state};
@@ -215,6 +215,24 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         }
     }
 
+    /// Creates the app's volume on first use and waits until it is
+    /// mounted (ADR-0012). Returns where the container mounts it.
+    async fn ensure_volume(&self, t: &Target) -> Result<Option<MountPath>, Failure> {
+        let Some(v) = &t.row.volume else {
+            return Ok(None);
+        };
+        let path = MountPath::parse(&v.path)
+            .map_err(|e| Failure::permanent(format!("volume path: {e}")))?;
+        let op = Operation::VolumeEnsure(EnsureVolume {
+            app: t.name.clone(),
+            size_mib: v.size_mib,
+        });
+        match self.helper.call(op).await.map_err(helper_fail)? {
+            OkDetail::VolumeReady { .. } => Ok(Some(path)),
+            other => Err(unexpected("volume.ensure", &other)),
+        }
+    }
+
     async fn start_and_route(
         &self,
         t: &Target,
@@ -246,6 +264,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         let digest = image
             .digest()
             .ok_or_else(|| Failure::permanent("the image has no digest"))?;
+        let volume = self.ensure_volume(t).await?;
         let port = self
             .store
             .assign_port(id, digest.as_str(), &self.config.port_range)
@@ -263,7 +282,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             host_port: port,
             limits,
             env: self.env(&t.row.slug)?,
-            volume: None,
+            volume,
         };
         self.helper
             .call(Operation::DockerRunApp(run))

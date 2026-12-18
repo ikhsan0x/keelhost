@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
-	import { bytes, pct } from '#lib/format.ts';
+	import { bytes, pct, share } from '#lib/format.ts';
 	import { api, guarded, message, when, type Schemas } from '#lib/panel.svelte.ts';
 
 	const slug = $derived(page.params.slug ?? '');
@@ -12,6 +12,8 @@
 	let envName = $state('');
 	let envValue = $state('');
 	let buildLog = $state<{ id: number; text: string } | null>(null);
+	let volumePath = $state('/data');
+	let volumeMib = $state(1024);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	async function load() {
@@ -70,6 +72,16 @@
 		await act(() => api.DELETE('/api/apps/{slug}/env/{name}', { params: { path: { slug, name } } }));
 	}
 
+	async function saveVolume(e: SubmitEvent) {
+		e.preventDefault();
+		const size_mib = app?.volume?.size_mib ?? volumeMib;
+		await act(() => api.PUT('/api/apps/{slug}/volume', { ...path(), body: { path: volumePath, size_mib } }));
+	}
+
+	$effect(() => {
+		if (app?.volume) volumePath = app.volume.path;
+	});
+
 	async function showLog(id: number) {
 		const { data, error: err } = await api.GET('/api/apps/{slug}/deployments/{id}/build-log', {
 			params: { path: { slug, id } }
@@ -90,7 +102,8 @@
 	}
 
 	async function remove() {
-		if (!confirm(`Delete ${slug}? Its containers and settings are removed.`)) return;
+		const kept = app?.volume ? ' Its volume and the data in it stay on the server.' : '';
+		if (!confirm(`Delete ${slug}? Its containers and settings are removed.${kept}`)) return;
 		if (await act(() => api.DELETE('/api/apps/{slug}', path()))) await goto('/');
 	}
 </script>
@@ -118,6 +131,30 @@
 	{:else}
 		<p class="muted">No samples yet. They start once the app runs.</p>
 	{/if}
+
+	<h2>Volume</h2>
+	{#if app.volume}
+		<p>
+			<code>{app.volume.path}</code>, {bytes(app.volume.size_mib * 1024 * 1024)}
+			{#if app.volume.used_bytes !== null && app.volume.used_bytes !== undefined}
+				· {bytes(app.volume.used_bytes)} used ({pct(share(app.volume.used_bytes, app.volume.size_mib * 1024 * 1024))})
+			{:else if app.volume.mounted === false}
+				· <StatusBadge label="not mounted" ok={false} />
+			{:else}
+				· created on the next deploy
+			{/if}
+		</p>
+	{:else}
+		<p class="muted">No volume: everything the app writes is lost when it is redeployed. A volume keeps one directory across deploys.</p>
+	{/if}
+	<form class="card" onsubmit={saveVolume}>
+		<label>Path inside the container <input bind:value={volumePath} required /></label>
+		{#if !app.volume}
+			<label>Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required /></label>
+		{/if}
+		<p class="muted">Applies on the next deploy. The size is the disk quota and cannot be changed later from the panel.</p>
+		<button type="submit">{app.volume ? 'Change path' : 'Add volume'}</button>
+	</form>
 
 	<h2>Environment</h2>
 	<p class="muted">Values are stored encrypted and never shown again. Changes apply on the next deploy.</p>

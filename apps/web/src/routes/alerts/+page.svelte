@@ -24,7 +24,8 @@
 		restart_loop: 'Restart loop',
 		oom_killed: 'Out of memory',
 		cpu_high: 'CPU at limit',
-		backup_failed: 'Backup failed'
+		backup_failed: 'Backup failed',
+		volume_full: 'Volume almost full'
 	};
 </script>
 

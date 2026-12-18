@@ -130,16 +130,7 @@ pub fn check_build(req: &BuildImage) -> Result<(), Violation> {
 }
 
 /// Volume sizes the helper creates: 64 MiB to 1 TiB.
-pub const VOLUME_MIB: RangeInclusive<u32> = 64..=1_048_576;
-
-/// Container paths a volume may not cover, together with everything
-/// below them: kernel and device filesystems, and the tmpfs `/tmp`.
-pub const FORBIDDEN_MOUNT_TREES: &[&str] = &["/proc", "/sys", "/dev", "/tmp"];
-
-/// Container paths a volume may not replace: `/etc` and the files Docker
-/// itself mounts into it.
-pub const FORBIDDEN_MOUNT_PATHS: &[&str] =
-    &["/etc", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf"];
+pub const VOLUME_MIB: RangeInclusive<u32> = EnsureVolume::SIZE_MIB;
 
 pub fn check_ensure_volume(req: &EnsureVolume) -> Result<(), Violation> {
     check_app(&req.app)?;
@@ -155,9 +146,7 @@ pub fn check_ensure_volume(req: &EnsureVolume) -> Result<(), Violation> {
 }
 
 pub fn check_mount_path(path: &MountPath) -> Result<(), Violation> {
-    if FORBIDDEN_MOUNT_TREES.iter().any(|t| path.is_within(t))
-        || FORBIDDEN_MOUNT_PATHS.contains(&path.as_str())
-    {
+    if path.is_reserved() {
         return violation(format!("a volume cannot be mounted at {}", path.as_str()));
     }
     Ok(())

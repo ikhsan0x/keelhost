@@ -149,6 +149,11 @@ pub struct EnsureVolume {
     pub size_mib: u32,
 }
 
+impl EnsureVolume {
+    /// Volume sizes the helper creates: 64 MiB to 1 TiB.
+    pub const SIZE_MIB: std::ops::RangeInclusive<u32> = 64..=1_048_576;
+}
+
 /// Everything the helper needs to start one deployment. There is no field
 /// for host paths, capabilities, privileged mode, host networking or a
 /// bind address: the helper fixes those itself. The only mount an app can
