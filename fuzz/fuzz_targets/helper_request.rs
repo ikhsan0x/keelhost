@@ -28,8 +28,12 @@ fuzz_target!(|data: &[u8]| {
         Operation::DockerRunApp(args) => {
             if invariants::check_run_app(args, &PORTS).is_ok() {
                 // Anything the invariants accept must build a hardened config.
-                let cfg = keelhost_helper::docker::container_config(args);
-                assert!(keelhost_helper::docker::verify_container(&cfg, args).is_ok());
+                let source = args
+                    .volume
+                    .as_ref()
+                    .map(|_| "/var/lib/keelhost-volumes/mnt/app/data");
+                let cfg = keelhost_helper::docker::container_config(args, source);
+                assert!(keelhost_helper::docker::verify_container(&cfg, args, source).is_ok());
             }
         }
         Operation::DockerPullImage(args) => {
@@ -50,7 +54,10 @@ fuzz_target!(|data: &[u8]| {
                 assert!(!q.contains("networkmode=host"));
             }
         }
-        Operation::Ping | Operation::DockerStats => {}
+        Operation::VolumeEnsure(args) => {
+            let _ = invariants::check_ensure_volume(args);
+        }
+        Operation::Ping | Operation::DockerStats | Operation::VolumeList => {}
     }
     let frame = encode_frame(&req).expect("a decoded request must re-encode");
     let again = decode_request(&frame[FRAME_HEADER_LEN..]).expect("round trip must decode");

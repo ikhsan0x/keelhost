@@ -12,6 +12,9 @@
 	let dockerfile = $state('Dockerfile');
 	let port = $state(8080);
 	let domains = $state('');
+	let withVolume = $state(false);
+	let volumePath = $state('/data');
+	let volumeMib = $state(1024);
 	let error = $state('');
 
 	async function load() {
@@ -35,7 +38,8 @@
 			slug,
 			source,
 			internal_port: kind === 'static_site' ? null : port,
-			domains: domains.split(/[\s,]+/).filter(Boolean)
+			domains: domains.split(/[\s,]+/).filter(Boolean),
+			volume: withVolume ? { path: volumePath, size_mib: volumeMib } : null
 		};
 		const { data, error: err } = await guarded(() => api.POST('/api/apps', { body }));
 		if (!data) return (error = message(err));
@@ -87,6 +91,12 @@
 		<label>Port the app listens on <input type="number" bind:value={port} min="1" max="65535" required /></label>
 	{/if}
 	<label>Domains (comma separated) <input bind:value={domains} placeholder="app.example.com" required /></label>
+	<label><input type="checkbox" bind:checked={withVolume} /> Keep data in a volume</label>
+	{#if withVolume}
+		<label>Path inside the container <input bind:value={volumePath} placeholder="/data" required /></label>
+		<label>Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required /></label>
+		<p class="muted">The size is the app's disk quota and cannot be changed later from the panel. The data stays on the server if the app is deleted.</p>
+	{/if}
 	{#if error}<p class="error">{error}</p>{/if}
 	<button type="submit">Create</button>
 </form>

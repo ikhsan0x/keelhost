@@ -46,6 +46,8 @@ end of this file.
 ## Checks
 
 - `systemctl status docker keelhost-firewall caddy keelhost-helper keelhost`
+- `systemctl status keelhost-volumes.path` is active (app volumes,
+  `docs/runbooks/volumes.md`).
 - `curl -sI https://<domain>` answers from the app with a valid certificate.
 - `ss -ltnp` shows app ports only on 127.0.0.1; 8470 only on 127.0.0.1.
 - From another machine, scan the server: only 22, 80 and 443 are open
@@ -56,7 +58,8 @@ end of this file.
 ## Undo
 
 `sudo packaging/installer/install.sh --uninstall` (keeps data) or add
-`--purge`. App containers keep running; remove them with
+`--purge` (app volumes are only deleted after you type yes). App containers
+keep running; remove them with
 `docker ps -a --filter label=keelhost.managed=true` and `docker rm -f`.
 
 ## Results

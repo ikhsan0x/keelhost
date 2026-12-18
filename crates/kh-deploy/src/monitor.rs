@@ -1,6 +1,7 @@
 //! The monitor loop: host samples every 5 s, container stats every 10 s
 //! (through the helper's read-only `docker.stats`), uptime probes every
-//! 30 s, and an hourly prune of `metrics.db`. Alert rules run on every
+//! 30 s, app volume usage every minute (`volume.list`), and an hourly
+//! prune of `metrics.db`. Alert rules run on every
 //! sample; an alert that opens or resolves is stored, audited and sent to
 //! the configured webhook.
 
@@ -11,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use kh_metrics::{
     ContainerRates, ContainerReading, Evaluator, HostCollector, ProbeResult, Signal, Thresholds,
+    VolumeUsage,
 };
-use kh_protocol::{ContainerSample as Wire, ContainerState, OkDetail, Operation};
+use kh_protocol::{ContainerSample as Wire, ContainerState, ErrorCode, OkDetail, Operation};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 
@@ -29,6 +31,7 @@ pub struct MonitorConfig {
     pub host_every: Duration,
     pub containers_every: Duration,
     pub probes_every: Duration,
+    pub volumes_every: Duration,
     pub prune_every: Duration,
     /// Samples older than this are deleted.
     pub retention: Duration,
@@ -41,6 +44,7 @@ impl Default for MonitorConfig {
             host_every: Duration::from_secs(5),
             containers_every: Duration::from_secs(10),
             probes_every: Duration::from_secs(30),
+            volumes_every: Duration::from_secs(60),
             prune_every: Duration::from_secs(3600),
             retention: Duration::from_secs(7 * 24 * 3600),
             thresholds: Thresholds::default(),
@@ -65,8 +69,8 @@ pub enum MonitorError {
     Metrics(#[from] kh_metrics::MetricsError),
     #[error(transparent)]
     Helper(#[from] HelperError),
-    #[error("unexpected helper answer to docker.stats")]
-    UnexpectedAnswer,
+    #[error("unexpected helper answer to {0}")]
+    UnexpectedAnswer(&'static str),
 }
 
 /// Sends an alert somewhere. The production notifier posts to the webhook.
@@ -215,7 +219,7 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
             truncated,
         } = self.helper.call(Operation::DockerStats).await?
         else {
-            return Err(MonitorError::UnexpectedAnswer);
+            return Err(MonitorError::UnexpectedAnswer("docker.stats"));
         };
         if truncated {
             tracing::warn!("more managed containers than one stats answer holds");
@@ -268,6 +272,37 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
         self.apply(signals).await
     }
 
+    /// Stores the usage of every app volume and checks it against the
+    /// volume alert. A helper without a volume directory is not an error.
+    pub async fn volumes_tick(&mut self) -> Result<(), MonitorError> {
+        let volumes = match self.helper.call(Operation::VolumeList).await {
+            Ok(OkDetail::Volumes { volumes, truncated }) => {
+                if truncated {
+                    tracing::warn!("more volumes than one volume.list answer holds");
+                }
+                volumes
+            }
+            Ok(_) => return Err(MonitorError::UnexpectedAnswer("volume.list")),
+            Err(HelperError::Refused {
+                code: ErrorCode::Conflict,
+                ..
+            }) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let usage: Vec<VolumeUsage> = volumes
+            .into_iter()
+            .map(|v| VolumeUsage {
+                app: v.app.as_str().to_owned(),
+                size_bytes: v.size_bytes,
+                mounted: v.mounted,
+                used_bytes: v.used_bytes,
+            })
+            .collect();
+        self.metrics.insert_volumes((self.clock)(), &usage)?;
+        let signals = self.eval.volumes(&usage);
+        self.apply(signals).await
+    }
+
     pub fn prune(&self) -> Result<usize, MonitorError> {
         let keep = i64::try_from(self.config.retention.as_secs()).unwrap_or(i64::MAX);
         Ok(self.metrics.prune((self.clock)().saturating_sub(keep))?)
@@ -279,8 +314,15 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
         let mut host = interval(self.config.host_every);
         let mut containers = interval(self.config.containers_every);
         let mut probes = interval(self.config.probes_every);
+        let mut volumes = interval(self.config.volumes_every);
         let mut prune = interval(self.config.prune_every);
-        for t in [&mut host, &mut containers, &mut probes, &mut prune] {
+        for t in [
+            &mut host,
+            &mut containers,
+            &mut probes,
+            &mut volumes,
+            &mut prune,
+        ] {
             t.set_missed_tick_behavior(MissedTickBehavior::Delay);
         }
         tokio::pin!(stop);
@@ -290,6 +332,7 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
                 _ = host.tick() => ("host", self.host_tick().await),
                 _ = containers.tick() => ("containers", self.containers_tick().await),
                 _ = probes.tick() => ("probes", self.probes_tick().await),
+                _ = volumes.tick() => ("volumes", self.volumes_tick().await),
                 _ = prune.tick() => ("prune", self.prune().map(|_| ())),
             };
             if let Err(e) = result {

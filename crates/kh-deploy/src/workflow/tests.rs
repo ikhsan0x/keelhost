@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use kh_core::JobKind;
 use kh_protocol::{ErrorCode, ImageDigest, RouteChange};
-use kh_store::apps::{AppLimits, NewApp};
+use kh_store::apps::{AppLimits, AppVolume, NewApp};
 
 use super::*;
 use crate::NoDns;
@@ -80,6 +80,10 @@ impl Helper for FakeHelper {
             },
             Operation::CaddyRemoveRoute(_) => OkDetail::RouteRemoved { existed: true },
             Operation::DockerRemoveAppContainer(_) => OkDetail::AppRemoved { existed: true },
+            Operation::VolumeEnsure(v) => OkDetail::VolumeReady {
+                created: true,
+                size_bytes: u64::from(v.size_mib) << 20,
+            },
             _ => OkDetail::Pong,
         })
     }
@@ -165,6 +169,7 @@ fn setup_with(
                 internal_port: 8080,
                 limits: AppLimits::default(),
                 domains: &["blog.example.com".to_owned()],
+                volume: None,
             },
             1,
         )
@@ -415,4 +420,51 @@ async fn fetch_errors_stop_before_the_helper_builds() {
     );
     *fetcher.fail.lock().unwrap() = Some(FetchError::Timeout(Duration::from_secs(1)));
     assert!(d.run(&deploy()).await.unwrap_err().retryable);
+}
+
+#[tokio::test]
+async fn an_app_with_a_volume_gets_it_before_it_runs() {
+    let (d, store, helper) = setup(true);
+    let v = AppVolume {
+        path: "/var/lib/data".into(),
+        size_mib: 512,
+    };
+    store.set_app_volume("blog", &v, 2).unwrap();
+    d.run(&deploy()).await.unwrap();
+    assert_eq!(
+        helper.names(),
+        [
+            "docker.ensure_network",
+            "docker.pull_image",
+            "volume.ensure",
+            "docker.run_app",
+            "caddy.apply_route"
+        ]
+    );
+    let ops = helper.ops.lock().unwrap();
+    let Operation::VolumeEnsure(ensure) = &ops[2] else {
+        panic!("expected volume.ensure")
+    };
+    assert_eq!(ensure.size_mib, 512);
+    let Operation::DockerRunApp(run) = &ops[3] else {
+        panic!("expected run_app")
+    };
+    assert_eq!(
+        run.volume.as_ref().map(MountPath::as_str),
+        Some("/var/lib/data")
+    );
+}
+
+#[tokio::test]
+async fn a_volume_that_cannot_be_made_stops_the_deploy_before_run() {
+    let (d, store, helper) = setup(true);
+    let v = AppVolume {
+        path: "/data".into(),
+        size_mib: 512,
+    };
+    store.set_app_volume("blog", &v, 2).unwrap();
+    *helper.refuse.lock().unwrap() = Some("volume.ensure");
+    assert!(d.run(&deploy()).await.is_err());
+    assert!(!helper.names().contains(&"docker.run_app"));
+    assert!(store.live_deployment("blog").unwrap().is_none());
 }

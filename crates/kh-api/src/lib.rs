@@ -73,6 +73,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(apps::deploy_app))
         .routes(routes!(apps::build_log))
         .routes(routes!(apps::put_env, apps::delete_env))
+        .routes(routes!(apps::put_volume))
+        .routes(routes!(apps::list_volumes))
         .routes(routes!(jobs::list_jobs))
         .routes(routes!(jobs::get_job))
         .routes(routes!(settings::get_settings))

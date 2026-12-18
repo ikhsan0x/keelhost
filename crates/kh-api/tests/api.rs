@@ -522,6 +522,8 @@ async fn openapi_lists_every_route() {
         "/api/backups",
         "/api/backups/target",
         "/api/backups/run",
+        "/api/apps/{slug}/volume",
+        "/api/volumes",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }
@@ -1057,4 +1059,106 @@ async fn backup_routes_without_the_service_fail_cleanly() {
     h.setup().await;
     let r = h.call("GET", "/api/backups", None).await;
     assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{:?}", r.body);
+}
+
+#[tokio::test]
+async fn volumes_are_checked_kept_at_their_size_and_listed() {
+    use kh_metrics::VolumeUsage;
+
+    let mut h = Harness::new("http://127.0.0.1:9");
+    h.setup().await;
+    let mut body = app_body();
+    for (path, size) in [
+        ("data", 512),
+        ("/etc", 512),
+        ("/proc/x", 512),
+        ("/tmp/cache", 512),
+        ("/data/../etc", 512),
+        ("/data", 10),
+        ("/data", 2_000_000),
+    ] {
+        body["volume"] = json!({"path": path, "size_mib": size});
+        let r = h.call("POST", "/api/apps", Some(body.clone())).await;
+        assert_eq!(
+            r.status,
+            StatusCode::BAD_REQUEST,
+            "{path} {size}: {:?}",
+            r.body
+        );
+    }
+    body["volume"] = json!({"path": "/data", "size_mib": 512});
+    let r = h.call("POST", "/api/apps", Some(body)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["volume"]["path"], "/data");
+    assert_eq!(r.body["volume"]["size_mib"], 512);
+    assert!(r.body["volume"]["mounted"].is_null());
+
+    // The path can move; the size is the quota and stays.
+    let r = h
+        .call(
+            "PUT",
+            "/api/apps/blog/volume",
+            Some(json!({"path": "/srv/data", "size_mib": 512})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["volume"]["path"], "/srv/data");
+    let r = h
+        .call(
+            "PUT",
+            "/api/apps/blog/volume",
+            Some(json!({"path": "/srv/data", "size_mib": 1024})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.body);
+
+    // Usage comes from the monitor's last check. "old" is a volume whose
+    // app was deleted; a new app called "old" must match its size.
+    h.metrics
+        .insert_volumes(
+            h.now(),
+            &[
+                VolumeUsage {
+                    app: "blog".into(),
+                    size_bytes: 512 << 20,
+                    mounted: true,
+                    used_bytes: Some(100 << 20),
+                },
+                VolumeUsage {
+                    app: "old".into(),
+                    size_bytes: 64 << 20,
+                    mounted: true,
+                    used_bytes: Some(1 << 20),
+                },
+            ],
+        )
+        .unwrap();
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(r.body["volume"]["used_bytes"], 100 << 20);
+    assert_eq!(r.body["volume"]["mounted"], true);
+    let r = h.call("GET", "/api/volumes", None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["checked_at"], h.now());
+    let list = r.body["volumes"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["has_app"], true);
+    assert_eq!(list[1]["app"], "old");
+    assert_eq!(list[1]["has_app"], false);
+
+    let mut old = app_body();
+    old["slug"] = json!("old");
+    old["domains"] = json!(["old.example.com"]);
+    old["volume"] = json!({"path": "/data", "size_mib": 128});
+    let r = h.call("POST", "/api/apps", Some(old.clone())).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.body);
+    old["volume"]["size_mib"] = json!(64);
+    let r = h.call("POST", "/api/apps", Some(old)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+
+    let audit = h.call("GET", "/api/audit", None).await;
+    assert!(
+        audit.body.to_string().contains("app.volume.set"),
+        "{:?}",
+        audit.body
+    );
 }
