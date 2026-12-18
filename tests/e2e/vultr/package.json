@@ -1,0 +1,9 @@
+{
+  "name": "keelhost-e2e-vultr",
+  "private": true,
+  "type": "module",
+  "description": "Browser check for the real-server test (docs/runbooks/e2e-vultr.md)",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

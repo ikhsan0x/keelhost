@@ -7,3 +7,8 @@ Run against a real VPS, not a laptop. Planned per-release checks:
 - The Caddy admin socket and the helper socket are unreachable from containers.
 - App isolation: an "attacker" container cannot reach another app's ports,
   volumes, secrets or logs.
+
+`vultr/` holds the first of these: a manual workflow
+(`.github/workflows/e2e-vultr.yml`) that installs Keelhost on a throwaway
+Vultr VPS, runs the checks above except app isolation, and deletes the
+server. See `docs/runbooks/e2e-vultr.md`.

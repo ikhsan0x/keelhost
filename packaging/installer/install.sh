@@ -219,7 +219,10 @@ configure_caddy() {
 	fi
 	run install -d -m 0755 "$UNITS/caddy.service.d"
 	run install -m 0644 "$PKG/caddy/caddy-keelhost.conf" "$UNITS/caddy.service.d/keelhost.conf"
-	run install -m 0644 "$PKG/caddy/bootstrap.json" "$ETC/caddy-bootstrap.json"
+	# Not in $ETC: that directory is closed to the caddy user (0750
+	# root:keelhost), and Caddy reads this file as itself.
+	run install -d -m 0755 /etc/caddy
+	run install -m 0644 "$PKG/caddy/bootstrap.json" /etc/caddy/keelhost-bootstrap.json
 }
 
 create_master_key() {
@@ -317,7 +320,7 @@ uninstall() {
 	run rm -f "$UNITS/keelhost.service" "$UNITS/keelhost-helper.service" "$UNITS/keelhost-firewall.service" \
 		"$UNITS/keelhost-volumes.service" "$UNITS/keelhost-volumes.path" "$UNITS/keelhost-ssh-guard.service" \
 		/etc/modules-load.d/keelhost.conf
-	run rm -f "$UNITS/caddy.service.d/keelhost.conf" /etc/sysctl.d/90-keelhost.conf /usr/bin/keel \
+	run rm -f "$UNITS/caddy.service.d/keelhost.conf" /etc/caddy/keelhost-bootstrap.json /etc/sysctl.d/90-keelhost.conf /usr/bin/keel \
 		/etc/apt/apt.conf.d/52keelhost-unattended-upgrades
 	# The SSH settings stay: removing them would turn password logins back
 	# on without the owner asking. (keel, and so `keel ssh rollback`, is gone.)

@@ -1,0 +1,235 @@
+name: e2e-vultr
+
+# Real-server test on a throwaway Vultr VPS (docs/runbooks/e2e-vultr.md).
+# Manual only: every run creates a paid server (vc2-1c-1gb is $0.007 an
+# hour) and always deletes it again. It never runs on push, pull request or
+# a schedule, and a fork cannot start it or read its secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Server image
+        type: choice
+        options: [ubuntu-24.04, debian-12, both]
+        default: ubuntu-24.04
+      region:
+        description: Vultr region id (ewr = New Jersey, sgp = Singapore, fra = Frankfurt, ...)
+        type: string
+        default: ewr
+      plan:
+        description: Vultr plan (1 GB is the blueprint's target)
+        type: choice
+        options: [vc2-1c-1gb, vc2-1c-2gb]
+        default: vc2-1c-1gb
+      git_url:
+        description: Public https Git repository with a Dockerfile on main (empty = docker/welcome-to-docker)
+        type: string
+        default: ""
+      static_url:
+        description: Public https Git repository with an index.html on main (empty = mdn/beginner-html-site)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# Never two runs at once: each one would pay for its own servers, and the
+# safety sweep of one could delete the other's.
+concurrency:
+  group: e2e-vultr
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'ikhsan0x/keelhost'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          OS: ${{ inputs.os }}
+          REGION: ${{ inputs.region }}
+          GIT_URL: ${{ inputs.git_url }}
+          STATIC_URL: ${{ inputs.static_url }}
+        run: |
+          [[ $REGION =~ ^[a-z]{3}$ ]] || { echo "::error::region must be a Vultr region id such as ewr"; exit 1; }
+          for u in "$GIT_URL" "$STATIC_URL"; do
+            [[ -z $u || $u =~ ^https://[A-Za-z0-9./_-]+$ ]] || { echo "::error::Git URLs must be plain https:// URLs"; exit 1; }
+          done
+          # Vultr os_id values (catalog checked 2026-12-18).
+          ubuntu='{"os":"ubuntu-24.04","os_id":2284}'
+          debian='{"os":"debian-12","os_id":2136}'
+          case $OS in
+            ubuntu-24.04) list="[$ubuntu]" ;;
+            debian-12) list="[$debian]" ;;
+            both) list="[$ubuntu,$debian]" ;;
+          esac
+          echo "matrix={\"include\":$list}" >> "$GITHUB_OUTPUT"
+
+  # The bundle is built on Debian 12 (glibc 2.36) so the same binaries run
+  # on both supported systems. This job has no secrets.
+  bundle:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+          cache: false
+      - name: Build the Rust binaries on Debian 12
+        run: |
+          # rust:1.97.0-slim-bookworm, pinned by digest (Google's mirror of Docker Hub).
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
+            -e RUSTUP_TOOLCHAIN=1.97.0 -e CARGO_HOME=/src/.cargo-home -e CARGO_TERM_COLOR=always \
+            mirror.gcr.io/library/rust@sha256:6d220bf85c74e842a79da63997af8d2e74455c0b8847d8bb3a5888572334991d \
+            cargo build --release --locked -p keelhost -p keelhost-helper -p keel
+      - name: Build the web UI
+        run: bun install --frozen-lockfile && bun run build
+      - name: Build Caddy with the Cloudflare DNS module
+        run: packaging/caddy/build-caddy.sh dist/
+      - name: Pack the bundle
+        run: |
+          cp target/release/keelhost target/release/keelhost-helper target/release/keel dist/
+          cp -R apps/web/build dist/web
+          (cd dist && sha256sum keelhost keelhost-helper keel caddy > SHA256SUMS && cat SHA256SUMS)
+          tar -C dist -czf keelhost-bundle.tar.gz .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: keelhost-bundle
+          path: keelhost-bundle.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  e2e:
+    needs: [plan, bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      E2E_OS: ${{ matrix.os }}
+      E2E_REGION: ${{ inputs.region }}
+      E2E_PLAN: ${{ inputs.plan }}
+      RUN_TAG: run-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: echo "E2E_DIR=$RUNNER_TEMP/e2e" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: keelhost-bundle
+          path: ${{ runner.temp }}/bundle
+      - name: Install test tools (nmap, Playwright with Chromium)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q nmap
+          npm ci --prefix tests/e2e/vultr --no-audit --no-fund
+          (cd tests/e2e/vultr && npx playwright install --with-deps chromium)
+      - name: Delete leftover test servers older than 2 hours
+        env:
+          VULTR_API_KEY: ${{ secrets.VULTR_API_KEY }}
+        run: tests/e2e/vultr/vultr.sh sweep 2
+      - name: Create the server
+        id: create
+        env:
+          VULTR_API_KEY: ${{ secrets.VULTR_API_KEY }}
+          OS_ID: ${{ matrix.os_id }}
+        run: |
+          tests/e2e/vultr/e2e.sh keygen
+          label="keelhost-e2e-${GITHUB_RUN_ID}-${E2E_OS//./-}"
+          id=$(tests/e2e/vultr/vultr.sh create "$OS_ID" "$E2E_REGION" "$E2E_PLAN" "$label" "$RUN_TAG" "$E2E_DIR/id_ed25519.pub")
+          [[ $id =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::no instance id in the answer"; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "created $id ($label, $E2E_PLAN in $E2E_REGION)"
+          addrs=$(tests/e2e/vultr/vultr.sh wait "$id")
+          read -r ip ip6 <<<"$addrs"
+          echo "$ip" > "$E2E_DIR/ip"
+          [[ $ip6 != - ]] && echo "$ip6" > "$E2E_DIR/ip6"
+          echo "server at $ip ${ip6/-/}"
+      - name: Wait for SSH and add the test user
+        run: tests/e2e/vultr/e2e.sh bootstrap "$(cat "$E2E_DIR/ip")"
+      - name: Copy the bundle
+        run: tests/e2e/vultr/e2e.sh upload "$RUNNER_TEMP/bundle/keelhost-bundle.tar.gz"
+      - name: Install (dry run, then --harden-ssh) and confirm SSH
+        run: tests/e2e/vultr/e2e.sh install
+      - name: Checks on the server
+        run: tests/e2e/vultr/e2e.sh server
+      - name: Checks from outside
+        run: tests/e2e/vultr/e2e.sh network
+      - name: Panel in a browser, three deploys
+        env:
+          E2E_GIT_URL: ${{ inputs.git_url }}
+          E2E_STATIC_URL: ${{ inputs.static_url }}
+          E2E_S3_ENDPOINT: ${{ secrets.E2E_S3_ENDPOINT }}
+          E2E_S3_BUCKET: ${{ secrets.E2E_S3_BUCKET }}
+          E2E_S3_REGION: ${{ secrets.E2E_S3_REGION }}
+          E2E_S3_ACCESS_KEY_ID: ${{ secrets.E2E_S3_ACCESS_KEY_ID }}
+          E2E_S3_SECRET_ACCESS_KEY: ${{ secrets.E2E_S3_SECRET_ACCESS_KEY }}
+        run: tests/e2e/vultr/e2e.sh panel
+      - name: Restore from the backup (only with E2E_S3_* secrets)
+        env:
+          E2E_S3_ENDPOINT: ${{ secrets.E2E_S3_ENDPOINT }}
+          E2E_S3_BUCKET: ${{ secrets.E2E_S3_BUCKET }}
+          E2E_S3_REGION: ${{ secrets.E2E_S3_REGION }}
+          E2E_S3_ACCESS_KEY_ID: ${{ secrets.E2E_S3_ACCESS_KEY_ID }}
+          E2E_S3_SECRET_ACCESS_KEY: ${{ secrets.E2E_S3_SECRET_ACCESS_KEY }}
+        run: tests/e2e/vultr/e2e.sh backup
+      - name: Unconfirmed SSH hardening is rolled back by the timer
+        run: tests/e2e/vultr/e2e.sh ssh-timer
+      - name: Restart the server
+        run: tests/e2e/vultr/e2e.sh reboot
+      - name: Fetch server logs
+        if: ${{ !cancelled() && steps.create.outputs.id != '' }}
+        run: tests/e2e/vultr/e2e.sh logs
+      - name: SSH rate limit
+        run: tests/e2e/vultr/e2e.sh rate-limit
+      - name: Uninstall keeps data
+        run: tests/e2e/vultr/e2e.sh uninstall
+
+      # From here on every step runs, also after a failure or a cancel.
+      - name: Delete the server
+        if: always() && steps.create.outputs.id != ''
+        env:
+          VULTR_API_KEY: ${{ secrets.VULTR_API_KEY }}
+          ID: ${{ steps.create.outputs.id }}
+        run: tests/e2e/vultr/vultr.sh delete "$ID"
+      - name: Upload results and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/e2e/results.tsv
+            ${{ runner.temp }}/e2e/*.log
+            ${{ runner.temp }}/e2e/server-logs.tar.gz
+            ${{ runner.temp }}/e2e/screenshots/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Summary
+        if: always()
+        run: tests/e2e/vultr/e2e.sh summary
+
+  # Safety net if the e2e job died before its own delete step: removes every
+  # server this run tagged, then checks that none is left.
+  cleanup:
+    needs: e2e
+    if: always() && github.repository == 'ikhsan0x/keelhost'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Delete this run's servers
+        env:
+          VULTR_API_KEY: ${{ secrets.VULTR_API_KEY }}
+          RUN_TAG: run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          tests/e2e/vultr/vultr.sh destroy-tag "$RUN_TAG"
+          left=$(tests/e2e/vultr/vultr.sh count "$RUN_TAG")
+          echo "servers left with tag $RUN_TAG: $left" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $left == 0 ]]
