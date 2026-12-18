@@ -16,4 +16,6 @@ pub enum CoreError {
     PlanTooLarge(usize),
     #[error("{0}")]
     InvalidSource(String),
+    #[error("{0}")]
+    InvalidBackup(String),
 }

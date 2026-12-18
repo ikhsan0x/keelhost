@@ -4,6 +4,7 @@
 //! `cargo xtask lint-arch` enforces that rule.
 
 mod app;
+pub mod backup;
 mod error;
 mod job;
 pub mod net;

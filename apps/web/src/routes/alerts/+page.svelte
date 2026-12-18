@@ -23,7 +23,8 @@
 		app_down: 'App not answering',
 		restart_loop: 'Restart loop',
 		oom_killed: 'Out of memory',
-		cpu_high: 'CPU at limit'
+		cpu_high: 'CPU at limit',
+		backup_failed: 'Backup failed'
 	};
 </script>
 

@@ -7,6 +7,7 @@
 //! anything fails before the switch, the new container is removed and the
 //! old one keeps serving.
 
+pub mod backup;
 mod dns;
 mod helper;
 pub mod monitor;

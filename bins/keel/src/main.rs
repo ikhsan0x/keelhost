@@ -1,7 +1,9 @@
 //! `keel`: break-glass admin CLI, run on the server over SSH.
 //!
-//! `bootstrap-token` and `gen-master-key` work today; `recover`,
-//! `lockdown` and `ai off` come in later phases.
+//! `bootstrap-token`, `gen-master-key`, `snapshots` and `restore` work
+//! today; `recover`, `lockdown` and `ai off` come in later phases.
+
+mod restore;
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -16,13 +18,24 @@ const USAGE: &str = "usage: keel <command>
 commands:
   bootstrap-token  print a one-time token for first-account setup (valid 30 minutes)
   gen-master-key   print a new random master key (hex) for systemd-creds
+  snapshots        list the off-site backups (root)
+  restore [SNAPSHOT|latest] [--apply]
+                   fetch a backup and check it; with --apply, replace
+                   state.db and the master key (root, panel stopped)
   recover          reset the owner account and MFA (audited, notifies)
   lockdown         revoke sessions and MCP tokens, disable AI, freeze deploys
   ai off           disable every AI feature immediately
   help             show this message
 
 environment:
-  KEELHOST_STATE_DIR  where state.db lives (default /var/lib/keelhost)";
+  KEELHOST_STATE_DIR  where state.db lives (default /var/lib/keelhost)
+  KEELHOST_ETC_DIR    where master-key.cred lives (default /etc/keelhost)
+  KEELHOST_RESTIC     the restic binary (default /usr/bin/restic)
+
+  snapshots and restore read the repository from KEELHOST_BACKUP_ENDPOINT,
+  KEELHOST_BACKUP_BUCKET, KEELHOST_BACKUP_PREFIX, KEELHOST_BACKUP_REGION,
+  KEELHOST_BACKUP_ACCESS_KEY_ID, KEELHOST_BACKUP_SECRET_ACCESS_KEY and
+  KEELHOST_BACKUP_PASSWORD.";
 
 const BOOTSTRAP_TTL_SECS: i64 = 30 * 60;
 
@@ -89,6 +102,24 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
         }
         ["bootstrap-token"] => bootstrap_token().map(|()| ExitCode::SUCCESS),
         ["gen-master-key"] => gen_master_key().map(|()| ExitCode::SUCCESS),
+        ["snapshots"] => {
+            let settings = restore::Settings::from_env();
+            block_on(restore::snapshots(&settings)).map(|()| ExitCode::SUCCESS)
+        }
+        ["restore", rest @ ..] => {
+            let apply = rest.contains(&"--apply");
+            let picked: Vec<&&str> = rest.iter().filter(|w| **w != "--apply").collect();
+            let wanted = match picked.as_slice() {
+                [] => "latest",
+                [one] if !one.starts_with('-') => one,
+                _ => {
+                    eprintln!("{USAGE}");
+                    return Ok(ExitCode::from(64));
+                }
+            };
+            let settings = restore::Settings::from_env();
+            block_on(restore::restore(&settings, wanted, apply)).map(|()| ExitCode::SUCCESS)
+        }
         ["recover"] | ["lockdown"] | ["ai", "off"] => {
             eprintln!("keel {}: not implemented yet", words.join(" "));
             Ok(ExitCode::from(2))
@@ -98,6 +129,14 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::from(64))
         }
     }
+}
+
+fn block_on<T>(f: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?
+        .block_on(f)
 }
 
 fn main() -> ExitCode {

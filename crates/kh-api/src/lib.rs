@@ -4,6 +4,7 @@
 
 mod apps;
 mod auth;
+mod backups;
 mod error;
 mod jobs;
 mod monitoring;
@@ -51,6 +52,7 @@ async fn healthz() -> Json<Health> {
         (name = "jobs", description = "Background jobs"),
         (name = "settings", description = "Server settings and integrations"),
         (name = "monitoring", description = "Metrics, alerts and the audit log"),
+        (name = "backups", description = "Off-site backups with restic"),
         (name = "system")
     )
 )]
@@ -87,6 +89,14 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(monitoring::list_alerts))
         .routes(routes!(monitoring::audit_log))
         .routes(routes!(monitoring::verify_audit))
+        .routes(routes!(backups::backup_overview))
+        .routes(routes!(
+            backups::put_backup_target,
+            backups::delete_backup_target
+        ))
+        .routes(routes!(backups::put_backup_schedule))
+        .routes(routes!(backups::run_backup))
+        .routes(routes!(backups::list_snapshots))
 }
 
 /// The OpenAPI document, for `cargo xtask openapi` and the web client.

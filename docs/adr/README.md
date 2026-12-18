@@ -15,6 +15,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0008](0008-versi-frontend.md) | Frontend stack versions (SvelteKit 3) | proposed |
 | [0009](0009-secrets-and-sessions.md) | Secrets, credentials and sessions | proposed |
 | [0010](0010-git-builds.md) | Building apps from Git (Dockerfile and static sites) | proposed |
+| [0011](0011-backups.md) | Off-site backups with restic | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.
