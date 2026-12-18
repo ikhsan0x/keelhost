@@ -101,7 +101,9 @@ delete() {
 		fi
 		# A delete sent while the instance was still being set up can be
 		# ignored, so it is sent again.
-		((i % 5 == 0)) && api DELETE "/instances/$id" >/dev/null || true
+		if ((i % 5 == 0)); then
+			api DELETE "/instances/$id" >/dev/null || true
+		fi
 		sleep 10
 	done
 	die "instance $id still exists after 5 minutes (HTTP $code)"
