@@ -28,10 +28,14 @@ What it does, in order:
    An existing key is kept.
 10. Starts the services and prints a one-time setup token.
 
+It also turns on `unattended-upgrades` for security updates only, without
+automatic reboots. `--harden-ssh` runs `keel ssh harden` at the end:
+key-only logins, rolled back after 10 minutes unless you run
+`keel ssh confirm` from a new SSH login (`docs/runbooks/ssh.md`).
+
 `--dry-run` prints every change without making it. `--uninstall` removes the
 services and binaries but keeps `/var/lib/keelhost` and `/etc/keelhost`;
-add `--purge` to delete them too.
+add `--purge` to delete them too (app volumes only after you type yes).
 
-Not done yet (later phases): SSH hardening (only after a second session
-proves key login works), unattended-upgrades, rollback of the Docker
-config, and signature checks on the bundle.
+Not done yet (later phases): rollback of the Docker config, and signature
+checks on the bundle.
