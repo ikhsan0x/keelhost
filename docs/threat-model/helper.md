@@ -17,7 +17,7 @@ app container ──(no access to /run/keelhost, not mounted)
 
 | Threat | Control in the spike | Status |
 | --- | --- | --- |
-| Another local process sends commands to the helper | `SO_PEERCRED` + UID allowlist; socket 0660 group `keelhost`, created with umask 0177 | Done + tests |
+| Another local process sends commands to the helper | `SO_PEERCRED` + UID allowlist; socket 0660 group `keelhost`, bound in a private 0700 directory and renamed into place with its final mode | Done + tests |
 | Compromised panel sends malicious arguments (0.0.0.0, metadata IP, path, shell) | Validated types in `kh-protocol`; no free-form address/path/command fields; helper invariants; dial target derived by the helper | Done + tests |
 | Compromised panel hijacks another app's domain | Host conflict check against all routes before apply | Done + tests |
 | Compromised panel overwrites routes not owned by Keelhost | Route id derived by the helper with the `kh-route-` prefix | Done + tests |
