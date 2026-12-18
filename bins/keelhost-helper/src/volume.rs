@@ -210,9 +210,27 @@ pub fn check_dir(path: &Path, owner: u32) -> Result<(), VolumeError> {
     Ok(())
 }
 
+/// Creates the directory `path` with exactly `mode`.
+///
+/// `mkdir` applies the process umask, which is process-wide: the helper
+/// narrows it to 0o177 while it binds its socket, and a unit may set a
+/// strict `UMask=`. A directory without its search bit breaks the next
+/// step, so the mode is set again on the new directory itself (opened
+/// with `O_NOFOLLOW`, never through a path that could be swapped).
+fn create_dir_with_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    std::fs::DirBuilder::new().mode(mode).create(path)?;
+    let fd = rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )?;
+    rustix::fs::fchmod(&fd, rustix::fs::Mode::from_raw_mode(mode))?;
+    Ok(())
+}
+
 /// Creates `path` with `mode` if missing, then checks it like [`check_dir`].
 fn ensure_dir(path: &Path, mode: u32, owner: u32) -> Result<(), VolumeError> {
-    match std::fs::DirBuilder::new().mode(mode).create(path) {
+    match create_dir_with_mode(path, mode) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io(&format!("creating {}", path.display()), e)),
@@ -405,14 +423,10 @@ impl Volumes {
         };
         cleanup();
         let result = (|| {
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&stage)
+            create_dir_with_mode(&stage, 0o700)
                 .map_err(|e| io("creating the staging directory", e))?;
             let data = stage.join("data");
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&data)
+            create_dir_with_mode(&data, 0o700)
                 .map_err(|e| io("creating the staging directory", e))?;
             std::os::unix::fs::chown(&data, Some(uid), Some(gid))
                 .map_err(|e| io("chown of data/", e))?;

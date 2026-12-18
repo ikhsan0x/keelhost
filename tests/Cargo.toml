@@ -22,6 +22,10 @@ path = "integration/helper_docker.rs"
 name = "helper_security"
 path = "security/helper_security.rs"
 
+[[test]]
+name = "helper_umask"
+path = "security/helper_umask.rs"
+
 [dependencies]
 keelhost-helper = { path = "../bins/keelhost-helper" }
 kh-deploy = { path = "../crates/kh-deploy" }
