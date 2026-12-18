@@ -14,7 +14,8 @@ ExecStart=/usr/lib/keelhost/keelhost-helper \
   --caddy-admin /run/caddy/admin.sock \
   --docker-socket /run/docker.sock \
   --app-ports 20000-29999 \
-  --build-dir /var/lib/keelhost/builds
+  --build-dir /var/lib/keelhost/builds \
+  --volume-dir /var/lib/keelhost-volumes
 # Root keeps full privileges; the group makes /run/keelhost root:keelhost 0750
 # so the panel user can reach helper.sock and nobody else can.
 Group=keelhost
@@ -46,7 +47,9 @@ SystemCallFilter=@system-service
 SystemCallArchitectures=native
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 LimitCORE=0
-ReadWritePaths=/run/keelhost /var/lib/keelhost
+# App volumes: the helper creates image files here; it never mounts them
+# (keelhost-volumes.service does, see ADR-0012).
+ReadWritePaths=/run/keelhost /var/lib/keelhost -/var/lib/keelhost-volumes
 
 [Install]
 WantedBy=multi-user.target

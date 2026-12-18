@@ -6,6 +6,8 @@
 //!
 //! The real build test also needs `gcc` with static libc and `tar`: it
 //! builds a `FROM scratch` image so that no base image has to be pulled.
+//! The volume test also needs root, loop devices and mkfs.ext4, and runs
+//! only with `KEELHOST_TEST_VOLUMES=1`: it loop-mounts a real ext4 image.
 
 // Test-only crate: panicking on unexpected values is the point.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -529,4 +531,251 @@ fn static_site_and_dockerfile_builds_against_real_docker() {
         page.contains(" 200 ") && page.contains("from-run"),
         "{page}"
     );
+}
+
+/// Probes `/data` from inside the container and leaves its results there:
+/// fills it past its size, tries to run a file from it, then waits. Static
+/// C, so the image is `FROM scratch` and nothing has to be pulled.
+const VOLUME_PROBE_C: &str = r#"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static void put(const char *name, const char *text) {
+    int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { ssize_t n = write(fd, text, strlen(text)); (void)n; close(fd); }
+}
+static int copy_self(const char *to) {
+    int in = open("/probe", O_RDONLY), out = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    if (in < 0 || out < 0) return -1;
+    char buf[65536];
+    ssize_t n;
+    while ((n = read(in, buf, sizeof buf)) > 0) if (write(out, buf, n) != n) return -1;
+    close(in); close(out);
+    return 0;
+}
+int main(int argc, char **argv) {
+    if (argc > 1) return 0;
+    if (chdir("/data")) return 1;
+    put("hello", "kept\n");
+    static char block[1 << 20];
+    memset(block, 1, sizeof block);
+    int fd = open("fill", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    long long size = 0;
+    int err = 0;
+    for (int i = 0; i < 100; i++) {
+        ssize_t n = write(fd, block, sizeof block);
+        if (n < 0) { err = errno; break; }
+        size += n;
+        if (n < (ssize_t)sizeof block) { err = ENOSPC; break; }
+    }
+    if (!err && fsync(fd)) err = errno;
+    close(fd);
+    unlink("fill");
+    char line[128];
+    snprintf(line, sizeof line, "%d %lld\n", err, size);
+    put("fill.result", line);
+    int exec_err = -1;
+    if (copy_self("/data/self") == 0) {
+        char *args[] = {"/data/self", "child", 0};
+        execv("/data/self", args);
+        exec_err = errno;
+    }
+    snprintf(line, sizeof line, "%d\n", exec_err);
+    put("exec.result", line);
+    put("done", "");
+    for (;;) pause();
+}
+"#;
+
+/// Mounts volume images the way `keelhost-volumes.service` does, until told
+/// to stop.
+fn mount_unit(
+    config: keelhost_helper::volume::VolumeConfig,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let sync = keelhost_helper::volume::sync_path(&config.dir);
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if sync.exists() {
+                let failed = keelhost_helper::volume::mount_all(
+                    &config,
+                    std::path::Path::new("/usr/bin/mount"),
+                )
+                .unwrap();
+                assert_eq!(failed, 0, "a volume could not be mounted");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    })
+}
+
+fn wait_for(path: &std::path::Path, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+#[test]
+#[ignore = "needs root, loop devices, mkfs.ext4, gcc and a Docker daemon; \
+            set KEELHOST_TEST_DOCKER and KEELHOST_TEST_VOLUMES=1 and pass --ignored"]
+fn volume_is_mounted_bound_and_capped_against_real_docker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use keelhost_helper::volume::{VolumeConfig, VolumeOwner};
+    use kh_protocol::{EnsureVolume, MountPath};
+
+    let socket = std::env::var("KEELHOST_TEST_DOCKER").expect("KEELHOST_TEST_DOCKER");
+    assert_eq!(
+        std::env::var("KEELHOST_TEST_VOLUMES").as_deref(),
+        Ok("1"),
+        "set KEELHOST_TEST_VOLUMES=1: this test loop-mounts as root"
+    );
+    assert_eq!(current_uid(), 0, "loop mounts need root");
+
+    let root = tempfile::tempdir().unwrap();
+    // Like /var/lib: a remapped container root may walk through, not list.
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o711)).unwrap();
+    let dir = root.path().join("volumes");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
+    let mut volumes = VolumeConfig::new(dir.clone());
+    // With KEELHOST_TEST_USERNS=1 the daemon runs with `userns-remap:
+    // default` and `data/` belongs to dockremap's range, as in production;
+    // without it container root is uid 0.
+    if std::env::var("KEELHOST_TEST_USERNS").as_deref() != Ok("1") {
+        volumes.owner = VolumeOwner::Fixed { uid: 0, gid: 0 };
+    }
+    volumes.min_free_bytes = 0;
+    volumes.mount_timeout = Duration::from_secs(20);
+
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let unit = mount_unit(volumes.clone(), stop.clone());
+    let h = Harness::start_with(Some(vec![current_uid()]), vec![], |c| {
+        c.docker_socket = socket.into();
+        c.io_timeout = Duration::from_secs(60);
+        c.volumes = Some(volumes.clone());
+    });
+    let app = format!("v{}", std::process::id());
+    let name = AppName::parse(&app).unwrap();
+    let ensure = || {
+        Operation::VolumeEnsure(EnsureVolume {
+            app: name.clone(),
+            size_mib: 64,
+        })
+    };
+
+    assert_eq!(
+        ok(&h, ensure()),
+        OkDetail::VolumeReady {
+            created: true,
+            size_bytes: 64 * 1024 * 1024
+        }
+    );
+    assert_eq!(
+        ok(&h, ensure()),
+        OkDetail::VolumeReady {
+            created: false,
+            size_bytes: 64 * 1024 * 1024
+        }
+    );
+    let mount = dir.join("mnt").join(&app);
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let line = table
+        .lines()
+        .find(|l| l.split(' ').nth(4) == Some(mount.to_str().unwrap()))
+        .expect("volume is not in the mount table");
+    for flag in ["nosuid", "nodev", "noexec", "noatime"] {
+        assert!(line.contains(flag), "{flag} missing: {line}");
+    }
+    let owner = match &volumes.owner {
+        VolumeOwner::Fixed { uid, .. } => *uid,
+        VolumeOwner::DockerRemap { subuid, .. } => keelhost_helper::volume::subid_start(
+            &std::fs::read_to_string(subuid).unwrap(),
+            keelhost_helper::volume::REMAP_USER,
+        )
+        .unwrap(),
+    };
+    let meta = std::fs::metadata(mount.join("data")).unwrap();
+    assert_eq!(std::os::unix::fs::MetadataExt::uid(&meta), owner);
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o1777);
+
+    ok(
+        &h,
+        Operation::DockerEnsureNetwork(AppRef { app: name.clone() }),
+    );
+    let src = tempfile::tempdir().unwrap();
+    std::fs::write(src.path().join("probe.c"), VOLUME_PROBE_C).unwrap();
+    let bin = src.path().join("probe");
+    let cc = std::process::Command::new("gcc")
+        .args(["-static", "-O2", "-o"])
+        .arg(&bin)
+        .arg(src.path().join("probe.c"))
+        .status()
+        .unwrap();
+    assert!(cc.success(), "gcc -static failed");
+    h.write_context(
+        &app,
+        1,
+        &context_tar(&[
+            (
+                "Dockerfile",
+                b"FROM scratch\nCOPY probe /probe\nCMD [\"/probe\"]\n",
+                0o644,
+            ),
+            ("probe", &std::fs::read(&bin).unwrap(), 0o755),
+        ]),
+    );
+    let OkDetail::ImageBuilt { image, .. } = ok(&h, build(&name, 1)) else {
+        panic!("expected ImageBuilt");
+    };
+    let mut run = run_app(&app, image, 8080, 29873);
+    run.volume = Some(MountPath::parse("/data").unwrap());
+    ok(&h, Operation::DockerRunApp(run));
+
+    let data = mount.join("data");
+    let finished = wait_for(&data.join("done"), Duration::from_secs(60));
+    let read = |f: &str| std::fs::read_to_string(data.join(f)).unwrap_or_default();
+    let (fill, hello, exec) = (read("fill.result"), read("hello"), read("exec.result"));
+    let listed = ok(&h, Operation::VolumeList);
+
+    let target = AppDeployment {
+        app: name.clone(),
+        deployment: 1,
+    };
+    ok(&h, Operation::DockerRemoveAppContainer(target));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    unit.join().unwrap();
+    let umount = std::process::Command::new("umount")
+        .arg(&mount)
+        .status()
+        .unwrap();
+
+    assert!(finished, "the probe did not finish");
+    assert_eq!(hello, "kept\n");
+    // The quota: writing 100 MiB stops with ENOSPC (28) at 64 MiB or less.
+    let mut parts = fill.split_whitespace();
+    let err: i32 = parts.next().unwrap().parse().unwrap();
+    let size: u64 = parts.next().unwrap().parse().unwrap();
+    assert_eq!(err, 28, "{fill}");
+    assert!(size <= 64 * 1024 * 1024, "{size}");
+    // noexec reaches the container's bind mount: execve fails with EACCES (13).
+    assert_eq!(exec.trim(), "13", "a file on the volume could be run");
+    let OkDetail::Volumes { volumes, .. } = listed else {
+        panic!("expected Volumes");
+    };
+    let mine = volumes
+        .iter()
+        .find(|v| v.app == name)
+        .expect("volume not listed");
+    assert!(mine.mounted);
+    assert_eq!(mine.size_bytes, 64 * 1024 * 1024);
+    assert!(umount.success());
 }

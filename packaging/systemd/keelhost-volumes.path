@@ -1,0 +1,10 @@
+[Unit]
+Description=Mount Keelhost app volumes when the helper asks
+
+[Path]
+# The helper rewrites this file after it creates a volume image.
+PathChanged=/var/lib/keelhost-volumes/.sync
+Unit=keelhost-volumes.service
+
+[Install]
+WantedBy=paths.target

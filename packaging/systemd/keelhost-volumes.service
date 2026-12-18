@@ -1,0 +1,32 @@
+[Unit]
+Description=Keelhost app volumes (mounts each app's volume image)
+Documentation=https://github.com/ikhsan0x/keelhost/blob/main/docs/adr/0012-app-volumes.md
+# Mount volumes before Docker starts so containers restored at boot find
+# their data. Without the mount, the bind source is missing and Docker
+# refuses to start the container: an app never writes to the bare disk.
+After=local-fs.target
+Before=docker.service
+ConditionPathIsDirectory=/var/lib/keelhost-volumes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/keelhost/keelhost-helper mount-volumes --volume-dir /var/lib/keelhost-volumes
+# The mounts must appear in the host's mount namespace, where Docker and
+# the helper see them. So this unit takes none of the options that give a
+# service its own namespace (ProtectSystem, PrivateTmp, PrivateDevices,
+# ProtectKernel*, ReadWritePaths, ...). It runs one fixed command that
+# mounts only regular, root-owned image files from the directory above,
+# each on its own mount point, with nosuid,nodev,noexec.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service @mount
+SystemCallArchitectures=native
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target docker.service
