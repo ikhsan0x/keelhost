@@ -79,7 +79,7 @@ impl GitUrl {
 /// Lowercase public DNS name with at least two labels. IP literals,
 /// `localhost` and `.internal`/`.local` names are refused; the resolved
 /// addresses are checked separately with [`crate::net::is_public`].
-fn valid_public_host(host: &str) -> bool {
+pub(crate) fn valid_public_host(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     if host.is_empty() || host.len() > 253 || labels.len() < 2 {
         return false;

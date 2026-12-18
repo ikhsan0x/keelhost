@@ -628,6 +628,255 @@
         }
       }
     },
+    "/api/backups": {
+      "get": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "backup_overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/backups/run": {
+      "post": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "run_backup",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/backups/schedule": {
+      "put": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "put_backup_schedule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/backups/snapshots": {
+      "get": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "list_snapshots",
+        "responses": {
+          "200": {
+            "description": "Newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/backups/target": {
+      "put": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "put_backup_target",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Checked with restic and stored encrypted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "delete_backup_target",
+        "responses": {
+          "204": {
+            "description": "Target forgotten; the bucket is left as it is"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/healthz": {
       "get": {
         "tags": [
@@ -1487,6 +1736,47 @@
           }
         }
       },
+      "BackupOverview": {
+        "type": "object",
+        "required": [
+          "schedule",
+          "running",
+          "runs"
+        ],
+        "properties": {
+          "last_success_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunView"
+            },
+            "description": "Newest first."
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/ScheduleBody"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TargetView",
+                "description": "`None` until a target is set. The secret key and the repository\npassword are never returned."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "BuildLog": {
         "type": "object",
         "required": [
@@ -1909,6 +2199,109 @@
           }
         }
       },
+      "RunStarted": {
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RunView": {
+        "type": "object",
+        "required": [
+          "id",
+          "trigger",
+          "state",
+          "started_at"
+        ],
+        "properties": {
+          "bytes_added": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`running`, `succeeded` or `failed`."
+          },
+          "trigger": {
+            "type": "string",
+            "description": "`manual` or `schedule`."
+          }
+        }
+      },
+      "ScheduleBody": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "keep_daily",
+          "keep_weekly",
+          "keep_monthly"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "One backup a day."
+          },
+          "keep_daily": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "keep_monthly": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "keep_weekly": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "ServerAddresses": {
         "type": "object",
         "properties": {
@@ -2025,6 +2418,22 @@
           }
         }
       },
+      "SnapshotView": {
+        "type": "object",
+        "required": [
+          "id",
+          "time"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string",
+            "description": "When the backup ran (RFC 3339, as restic reports it)."
+          }
+        }
+      },
       "SourceBody": {
         "oneOf": [
           {
@@ -2111,6 +2520,94 @@
         },
         "additionalProperties": false
       },
+      "TargetBody": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "bucket",
+          "access_key_id",
+          "secret_access_key",
+          "password"
+        ],
+        "properties": {
+          "access_key_id": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "`https://host[:port]` of the S3-compatible service."
+          },
+          "password": {
+            "type": "string",
+            "description": "Encrypts every backup; needed to restore on a new server. Keep it\nsomewhere safe outside this server: it is never shown again."
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Folder inside the bucket; use one per server."
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Region, when the provider needs one (`auto` on R2)."
+          },
+          "secret_access_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TargetSaved": {
+        "type": "object",
+        "required": [
+          "repository"
+        ],
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Whether a new repository was created or an existing one opened.",
+            "example": "created"
+          }
+        }
+      },
+      "TargetView": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "bucket",
+          "access_key_id"
+        ],
+        "properties": {
+          "access_key_id": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "TotpEnrollment": {
         "type": "object",
         "required": [
@@ -2150,6 +2647,10 @@
     {
       "name": "monitoring",
       "description": "Metrics, alerts and the audit log"
+    },
+    {
+      "name": "backups",
+      "description": "Off-site backups with restic"
     },
     {
       "name": "system"

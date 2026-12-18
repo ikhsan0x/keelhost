@@ -1,6 +1,6 @@
 [package]
 name = "keel"
-description = "Keelhost admin CLI: recover, lockdown, ai off."
+description = "Keelhost admin CLI: restore, recover, lockdown, ai off."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,12 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+kh-core.workspace = true
+kh-deploy.workspace = true
 kh-secrets.workspace = true
 kh-store.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "time", "process", "io-util"] }
+zeroize.workspace = true
 
 [lints]
 workspace = true
