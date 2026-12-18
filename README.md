@@ -371,6 +371,10 @@ CI (`.github/workflows/`):
   `cargo audit` and semgrep.
 - `fuzz`, nightly: fuzzing of the helper's request and response parsers.
 
+A pull request that changes only documentation (`*.md`, `docs/`,
+`LICENSE`) skips the `ci` and `security` jobs; they show as skipped, which
+GitHub counts as passed. Pushes to `main` always run everything.
+
 ## Contributing
 
 Issues and pull requests are welcome. The project is early, so please open
