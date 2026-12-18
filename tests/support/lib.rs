@@ -294,3 +294,7 @@ pub fn read_response(s: &mut UnixStream) -> Option<Response> {
 pub fn current_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
+
+pub fn current_gid() -> u32 {
+    rustix::process::getgid().as_raw()
+}
