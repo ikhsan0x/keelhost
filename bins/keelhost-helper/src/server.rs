@@ -7,7 +7,7 @@
 //! blocking route changes or the monitor's reads.
 
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -66,13 +66,18 @@ impl Server {
         &self.config
     }
 
-    /// Binds the socket with a restrictive umask, then widens it to the
-    /// configured mode and group. A stale socket is replaced; any other file
-    /// at that path is an error.
+    /// Binds the socket and gives it the configured mode and group before
+    /// anyone can reach it. A stale socket is replaced; any other file at
+    /// that path is an error.
+    ///
+    /// The socket is bound inside a fresh 0700 directory next to its final
+    /// path, set up there, then renamed into place. This never touches the
+    /// umask: it is process-wide, and narrowing it here took the search
+    /// bit off directories other threads created at the same moment.
     pub fn bind(&self) -> std::io::Result<UnixListener> {
         let path = &self.config.socket_path;
         match std::fs::symlink_metadata(path) {
-            Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(path)?,
+            Ok(meta) if meta.file_type().is_socket() => {}
             Ok(_) => {
                 return Err(std::io::Error::new(
                     ErrorKind::AlreadyExists,
@@ -82,18 +87,43 @@ impl Server {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
-        let old = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o177));
-        let bound = UnixListener::bind(path);
-        rustix::process::umask(old);
-        let listener = bound?;
-        if let Some(gid) = self.config.socket_gid {
-            std::os::unix::fs::chown(path, None, Some(gid))?;
+        let parent = path.parent().ok_or_else(|| {
+            std::io::Error::new(
+                ErrorKind::InvalidInput,
+                format!("{} has no parent directory", path.display()),
+            )
+        })?;
+        // Short name: a socket path has a hard limit of about 107 bytes.
+        static BINDS: AtomicUsize = AtomicUsize::new(0);
+        let stage = parent.join(format!(
+            ".bind-{}-{}",
+            std::process::id(),
+            BINDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Left over from a crash; `remove_dir_all` does not follow a
+        // symlink, and the parent belongs to root in production.
+        match std::fs::remove_dir_all(&stage) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
-        std::fs::set_permissions(
-            path,
-            std::fs::Permissions::from_mode(self.config.socket_mode),
-        )?;
-        Ok(listener)
+        std::fs::DirBuilder::new().mode(0o700).create(&stage)?;
+        let result = (|| {
+            let staged = stage.join("s");
+            let listener = UnixListener::bind(&staged)?;
+            if let Some(gid) = self.config.socket_gid {
+                std::os::unix::fs::chown(&staged, None, Some(gid))?;
+            }
+            std::fs::set_permissions(
+                &staged,
+                std::fs::Permissions::from_mode(self.config.socket_mode),
+            )?;
+            // Atomic, and replaces a stale socket in the same step.
+            std::fs::rename(&staged, path)?;
+            Ok(listener)
+        })();
+        let _ = std::fs::remove_dir_all(&stage);
+        result
     }
 
     /// Accept loop. Never returns unless accepting itself fails. Past

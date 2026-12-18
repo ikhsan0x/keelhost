@@ -201,12 +201,6 @@ impl Harness {
         initial_routes: Vec<Value>,
         adjust: impl FnOnce(&mut Config),
     ) -> Self {
-        // The helper narrows the process-wide umask while it binds its
-        // socket. Tests run in parallel threads of one process, so another
-        // harness creating its temp dir or sockets at that moment would get
-        // unusable permissions. Serialise the whole setup.
-        static START: Mutex<()> = Mutex::new(());
-        let _guard = START.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let caddy = FakeCaddy::start(dir.path(), initial_routes);
         let docker = FakeDocker::start(dir.path());

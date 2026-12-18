@@ -13,8 +13,11 @@ version, re-validation of every argument, and fuzzing.
 ## Proposal (used by the spike)
 
 - **Transport**: Unix stream socket `/run/keelhost/helper.sock`, mode 0660,
-  group `keelhost`. The socket is created with umask 0177 and then widened to
-  0660, so there is never a window in which the socket is open to all users.
+  group `keelhost`. The socket is bound inside a fresh 0700 directory next to
+  its path, given mode 0660 and its group there, then renamed into place, so
+  there is never a window in which the socket is open to all users. The
+  helper never changes the process umask: it is process-wide, and narrowing
+  it took the search bit off directories other threads were creating.
 - **Peer authentication**: `SO_PEERCRED` (via `rustix`, without `unsafe`). The
   UID must be in `--allow-uid`. A rejected peer gets no answer at all.
 - **Framing**: big-endian `u32` length prefix + JSON body, max. 64 KiB.
