@@ -48,6 +48,22 @@ app container ──(no access to /run/keelhost, not mounted)
 | An image's `VOLUME` lines write outside the quota | Not prevented: Docker's anonymous volumes are tolerated and unlimited | Residual risk (ADR-0012) |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
+## Host SSH (`keel ssh`, ADR-0013)
+
+`keel ssh` is run by the owner over SSH, as root. The panel cannot start it
+and the helper has no operation for SSH, so a compromised panel or app
+cannot change how the owner logs in.
+
+| Threat | Control | Status |
+| --- | --- | --- |
+| Password guessing against SSH | `keel ssh harden`: key-only (`PasswordAuthentication no`, `AuthenticationMethods publickey`), `MaxAuthTries 3`, `LoginGraceTime 30`, `MaxStartups 10:30:60`; root login off or key-only | Done + tests (real sshd: passwords refused after harden) |
+| Many connections from one address | `KEELHOST-IN` drops new SSH connections above 10 per minute per source (IPv6 per /64), not from `lo` | Done (real iptables: 10 of 15 accepted); IPv6 not tried |
+| The owner locks themselves out | Refuses without a sudo account (or root) with a key; `sshd -t` and `sshd -T` checked before reload; timer undoes it unless `confirm` runs from an SSH login that started after the reload; boot guard undoes an unconfirmed change after a restart | Done + tests (real sshd, stand-in timer); systemd timer and boot guard not tried on a host |
+| Another sshd file silently overrides the hardened settings | `sshd -T` compared with every setting after writing; mismatch removes the file and names the option; `confirm` checks again | Done + tests (real sshd) |
+| Weak forwarding lets a stolen session reach other hosts | `AllowAgentForwarding no`, `X11Forwarding no`, `GatewayPorts no`, `PermitTunnel no`; `AllowTcpForwarding local` kept for the panel tunnel | Done |
+| A stale `confirm` from an old or multiplexed session | The nearest `sshd`/`sshd-session` ancestor must have started after the recorded reload time, on the same boot | Done + tests (real sshd) |
+| Unpatched packages | `unattended-upgrades` for `-security` pockets only, no automatic reboot | Done (dry run with real unattended-upgrades) |
+
 ## Out of scope for phase 0
 
 Firewall/nftables, Docker, backups, the release chain and panel auth have

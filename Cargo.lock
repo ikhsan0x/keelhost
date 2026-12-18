@@ -1025,6 +1025,8 @@ dependencies = [
  "kh-deploy",
  "kh-secrets",
  "kh-store",
+ "rustix",
+ "tempfile",
  "tokio",
  "zeroize",
 ]

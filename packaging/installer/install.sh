@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Keelhost installer for a fresh Ubuntu 24.04 or Debian 12 VPS.
 #
-#   sudo ./install.sh --bundle DIR [--dry-run] [--yes]
+#   sudo ./install.sh --bundle DIR [--harden-ssh] [--dry-run] [--yes]
 #   sudo ./install.sh --uninstall [--purge] [--dry-run]
 #
 # DIR holds the release binaries (keelhost, keelhost-helper, keel, caddy)
 # and the built web UI in DIR/web. The other files come from this
 # repository's packaging/ directory, next to this script.
 #
+# --harden-ssh also runs `keel ssh harden` at the end (key-only logins,
+# rolled back after 10 minutes unless confirmed from a new SSH login).
 # --dry-run prints every change instead of making it. Read
 # docs/runbooks/install.md before running it on a real server.
 set -euo pipefail
@@ -29,6 +31,7 @@ ASSUME_YES=0
 BUNDLE=""
 MODE=install
 PURGE=0
+HARDEN_SSH=0
 
 log() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -58,7 +61,7 @@ write_file() {
 }
 
 usage() {
-	sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 	exit "${1:-0}"
 }
 
@@ -73,6 +76,7 @@ parse_args() {
 		--yes | -y) ASSUME_YES=1 ;;
 		--uninstall) MODE=uninstall ;;
 		--purge) PURGE=1 ;;
+		--harden-ssh) HARDEN_SSH=1 ;;
 		-h | --help) usage 0 ;;
 		*) usage 64 ;;
 		esac
@@ -121,7 +125,8 @@ preflight() {
 install_packages() {
 	log "Installing Docker, firewall tools, Git and restic from the distribution"
 	run env DEBIAN_FRONTEND=noninteractive apt-get update -q
-	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates git restic
+	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates git restic \
+		unattended-upgrades
 }
 
 create_users() {
@@ -185,6 +190,26 @@ configure_host() {
 		loop
 	MODULES
 	run modprobe loop
+
+	log "Turning on automatic security updates (unattended-upgrades, no automatic reboot)"
+	write_file 0644 /etc/apt/apt.conf.d/20auto-upgrades <<-'APT'
+		APT::Periodic::Update-Package-Lists "1";
+		APT::Periodic::Unattended-Upgrade "1";
+	APT
+	# Security pockets only: Debian's default list also takes point-release
+	# updates. Read after 50unattended-upgrades, so #clear drops its lists.
+	write_file 0644 /etc/apt/apt.conf.d/52keelhost-unattended-upgrades <<-'APT'
+		// Written by the Keelhost installer: security updates only.
+		#clear Unattended-Upgrade::Allowed-Origins;
+		#clear Unattended-Upgrade::Origins-Pattern;
+		Unattended-Upgrade::Origins-Pattern {
+		        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+		        "origin=Ubuntu,archive=${distro_codename}-security";
+		        "origin=UbuntuESMApps,archive=${distro_codename}-apps-security";
+		        "origin=UbuntuESM,archive=${distro_codename}-infra-security";
+		};
+		Unattended-Upgrade::Automatic-Reboot "false";
+	APT
 }
 
 configure_caddy() {
@@ -215,10 +240,11 @@ create_master_key() {
 start_services() {
 	log "Starting services"
 	run install -m 0644 "$PKG/systemd/keelhost-helper.service" "$PKG/systemd/keelhost.service" \
-		"$PKG/systemd/keelhost-volumes.service" "$PKG/systemd/keelhost-volumes.path" "$UNITS/"
+		"$PKG/systemd/keelhost-volumes.service" "$PKG/systemd/keelhost-volumes.path" \
+		"$PKG/systemd/keelhost-ssh-guard.service" "$UNITS/"
 	run systemctl daemon-reload
 	run systemctl enable docker keelhost-firewall caddy keelhost-volumes.service keelhost-volumes.path \
-		keelhost-helper keelhost
+		keelhost-ssh-guard keelhost-helper keelhost
 	run systemctl start keelhost-volumes.path
 	run systemctl start keelhost-volumes.service
 	run systemctl restart docker
@@ -246,14 +272,58 @@ print_next_steps() {
 		3. Set up your authenticator app and save the recovery codes.
 
 	DONE
+	if ((!HARDEN_SSH)); then
+		cat <<-'DONE'
+			SSH still accepts passwords. Once you log in with a key, run
+			  sudo keel ssh harden
+			to allow keys only (see docs/runbooks/ssh.md).
+
+		DONE
+	fi
+}
+
+# Last, so a refusal never leaves the panel half installed. A failure here
+# is a warning: the install itself is done and SSH is left as it was.
+harden_ssh() {
+	((HARDEN_SSH)) || return 0
+	log "Hardening SSH (key-only logins)"
+	# A dry run installed nothing, so it asks the bundle's keel.
+	local keel=$LIB/keel dry=()
+	((DRY_RUN)) && keel=$BUNDLE/keel dry=(--dry-run)
+	if ! "$keel" ssh harden "${dry[@]}"; then
+		warn "SSH was left unchanged. Fix the problem above, then run: sudo keel ssh harden"
+		return 0
+	fi
+	((DRY_RUN)) && return 0
+	cat <<-'DONE'
+
+		SSH now allows keys only, for the next 10 minutes. Keep this session
+		open, log in again from a NEW terminal with your key, and run there:
+		  sudo keel ssh confirm
+		If you do not, the old settings come back by themselves.
+
+	DONE
 }
 
 uninstall() {
 	log "Removing Keelhost services and files"
-	run systemctl disable --now keelhost keelhost-helper keelhost-firewall keelhost-volumes.path keelhost-volumes.service || true
+	# An unconfirmed `keel ssh harden` is undone now: its timer would run a
+	# keel that is about to be removed.
+	if [[ -f $ETC/ssh-harden.pending && -x $LIB/keel ]]; then
+		run "$LIB/keel" ssh rollback || warn "could not undo the unconfirmed SSH change; see docs/runbooks/ssh.md"
+	fi
+	run systemctl disable --now keelhost keelhost-helper keelhost-firewall keelhost-volumes.path keelhost-volumes.service \
+		keelhost-ssh-guard || true
 	run rm -f "$UNITS/keelhost.service" "$UNITS/keelhost-helper.service" "$UNITS/keelhost-firewall.service" \
-		"$UNITS/keelhost-volumes.service" "$UNITS/keelhost-volumes.path" /etc/modules-load.d/keelhost.conf
-	run rm -f "$UNITS/caddy.service.d/keelhost.conf" /etc/sysctl.d/90-keelhost.conf /usr/bin/keel
+		"$UNITS/keelhost-volumes.service" "$UNITS/keelhost-volumes.path" "$UNITS/keelhost-ssh-guard.service" \
+		/etc/modules-load.d/keelhost.conf
+	run rm -f "$UNITS/caddy.service.d/keelhost.conf" /etc/sysctl.d/90-keelhost.conf /usr/bin/keel \
+		/etc/apt/apt.conf.d/52keelhost-unattended-upgrades
+	# The SSH settings stay: removing them would turn password logins back
+	# on without the owner asking. (keel, and so `keel ssh rollback`, is gone.)
+	if [[ -f /etc/ssh/sshd_config.d/10-keelhost.conf ]]; then
+		log "Kept /etc/ssh/sshd_config.d/10-keelhost.conf (key-only SSH). Delete it and reload ssh to undo."
+	fi
 	run rm -rf "$LIB" "$(dirname "$WEB")"
 	run systemctl daemon-reload
 	if ((PURGE)); then
@@ -292,6 +362,7 @@ main() {
 	create_master_key
 	start_services
 	print_next_steps
+	harden_ssh
 }
 
 main "$@"
