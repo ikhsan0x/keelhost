@@ -1,0 +1,140 @@
+# Runbook: real-server test on Vultr
+
+`.github/workflows/e2e-vultr.yml` installs Keelhost on a fresh Vultr VPS,
+tests it from the inside, from the outside and in a browser, and deletes
+the server again. It runs only when someone starts it by hand.
+
+Status: written on 2026-12-18. The steps up to the first deploy were run
+against a systemd container in the cloud sandbox (results at the end); the
+workflow itself has not run on Vultr yet.
+
+## Cost
+
+Every run creates one paid server per system and deletes it at the end,
+also when a check fails or the run is cancelled.
+
+| Plan | Price (Vultr catalog, 2026-12-18) | A run (about 30-45 min) |
+| --- | --- | --- |
+| `vc2-1c-1gb` (default) | $0.007 an hour | about $0.007 per system |
+| `vc2-1c-2gb` | $0.014 an hour | about $0.014 per system |
+
+`os: both` creates two servers at the same time, so it costs twice as much.
+The price is the same in every region except `sao`. It is billed to the
+Vultr account whose API key is in the secret.
+
+## Before the first run
+
+1. Repository Settings > Secrets and variables > Actions: a secret named
+   `VULTR_API_KEY` with a Vultr API key. Use a key you can delete after
+   testing.
+2. Vultr account > API > Access Control must allow GitHub's runners
+   ("Allow all IPv4"), or every call answers 401. The workflow does not
+   print the key, and a pull request from a fork never sees it.
+3. Optional, for backups: secrets `E2E_S3_ENDPOINT` (`https://...`),
+   `E2E_S3_BUCKET`, `E2E_S3_ACCESS_KEY_ID`, `E2E_S3_SECRET_ACCESS_KEY` and
+   `E2E_S3_REGION` (`auto` on R2). Each run writes under
+   `keelhost-e2e/<run id>-<system>/` in that bucket; delete it afterwards.
+   Without these secrets the backup checks show SKIP.
+
+## Run it
+
+Actions > e2e-vultr > Run workflow, then choose:
+
+- `os`: `ubuntu-24.04`, `debian-12` or `both`.
+- `region`: a Vultr region id, for example `ewr`, `sgp` or `fra`.
+- `plan`: `vc2-1c-1gb` (the blueprint's 1 GB target) or `vc2-1c-2gb`.
+- `git_url`, `static_url`: other public repositories for the Git build and
+  the static site, if the defaults (`docker/welcome-to-docker` and
+  `mdn/beginner-html-site`, branch `main`) stop working.
+
+Only one run goes at a time. The run's page shows a table of every check;
+the artifacts hold the installer log, the server's journals, screenshots of
+each panel page and the build logs.
+
+## What it checks
+
+1. Builds the bundle on Debian 12 (so the same binaries run on both
+   systems): `keelhost`, `keelhost-helper`, `keel`, Caddy with the
+   Cloudflare module, and the web UI.
+2. Deletes any leftover test server older than 2 hours, then creates the
+   server with a key made for this run, IPv6 on, tags `keelhost-e2e` and
+   `run-<id>-<attempt>`.
+3. Records what the image ships with: OS, OpenSSH, `ssh.socket`, the SSH
+   defaults, and whether ufw is on (a WARN: the installer does not open 80
+   and 443 in ufw yet, so the test does it).
+4. `install.sh --dry-run`, then `install.sh --yes --harden-ssh` as a sudo
+   user. `keel ssh confirm` must be refused over the connection that was
+   open during `harden` and accepted from a new login.
+5. On the server: every service active, the panel on 127.0.0.1:8470 only,
+   no other public listener, containers cannot reach 169.254.169.254 or
+   the host's own services, the SSH rate-limit rule for IPv4 and IPv6,
+   unattended-upgrades limited to security pockets, idle memory.
+6. From outside: a port scan of 1-10000 finds only 22, 80 and 443; an
+   unknown host name gets Caddy's 404; SSH offers keys only; root cannot
+   log in.
+7. Browser (Chromium through an SSH tunnel): first-account setup with
+   TOTP, sign out, sign in, then every page (Apps, Dashboard, Alerts,
+   Audit log, Backups, Settings) without console or server errors. Then
+   three deploys: an image with a 64 MiB volume, a Git repository with a
+   Dockerfile, and a static site from Git. Each must reach `live`; the
+   containers must run and the volume must be mounted. The audit log hash
+   chain must verify.
+8. HTTPS: each app has a name under `<ip-with-dashes>.sslip.io`, which
+   points at the server, so Caddy can get a real Let's Encrypt certificate
+   over HTTP-01 without Cloudflare. Let's Encrypt limits how many
+   certificates all of sslip.io gets in a week, so a failure here is a
+   WARN, not a FAIL.
+9. With the `E2E_S3_*` secrets: a backup from the panel, then
+   `keel restore latest` and `keel restore latest --apply`.
+10. `keel ssh harden --minutes 2` without confirm: the timer must undo it.
+11. `harden --minutes 30` without confirm, then a restart: the boot guard
+    must undo it, and every service, app container and volume must come
+    back.
+12. Fetches the journals, then 15 quick SSH connections from outside: some
+    must be dropped by the rate limit.
+13. `install.sh --uninstall --yes`: services and binaries removed, data
+    kept.
+14. Deletes the server and waits until the Vultr API no longer knows it. A
+    last job deletes every server with this run's tag, in case the test job
+    died, and fails if one is left.
+
+## Not covered yet
+
+- Cloudflare DNS records and DNS-01: needs a zone and a token.
+- IPv6 rate limit from outside: GitHub's runners have no IPv6, so only the
+  `ip6tables` rule is checked.
+- Backups and restore without the `E2E_S3_*` secrets, and so restic 0.14 on
+  Debian 12.
+- Private Git repositories (not supported by Keelhost yet).
+
+## If a run fails
+
+- Open the run's summary table first; FAIL rows say what was seen.
+- `server-logs.tar.gz` in the artifacts has the journals of every Keelhost
+  unit, Caddy, Docker and SSH, the previous boot, `sshd -T`, the firewall
+  rules and `docker ps`.
+- If the run page shows the "Delete the server" step or the `cleanup` job
+  red, look in the Vultr panel for an instance labelled `keelhost-e2e-...`
+  and delete it by hand. The next run also deletes it if it is older than
+  2 hours.
+
+## Results
+
+### 2026-12-18, cloud sandbox, systemd in a privileged Ubuntu 24.04 container
+
+Not a VPS: the steps were run against a container to check the scripts.
+Passed: bootstrap and upload, `--dry-run`, the install itself, `confirm`
+refused over the old connection and accepted from a new one, every service
+but the panel, the port scan (22, 80, 443), Caddy's 404, keys only, root
+refused, the rate-limit rules for IPv4 and IPv6, security-only updates, no
+metadata or host access from containers, the 2-minute rollback timer, 15
+quick connections (12 accepted, 3 dropped), and the uninstaller.
+
+Found and fixed: Caddy could not start, because the installer put its
+config in `/etc/keelhost`, which the `caddy` user cannot enter. It is now
+`/etc/caddy/keelhost-bootstrap.json`.
+
+Limits of the sandbox, not checked there: systemd credentials (the panel
+needed a stand-in for its master key), loop-device volumes, `openat2` for
+build contexts, Docker Hub pulls, a restart, and the browser (Chromium
+could not be downloaded).
