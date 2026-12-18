@@ -11,6 +11,7 @@ permissions:
 jobs:
   fuzz:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -20,8 +21,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
+      # Caches the fuzz build and the cargo-fuzz binary between nights.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+          key: ${{ matrix.target }}
       - run: cargo install cargo-fuzz --locked
-      - run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=600
+      # `+nightly` is required: rust-toolchain.toml pins the stable
+      # toolchain for the whole repo, and cargo-fuzz needs nightly `-Z`
+      # flags. Without it every target failed before running.
+      - run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=600
         working-directory: fuzz
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
