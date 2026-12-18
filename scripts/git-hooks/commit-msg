@@ -1,0 +1,19 @@
+#!/bin/sh
+# Removes AI co-author trailers and "Generated with Claude Code" lines from
+# the commit message before Git records the commit.
+#
+# Enable once per clone:
+#   git config core.hooksPath scripts/git-hooks
+set -eu
+
+msg_file="$1"
+tmp_file="${msg_file}.tmp.$$"
+
+# Drop the matching lines, then trailing blank lines left behind.
+grep -v -i \
+  -e '^[[:space:]]*co-authored-by:[[:space:]]*claude' \
+  -e 'noreply@anthropic\.com' \
+  -e 'generated with \[\{0,1\}claude code' \
+  "$msg_file" | sed -e ':a' -e '/^[[:space:]]*$/{$d;N;ba' -e '}' > "$tmp_file" || true
+
+mv "$tmp_file" "$msg_file"

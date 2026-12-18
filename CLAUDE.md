@@ -38,6 +38,8 @@ relevant ADR before changing a crate's responsibilities.
   reach logs, the UI or an LLM payload.
 - Never edit files in `apps/web/src/lib/api/` by hand except `README.md`.
 - Comments and identifiers are in English.
+- Do not add a `Co-Authored-By` trailer or a "Generated with" line to
+  commit messages or pull request descriptions.
 
 ## Commands
 
