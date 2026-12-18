@@ -28,6 +28,24 @@ pub struct ProbeResult {
     pub error: Option<String>,
 }
 
+/// One app volume as the helper last reported it (ADR-0012).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeUsage {
+    pub app: String,
+    pub size_bytes: u64,
+    pub mounted: bool,
+    /// Bytes in use, when the volume is mounted.
+    pub used_bytes: Option<u64>,
+}
+
+impl VolumeUsage {
+    /// Percent of the volume in use, when known.
+    pub fn used_pct(&self) -> Option<f64> {
+        let used = self.used_bytes?;
+        (self.size_bytes > 0).then(|| used as f64 * 100.0 / self.size_bytes as f64)
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum MetricsError {
     #[error("cannot read {path}: {source}")]

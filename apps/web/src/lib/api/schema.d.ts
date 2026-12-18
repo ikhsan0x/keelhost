@@ -100,6 +100,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/volume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_volume"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audit": {
         parameters: {
             query?: never;
@@ -500,6 +516,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_volumes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -568,6 +600,7 @@ export interface components {
             live?: components["schemas"]["DeploymentView"] | null;
             slug: string;
             source: components["schemas"]["SourceBody"];
+            volume?: components["schemas"]["VolumeView"] | null;
         };
         AuditEventView: {
             action: string;
@@ -625,6 +658,7 @@ export interface components {
             /** @description Lowercase letters, digits and single dashes; 1 to 32 characters. */
             slug: string;
             source: components["schemas"]["SourceBody"];
+            volume?: components["schemas"]["VolumeBody"] | null;
         };
         DeploymentView: {
             /** Format: int64 */
@@ -870,6 +904,58 @@ export interface components {
             otpauth_uri: string;
             /** @description Base32 secret for manual entry. */
             secret: string;
+        };
+        /**
+         * @description A persistent volume for the app (ADR-0012). Its size is fixed once the
+         *     volume exists and is also the app's disk quota.
+         */
+        VolumeBody: {
+            /**
+             * @description Absolute path inside the container, e.g. `/data`. Not `/etc`, and
+             *     not under `/proc`, `/sys`, `/dev` or `/tmp`.
+             */
+            path: string;
+            /**
+             * Format: int32
+             * @description Size in MiB (64 to 1048576).
+             */
+            size_mib: number;
+        };
+        VolumeList: {
+            /**
+             * Format: int64
+             * @description When the volumes were last checked (Unix seconds); absent before the
+             *     first check or when volumes are not set up on this server.
+             */
+            checked_at?: number | null;
+            volumes: components["schemas"]["VolumeListItem"][];
+        };
+        /** @description A volume on this server, with or without an app. */
+        VolumeListItem: {
+            app: string;
+            /** @description False when the app was deleted and its data was kept. */
+            has_app: boolean;
+            mounted: boolean;
+            /** Format: int64 */
+            size_bytes: number;
+            /** Format: int64 */
+            used_bytes?: number | null;
+        };
+        /** @description An app's volume with its last known usage. */
+        VolumeView: {
+            /**
+             * @description Whether the volume was mounted at the last check. Absent until the
+             *     volume has been created and checked once.
+             */
+            mounted?: boolean | null;
+            path: string;
+            /** Format: int32 */
+            size_mib: number;
+            /**
+             * Format: int64
+             * @description Bytes in use at the last check, when the volume is mounted.
+             */
+            used_bytes?: number | null;
         };
     };
     responses: never;
@@ -1158,6 +1244,50 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_volume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumeBody"];
+            };
+        };
+        responses: {
+            /** @description Saved; applies on the next deploy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The size of an existing volume cannot change */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2079,6 +2209,33 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_volumes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeList"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

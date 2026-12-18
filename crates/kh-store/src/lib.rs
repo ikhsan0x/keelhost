@@ -71,6 +71,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         "0005_backups",
         include_str!("../../../migrations/state/0005_backups.sql"),
     ),
+    (
+        "0006_volumes",
+        include_str!("../../../migrations/state/0006_volumes.sql"),
+    ),
 ];
 
 /// Versioned migrations for `metrics.db`, applied in order.
@@ -82,6 +86,10 @@ pub const METRICS_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0002_probes",
         include_str!("../../../migrations/metrics/0002_probes.sql"),
+    ),
+    (
+        "0003_volumes",
+        include_str!("../../../migrations/metrics/0003_volumes.sql"),
     ),
 ];
 

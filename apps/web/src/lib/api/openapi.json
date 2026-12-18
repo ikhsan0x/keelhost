@@ -395,6 +395,66 @@
         }
       }
     },
+    "/api/apps/{slug}/volume": {
+      "put": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "put_volume",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; applies on the next deploy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The size of an existing volume cannot change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [
@@ -1425,6 +1485,34 @@
           }
         }
       }
+    },
+    "/api/volumes": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "list_volumes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolumeList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1658,6 +1746,16 @@
           },
           "source": {
             "$ref": "#/components/schemas/SourceBody"
+          },
+          "volume": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VolumeView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -1841,6 +1939,16 @@
           },
           "source": {
             "$ref": "#/components/schemas/SourceBody"
+          },
+          "volume": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VolumeBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -2622,6 +2730,118 @@
           "secret": {
             "type": "string",
             "description": "Base32 secret for manual entry."
+          }
+        }
+      },
+      "VolumeBody": {
+        "type": "object",
+        "description": "A persistent volume for the app (ADR-0012). Its size is fixed once the\nvolume exists and is also the app's disk quota.",
+        "required": [
+          "path",
+          "size_mib"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path inside the container, e.g. `/data`. Not `/etc`, and\nnot under `/proc`, `/sys`, `/dev` or `/tmp`."
+          },
+          "size_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Size in MiB (64 to 1048576).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "VolumeList": {
+        "type": "object",
+        "required": [
+          "volumes"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the volumes were last checked (Unix seconds); absent before the\nfirst check or when volumes are not set up on this server."
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolumeListItem"
+            }
+          }
+        }
+      },
+      "VolumeListItem": {
+        "type": "object",
+        "description": "A volume on this server, with or without an app.",
+        "required": [
+          "app",
+          "size_bytes",
+          "mounted",
+          "has_app"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "has_app": {
+            "type": "boolean",
+            "description": "False when the app was deleted and its data was kept."
+          },
+          "mounted": {
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "VolumeView": {
+        "type": "object",
+        "description": "An app's volume with its last known usage.",
+        "required": [
+          "path",
+          "size_mib"
+        ],
+        "properties": {
+          "mounted": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the volume was mounted at the last check. Absent until the\nvolume has been created and checked once."
+          },
+          "path": {
+            "type": "string"
+          },
+          "size_mib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes in use at the last check, when the volume is mounted.",
+            "minimum": 0
           }
         }
       }

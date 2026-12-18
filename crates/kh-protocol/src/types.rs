@@ -359,9 +359,25 @@ impl From<ContextPath> for String {
 pub struct MountPath(String);
 
 impl MountPath {
+    /// Container paths a volume may not cover, together with everything
+    /// below them: kernel and device filesystems, and the tmpfs `/tmp`.
+    pub const RESERVED_TREES: &'static [&'static str] = &["/proc", "/sys", "/dev", "/tmp"];
+    /// Container paths a volume may not replace: `/etc` and the files
+    /// Docker itself mounts into it.
+    pub const RESERVED_PATHS: &'static [&'static str] =
+        &["/etc", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf"];
+
     pub const MAX_LEN: usize = 200;
     /// Most path components a mount path may have.
     pub const MAX_DEPTH: usize = 16;
+
+    /// True for the paths in [`Self::RESERVED_TREES`] and
+    /// [`Self::RESERVED_PATHS`]. The helper refuses these; the panel checks
+    /// them early only to give a clearer error.
+    pub fn is_reserved(&self) -> bool {
+        Self::RESERVED_TREES.iter().any(|t| self.is_within(t))
+            || Self::RESERVED_PATHS.contains(&self.as_str())
+    }
 
     pub fn parse(raw: &str) -> Result<Self, String> {
         let ok = raw.len() <= Self::MAX_LEN
