@@ -1,9 +1,10 @@
 //! `keel`: break-glass admin CLI, run on the server over SSH.
 //!
-//! `bootstrap-token`, `gen-master-key`, `snapshots` and `restore` work
-//! today; `recover`, `lockdown` and `ai off` come in later phases.
+//! `bootstrap-token`, `gen-master-key`, `snapshots`, `restore` and `ssh`
+//! work today; `recover`, `lockdown` and `ai off` come in later phases.
 
 mod restore;
+mod ssh;
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,12 @@ commands:
   restore [SNAPSHOT|latest] [--apply]
                    fetch a backup and check it; with --apply, replace
                    state.db and the master key (root, panel stopped)
+  ssh status       show the SSH login settings and who can log in with a key
+  ssh harden [--root-login no|prohibit-password] [--minutes N] [--dry-run]
+                   key-only SSH logins; rolls back after N minutes (default
+                   10) unless confirmed (root)
+  ssh confirm      keep the hardened settings; run from a NEW SSH login (root)
+  ssh rollback     remove the Keelhost SSH settings (root)
   recover          reset the owner account and MFA (audited, notifies)
   lockdown         revoke sessions and MCP tokens, disable AI, freeze deploys
   ai off           disable every AI feature immediately
@@ -120,6 +127,7 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
             let settings = restore::Settings::from_env();
             block_on(restore::restore(&settings, wanted, apply)).map(|()| ExitCode::SUCCESS)
         }
+        ["ssh", rest @ ..] => ssh::run(&ssh::System::new()?, rest).map(|()| ExitCode::SUCCESS),
         ["recover"] | ["lockdown"] | ["ai", "off"] => {
             eprintln!("keel {}: not implemented yet", words.join(" "));
             Ok(ExitCode::from(2))

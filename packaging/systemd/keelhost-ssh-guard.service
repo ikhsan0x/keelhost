@@ -1,0 +1,18 @@
+[Unit]
+Description=Undo an unconfirmed `keel ssh harden` after a restart
+Documentation=https://github.com/ikhsan0x/keelhost/blob/main/docs/runbooks/ssh.md
+# `keel ssh harden` arms a timer that lives in memory only. If the server
+# restarts before `keel ssh confirm`, this puts the old settings back, so
+# a restart from the provider's console is a way back in.
+ConditionPathExists=/etc/keelhost/ssh-harden.pending
+After=local-fs.target ssh.service ssh.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/keelhost/keel ssh rollback
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

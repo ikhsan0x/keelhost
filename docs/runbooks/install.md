@@ -28,7 +28,9 @@ end of this file.
 
 1. Copy the repository's `packaging/` directory and the bundle to the server.
 2. Preview: `sudo packaging/installer/install.sh --bundle dist --dry-run`
-3. Install: `sudo packaging/installer/install.sh --bundle dist`
+3. Install: `sudo packaging/installer/install.sh --bundle dist`. Add
+   `--harden-ssh` to allow SSH keys only; then confirm from a new SSH
+   login as the installer says (`docs/runbooks/ssh.md`).
 4. On your computer: `ssh -L 8470:127.0.0.1:8470 you@server`, then open
    http://localhost:8470.
 5. Paste the setup token the installer printed (or run
@@ -48,6 +50,11 @@ end of this file.
 - `systemctl status docker keelhost-firewall caddy keelhost-helper keelhost`
 - `systemctl status keelhost-volumes.path` is active (app volumes,
   `docs/runbooks/volumes.md`).
+- `sudo keel ssh status` shows "applied and confirmed" when you used
+  `--harden-ssh` and confirmed it, and `sudo iptables -S KEELHOST-IN` has
+  the SSH `hashlimit` rule (`docs/runbooks/ssh.md`).
+- `sudo unattended-upgrade --dry-run --debug` lists only security pockets
+  under "Allowed origins are".
 - `curl -sI https://<domain>` answers from the app with a valid certificate.
 - `ss -ltnp` shows app ports only on 127.0.0.1; 8470 only on 127.0.0.1.
 - From another machine, scan the server: only 22, 80 and 443 are open
