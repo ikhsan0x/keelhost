@@ -4,8 +4,9 @@
 tests it from the inside, from the outside and in a browser, and deletes
 the server again. It runs only when someone starts it by hand.
 
-Status: three runs on Vultr, on 2026-12-18 and 2026-12-19 (results at the
-end). Each fix found by a run is listed under it.
+Status: four runs on Vultr, on 2026-12-18 and 2026-12-19 (results at the
+end). Each fix found by a run is listed under it. The fourth run passed
+everything but one check that was the test's own mistake.
 
 ## Cost
 
@@ -118,6 +119,20 @@ each panel page and the build logs.
   2 hours.
 
 ## Results
+
+### 2026-12-19, Vultr ewr, vc2-1c-1gb, Ubuntu 24.04 (run 50535782033)
+
+After the CSP meta fix and the boot wait. The server lived about 20
+minutes and was deleted; the cleanup job found none left. 58 checks
+passed: every page without a CSP error, the three deploys (Git build live
+after 257 s), HTTPS for all three, and every service after the restart
+(the boot finished as "running" before the checks). Idle memory: 409 MB of
+955 MB.
+
+One check failed because of the test itself: Chromium logs the expected
+401 from `/api/auth/me` while signed out (on the setup and sign-in pages)
+as a console error. The browser check now expects those and lists the URL
+of any other 4xx answer.
 
 ### 2026-12-19, Vultr ewr, vc2-1c-1gb, Ubuntu 24.04 (run 50510754994)
 
