@@ -15,42 +15,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Pull requests that change only documentation skip the other jobs.
+  # On a pull request, cargo deny and cargo audit run only when the PR
+  # changes the dependency tree, and semgrep when it changes anything but
+  # documentation; scripts/ci/changed-areas.sh holds the mapping.
   # A job skipped by its `if` counts as passed, also as a required check.
-  # Pushes to main and scheduled runs always run everything.
+  # Pushes to main and the nightly run always run everything, so a new
+  # advisory against an unchanged Cargo.lock is still caught.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      deps: ${{ steps.filter.outputs.deps }}
       code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          code=true
           if [ "$EVENT" = pull_request ]; then
             # The PR's merge commit: its first parent is the base branch.
             files=$(git diff --name-only HEAD^1 HEAD)
             printf 'Changed files:\n%s\n' "$files"
-            code=false
-            while IFS= read -r f; do
-              case $f in
-                docs/* | *.md | LICENSE) ;;
-                *) code=true ;;
-              esac
-            done <<< "$files"
+            areas=$(printf '%s\n' "$files" | scripts/ci/changed-areas.sh)
+          else
+            areas=$(printf 'deps=true\ncode=true\n')
           fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "code=$code"
+          echo "$areas" >> "$GITHUB_OUTPUT"
+          echo "$areas"
 
   cargo-deny:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -61,7 +59,7 @@ jobs:
 
   cargo-audit:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

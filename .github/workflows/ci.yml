@@ -18,42 +18,41 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Pull requests that change only documentation skip the other jobs.
+  # On a pull request, each job below runs only when the PR changes a file
+  # that job reads; scripts/ci/changed-areas.sh holds the mapping and runs
+  # everything for a workflow change or a path it does not know.
   # A job skipped by its `if` counts as passed, also as a required check.
-  # Pushes to main and scheduled runs always run everything.
+  # Pushes to main always run everything.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      rust: ${{ steps.filter.outputs.rust }}
+      arch: ${{ steps.filter.outputs.arch }}
+      web: ${{ steps.filter.outputs.web }}
+      shell: ${{ steps.filter.outputs.shell }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          code=true
           if [ "$EVENT" = pull_request ]; then
             # The PR's merge commit: its first parent is the base branch.
             files=$(git diff --name-only HEAD^1 HEAD)
             printf 'Changed files:\n%s\n' "$files"
-            code=false
-            while IFS= read -r f; do
-              case $f in
-                docs/* | *.md | LICENSE) ;;
-                *) code=true ;;
-              esac
-            done <<< "$files"
+            areas=$(printf '%s\n' "$files" | scripts/ci/changed-areas.sh)
+          else
+            areas=$(printf 'rust=true\narch=true\nweb=true\nshell=true\n')
           fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "code=$code"
+          echo "$areas" >> "$GITHUB_OUTPUT"
+          echo "$areas"
 
   rust:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -72,21 +71,38 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  # The architecture lint has its own job so a web-only change, which it
+  # scans for raw fetch( calls, does not pay for the full Rust build.
+  arch:
+    needs: changes
+    if: needs.changes.outputs.arch == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask lint-arch
 
   shell:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.shell == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # shellcheck ships with the ubuntu-24.04 runner image.
       - run: shellcheck --version && git ls-files '*.sh' | xargs shellcheck
+      - run: scripts/ci/changed-areas.test.sh
 
   web:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
