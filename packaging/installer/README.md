@@ -23,10 +23,13 @@ What it does, in order:
 7. Kernel hardening: `packaging/sysctl/90-keelhost.conf`.
 8. Caddy: base unit if the host has none, the Keelhost drop-in, and the
    bootstrap config with the admin API on a root-only socket.
-9. Master key: `keel gen-master-key | systemd-creds encrypt` into
+9. ufw: when it is on, allows 80/tcp and 443/tcp for Caddy (some images,
+   such as Vultr's Ubuntu 24.04, allow only SSH). The uninstaller keeps
+   these rules.
+10. Master key: `keel gen-master-key | systemd-creds encrypt` into
    `/etc/keelhost/master-key.cred` (TPM-bound when the server has a TPM).
    An existing key is kept.
-10. Starts the services and prints a one-time setup token.
+11. Starts the services and prints a one-time setup token.
 
 It also turns on `unattended-upgrades` for security updates only, without
 automatic reboots. `--harden-ssh` runs `keel ssh harden` at the end:
