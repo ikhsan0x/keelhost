@@ -4,9 +4,8 @@
 tests it from the inside, from the outside and in a browser, and deletes
 the server again. It runs only when someone starts it by hand.
 
-Status: two runs on Vultr, on 2026-12-18 and 2026-12-19 (results at the
-end). The second passed everything but one CSP console error, fixed
-afterwards.
+Status: three runs on Vultr, on 2026-12-18 and 2026-12-19 (results at the
+end). Each fix found by a run is listed under it.
 
 ## Cost
 
@@ -119,6 +118,23 @@ each panel page and the build logs.
   2 hours.
 
 ## Results
+
+### 2026-12-19, Vultr ewr, vc2-1c-1gb, Ubuntu 24.04 (run 50510754994)
+
+After the CSP header fix. The server lived about 20 minutes and was
+deleted; the cleanup job found none left. The three deploys (Git build
+live after 341 s this time), HTTPS for all three and everything else passed
+again, with two exceptions, both fixed afterwards:
+
+- The console error was still there: the shell's own CSP in a `<meta>` tag
+  (from `vite.config.ts`) also refused the announcer style, and browsers
+  enforce both policies. The meta policy now allows the same hash, and
+  `check:csp` checks it.
+- After the restart, `docker`, `keelhost-firewall`, `keelhost-helper` and
+  `keelhost` were not yet active when checked, although the app containers
+  were running a moment later. The check ran right after SSH came back, so
+  the test now waits for `systemctl is-system-running --wait` first and
+  records each unit's state and last journal lines when one is not active.
 
 ### 2026-12-19, Vultr ewr, vc2-1c-1gb, Ubuntu 24.04 (run 50428252744)
 

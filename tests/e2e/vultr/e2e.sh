@@ -267,6 +267,11 @@ reboot_test() {
 	sleep 30
 	wait_ssh "$USER_NAME" 40 || die "server did not come back after reboot"
 	on true || die "SSH after reboot failed"
+	# SSH comes up before the rest of the boot; services checked too early
+	# show "activating". Wait for systemd to finish starting, up to 3 minutes.
+	local state
+	state=$(on "timeout 180 systemctl is-system-running --wait" 2>/dev/null)
+	record INFO "boot finished" "systemctl is-system-running: ${state:-timeout after 180 s}"
 	remote after-reboot | collect
 	remote apps e2e-image e2e-git e2e-static | collect
 	remote volume e2e-image | collect
