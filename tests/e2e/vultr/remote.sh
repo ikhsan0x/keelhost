@@ -158,7 +158,11 @@ volume() {
 after_reboot() {
 	local s
 	for s in "${SERVICES[@]}"; do
-		check "after reboot: $s" "systemctl is-active $s" systemctl is-active --quiet "$s"
+		if systemctl is-active --quiet "$s"; then
+			result PASS "after reboot: $s" "active"
+		else
+			result FAIL "after reboot: $s" "$(systemctl is-active "$s"); $(journalctl -b -u "$s" --no-pager -o cat 2>/dev/null | tail -2 | tr '\n' ' ')"
+		fi
 	done
 	if [[ $(ssh_state) == default && ! -f /etc/keelhost/ssh-harden.pending ]]; then
 		result PASS "boot guard undid unconfirmed SSH change" "10-keelhost.conf removed at boot"
