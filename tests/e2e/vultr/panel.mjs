@@ -80,7 +80,27 @@ const consoleErrors = [];
 page.on('console', (m) => m.type() === 'error' && consoleErrors.push(m.text()));
 page.on('pageerror', (e) => consoleErrors.push(String(e)));
 const serverErrors = [];
-page.on('response', (r) => r.status() >= 500 && serverErrors.push(`${r.status()} ${r.url()}`));
+// The panel asks /api/auth/me on load to find out whether someone is signed
+// in; while signed out that answers 401, and Chromium logs every 4xx as a
+// "Failed to load resource" console error. Those are expected, any other is not.
+let expected401 = 0;
+const clientErrors = [];
+page.on('response', (r) => {
+	const status = r.status();
+	if (status >= 500) serverErrors.push(`${status} ${r.url()}`);
+	else if (status === 401 && new URL(r.url()).pathname === '/api/auth/me') expected401++;
+	else if (status >= 400) clientErrors.push(`${status} ${r.url()}`);
+});
+function unexpectedConsoleErrors() {
+	let skip = expected401;
+	return consoleErrors.filter((m) => {
+		if (skip > 0 && /Failed to load resource: .* 401 /.test(m)) {
+			skip--;
+			return false;
+		}
+		return true;
+	});
+}
 
 async function shot(name) {
 	await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }).catch(() => {});
@@ -287,10 +307,12 @@ if (env.E2E_S3_ENDPOINT && env.E2E_S3_BUCKET && env.E2E_S3_ACCESS_KEY_ID && env.
 	});
 }
 
-if (consoleErrors.length || serverErrors.length) {
-	result('FAIL', 'browser: no console or server errors', [...consoleErrors, ...serverErrors].join('; '));
+const unexpected = unexpectedConsoleErrors();
+if (unexpected.length || serverErrors.length) {
+	const detail = [...unexpected, ...serverErrors, ...clientErrors.map((e) => `(HTTP ${e})`)];
+	result('FAIL', 'browser: no console or server errors', detail.join('; '));
 } else {
-	result('PASS', 'browser: no console or server errors', 'none');
+	result('PASS', 'browser: no console or server errors', `none (${expected401} expected 401 from /api/auth/me while signed out)`);
 }
 await browser.close();
 process.exit(failed ? 1 : 0);
