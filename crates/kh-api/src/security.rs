@@ -10,14 +10,29 @@ use sha2::{Digest, Sha256};
 
 use crate::ApiError;
 
+/// The inline style SvelteKit puts on its route announcer, the hidden live
+/// region that tells screen readers about a navigation. It is the only
+/// inline style the UI may use; `apps/web/scripts/check-csp-styles.ts`
+/// fails CI when the built bundle has any other or this one changes.
+pub(crate) const SVELTEKIT_ANNOUNCER_STYLE: &str = "position: absolute; left: 0; top: 0; clip: rect(0 0 0 0); clip-path: inset(50%); overflow: hidden; white-space: nowrap; width: 1px; height: 1px";
+
+fn sha256_source(text: &str) -> String {
+    format!(
+        "'sha256-{}'",
+        BASE64.encode(&Sha256::digest(text.as_bytes()))
+    )
+}
+
 /// Builds the Content-Security-Policy. Inline scripts in the SPA shell are
-/// allowed by hash only; nothing else may run inline.
+/// allowed by hash only, and the one inline style attribute SvelteKit sets
+/// (`'unsafe-hashes'` limits it to that exact style); nothing else may run
+/// inline.
 pub(crate) fn content_security_policy(shell_html: Option<&str>) -> String {
     let hashes: Vec<String> = shell_html
         .map(inline_scripts)
         .unwrap_or_default()
         .iter()
-        .map(|s| format!("'sha256-{}'", BASE64.encode(&Sha256::digest(s.as_bytes()))))
+        .map(|s| sha256_source(s))
         .collect();
     let script_src = std::iter::once("'self'".to_owned())
         .chain(hashes)
@@ -26,7 +41,10 @@ pub(crate) fn content_security_policy(shell_html: Option<&str>) -> String {
     [
         "default-src 'self'".to_owned(),
         format!("script-src {script_src}"),
-        "style-src 'self'".to_owned(),
+        format!(
+            "style-src 'self' 'unsafe-hashes' {}",
+            sha256_source(SVELTEKIT_ANNOUNCER_STYLE)
+        ),
         "img-src 'self' data:".to_owned(),
         "connect-src 'self'".to_owned(),
         "object-src 'none'".to_owned(),
@@ -134,9 +152,20 @@ mod tests {
         let csp = content_security_policy(Some(html));
         let expected = BASE64.encode(&Sha256::digest(b"alert(1)"));
         assert!(csp.contains(&format!("script-src 'self' 'sha256-{expected}';")));
-        assert_eq!(csp.matches("sha256-").count(), 1);
+        assert_eq!(csp.matches("sha256-").count(), 2);
         assert!(csp.contains("frame-ancestors 'none'"));
-        assert!(!content_security_policy(None).contains("sha256"));
+        assert!(!content_security_policy(None).contains("script-src 'self' 'sha256"));
+    }
+
+    #[test]
+    fn style_src_allows_only_the_announcer_style() {
+        let csp = content_security_policy(None);
+        // The hash Chromium reported for the refused announcer style on a
+        // real server (Vultr e2e run, 2026-12-19).
+        assert!(csp.contains(
+            "style-src 'self' 'unsafe-hashes' 'sha256-S8qMpvofolR8Mpjy4kQvEm7m1q8clzU4dfDH0AmvZjo=';"
+        ));
+        assert!(!csp.contains("'unsafe-inline'"));
     }
 
     #[test]

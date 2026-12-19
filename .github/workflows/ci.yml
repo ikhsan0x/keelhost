@@ -101,3 +101,6 @@ jobs:
         working-directory: apps/web
       - run: bun run check
       - run: bun run build
+      # The CSP allows one inline style by hash (kh-api security.rs).
+      - run: bun run check:csp
+        working-directory: apps/web
