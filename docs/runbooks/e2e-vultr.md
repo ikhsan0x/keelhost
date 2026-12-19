@@ -4,9 +4,9 @@
 tests it from the inside, from the outside and in a browser, and deletes
 the server again. It runs only when someone starts it by hand.
 
-Status: first run on Vultr on 2026-12-18 (results at the end). It found
-two bugs and a missing ufw rule, fixed after that run and not yet
-re-run.
+Status: two runs on Vultr, on 2026-12-18 and 2026-12-19 (results at the
+end). The second passed everything but one CSP console error, fixed
+afterwards.
 
 ## Cost
 
@@ -119,6 +119,24 @@ each panel page and the build logs.
   2 hours.
 
 ## Results
+
+### 2026-12-19, Vultr ewr, vc2-1c-1gb, Ubuntu 24.04 (run 50428252744)
+
+After the fixes from the first run. The server lived about 25 minutes and
+was deleted; the cleanup job found none left.
+
+Passed: everything the first run passed, and now the Git build
+(`docker/welcome-to-docker`, live after 182 s), the static site (live after
+5 s), the installer's ufw rules for 80 and 443, and HTTPS with real Let's
+Encrypt certificates for all three apps under sslip.io (each answered
+200). Idle memory with three apps: 416 MB of 955 MB. Backups: SKIP (no
+`E2E_S3_*` secrets).
+
+Failed, fixed afterwards: a console error on every page. SvelteKit sets an
+inline style on its route announcer (the hidden live region for screen
+readers), which `style-src 'self'` refused. The CSP now allows that one
+style by hash (`'unsafe-hashes'`), and `bun run check:csp` in CI fails if
+the bundle has any other inline style or that one changes.
 
 ### 2026-12-18, Vultr ewr, vc2-1c-1gb, Ubuntu 24.04 (run 50409790398)
 
