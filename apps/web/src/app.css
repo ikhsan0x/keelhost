@@ -8,6 +8,11 @@
 body {
 	margin: 0;
 }
+/* The wrapper in app.html. An inline style there would break the CSP
+   (style-src 'self'), so it lives here. */
+.app-root {
+	display: contents;
+}
 main {
 	max-width: 52rem;
 	margin: 2rem auto;
