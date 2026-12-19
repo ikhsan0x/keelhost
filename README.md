@@ -363,17 +363,29 @@ are in [fuzz/](fuzz/README.md).
 
 CI (`.github/workflows/`):
 
-- `ci`, on every pull request and on `main`: `cargo fmt`, clippy,
-  `cargo test`, `cargo xtask lint-arch`, shellcheck on every `*.sh`, and the
-  web UI check and build (the generated API client must match
-  `openapi.json`).
+- `ci`, on every pull request and on `main`: `cargo fmt`, clippy and
+  `cargo test` (`rust`), `cargo xtask lint-arch` (`arch`), shellcheck on
+  every `*.sh` (`shell`), and the web UI check and build (`web`; the
+  generated API client must match `openapi.json`).
 - `security`, on every pull request, on `main` and nightly: `cargo deny`,
   `cargo audit` and semgrep.
 - `fuzz`, nightly: fuzzing of the helper's request and response parsers.
 
-A pull request that changes only documentation (`*.md`, `docs/`,
-`LICENSE`) skips the `ci` and `security` jobs; they show as skipped, which
-GitHub counts as passed. Pushes to `main` always run everything.
+On a pull request each job runs only when the PR changes a file that job
+reads, as mapped in `scripts/ci/changed-areas.sh`:
+
+| Changed | Jobs that run |
+| --- | --- |
+| Only documentation (`*.md`, `docs/`, `LICENSE`) | none |
+| Rust crates, `bins/`, `xtask/`, `migrations/`, Rust config | `rust`, `arch`, semgrep |
+| `Cargo.toml` / `Cargo.lock` | the above, plus `cargo deny` and `cargo audit` |
+| `apps/web/`, `package.json`, `bun.lock` | `web` (and `arch` for `apps/web/src/`), semgrep |
+| `*.sh` | `shell`, semgrep |
+| `tests/` (outside `tests/e2e/`), `packaging/` | `rust`, semgrep |
+| A workflow, `scripts/ci/`, or a path the script does not know | everything |
+
+Skipped jobs show as skipped, which GitHub counts as passed. Pushes to
+`main` and the nightly security run always run everything.
 
 ## Contributing
 
