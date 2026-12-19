@@ -1,0 +1,88 @@
+//! Security regression tests for the helper's systemd unit.
+//!
+//! The helper opens build contexts with `openat2` (`RESOLVE_BENEATH`, no
+//! symlinks), see `bins/keelhost-helper/src/context.rs`. systemd enforces
+//! `RestrictSUIDSGID=yes` with a seccomp filter that makes `openat2` fail
+//! with ENOSYS, because it cannot inspect `openat2`'s mode. With that
+//! setting every Git and static-site build failed on a real Ubuntu 24.04
+//! server ("cannot open the build context: Function not implemented"),
+//! found by the first run of the Vultr e2e workflow on 2026-12-18. These
+//! tests keep the unit from combining the two again, and keep the rest of
+//! its hardening in place.
+
+// Test-only crate: panicking on unexpected values is the point.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::Path;
+
+fn unit() -> Vec<(String, String)> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/systemd/keelhost-helper.service");
+    let text = std::fs::read_to_string(&path).expect("read keelhost-helper.service");
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned()))
+        .collect()
+}
+
+fn values(key: &str) -> Vec<String> {
+    unit()
+        .into_iter()
+        .filter(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .collect()
+}
+
+#[test]
+fn restrict_suid_sgid_is_off_because_it_blocks_openat2() {
+    for v in values("RestrictSUIDSGID") {
+        let on = matches!(v.to_ascii_lowercase().as_str(), "yes" | "true" | "on" | "1");
+        assert!(
+            !on,
+            "RestrictSUIDSGID={v} makes openat2 fail with ENOSYS; build contexts cannot be opened"
+        );
+    }
+}
+
+#[test]
+fn the_syscall_filter_allows_openat2() {
+    for v in values("SystemCallFilter") {
+        if let Some(denied) = v.strip_prefix('~') {
+            assert!(
+                !denied
+                    .split_whitespace()
+                    .any(|s| s == "openat2" || s == "@file-system"),
+                "SystemCallFilter={v} denies openat2"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_rest_of_the_hardening_stays() {
+    let expect = [
+        ("NoNewPrivileges", "yes"),
+        ("ProtectSystem", "strict"),
+        ("ProtectHome", "yes"),
+        ("PrivateDevices", "yes"),
+        ("MemoryDenyWriteExecute", "yes"),
+        ("SystemCallFilter", "@system-service"),
+    ];
+    for (key, value) in expect {
+        assert!(
+            values(key).iter().any(|v| v == value),
+            "{key}={value} is missing from the helper unit"
+        );
+    }
+    let caps = values("CapabilityBoundingSet").join(" ");
+    assert!(
+        !caps.is_empty(),
+        "the helper unit must set a capability bounding set"
+    );
+    assert!(
+        !caps.contains("CAP_FSETID") && !caps.contains("CAP_SYS_ADMIN"),
+        "bounding set grew: {caps}"
+    );
+}

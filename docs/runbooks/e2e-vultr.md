@@ -4,9 +4,9 @@
 tests it from the inside, from the outside and in a browser, and deletes
 the server again. It runs only when someone starts it by hand.
 
-Status: written on 2026-12-18. The steps up to the first deploy were run
-against a systemd container in the cloud sandbox (results at the end); the
-workflow itself has not run on Vultr yet.
+Status: first run on Vultr on 2026-12-18 (results at the end). It found
+two bugs and a missing ufw rule, fixed after that run and not yet
+re-run.
 
 ## Cost
 
@@ -60,8 +60,8 @@ each panel page and the build logs.
    server with a key made for this run, IPv6 on, tags `keelhost-e2e` and
    `run-<id>-<attempt>`.
 3. Records what the image ships with: OS, OpenSSH, `ssh.socket`, the SSH
-   defaults, and whether ufw is on (a WARN: the installer does not open 80
-   and 443 in ufw yet, so the test does it).
+   defaults, and whether ufw is on. When it is, the installer must open 80
+   and 443.
 4. `install.sh --dry-run`, then `install.sh --yes --harden-ssh` as a sudo
    user. `keel ssh confirm` must be refused over the connection that was
    open during `harden` and accepted from a new login.
@@ -119,6 +119,33 @@ each panel page and the build logs.
   2 hours.
 
 ## Results
+
+### 2026-12-18, Vultr ewr, vc2-1c-1gb, Ubuntu 24.04 (run 50409790398)
+
+Ubuntu 24.04.5, kernel 6.8.0-155, OpenSSH 9.6p1 (`ssh.service`, not
+`ssh.socket`), 955 MB RAM, ufw on with only 22 allowed. The server lived
+about 20 minutes and was deleted; the cleanup job found none left.
+
+Passed: install with `--harden-ssh`, `confirm` refused over the old
+connection and accepted from a new one, every service, panel on loopback
+only, the port scan, Caddy's 404, keys-only SSH, root refused, the
+rate-limit rules and the 15-connection test, security-only updates,
+containers kept from metadata and host services, first-account setup and
+TOTP sign-in in Chromium, the image deploy (live after 5 s) with its volume
+on a loop device, the audit chain, the 2-minute rollback timer, the boot
+guard and every service after a restart, and the uninstaller. Idle memory
+with one app: 408 MB of 955 MB.
+
+Failed, fixed afterwards:
+
+- Git and static-site builds: "cannot open the build context: Function
+  not implemented". `RestrictSUIDSGID=yes` in the helper unit makes
+  `openat2` fail with ENOSYS. Removed from the helper unit, with a test in
+  `tests/security/helper_unit.rs`.
+- A console error on every page: the CSP (`style-src 'self'`) refused the
+  inline `style="display: contents"` in `app.html`. Moved to `app.css`.
+- ufw on the image allowed only SSH, so Caddy could not get certificates
+  or serve apps. The installer now allows 80 and 443 when ufw is on.
 
 ### 2026-12-18, cloud sandbox, systemd in a privileged Ubuntu 24.04 container
 

@@ -39,7 +39,11 @@ ProtectClock=yes
 ProtectHostname=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# No RestrictSUIDSGID=: systemd enforces it by making openat2() fail with
+# ENOSYS, and the helper opens build contexts with openat2 (RESOLVE_BENEATH,
+# no symlinks). With it, every Git and static-site build failed on a real
+# server. NoNewPrivileges= and ProtectSystem=strict still apply, the
+# bounding set has no CAP_FSETID, and app volumes are mounted nosuid.
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK

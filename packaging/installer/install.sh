@@ -225,6 +225,16 @@ configure_caddy() {
 	run install -m 0644 "$PKG/caddy/bootstrap.json" /etc/caddy/keelhost-bootstrap.json
 }
 
+# Some images ship with ufw on and only SSH allowed (Vultr's Ubuntu 24.04
+# does). Caddy needs 80 for HTTP-01 and 443 for the apps.
+open_ufw() {
+	command -v ufw >/dev/null || return 0
+	grep -q '^Status: active' <<<"$(ufw status 2>/dev/null)" || return 0
+	log "ufw is on: allowing HTTP and HTTPS (80/tcp, 443/tcp) for Caddy"
+	run ufw allow 80/tcp comment 'Keelhost (Caddy)'
+	run ufw allow 443/tcp comment 'Keelhost (Caddy)'
+}
+
 create_master_key() {
 	if [[ -f $ETC/master-key.cred ]]; then
 		log "Keeping the existing master key"
@@ -324,6 +334,9 @@ uninstall() {
 		/etc/apt/apt.conf.d/52keelhost-unattended-upgrades
 	# The SSH settings stay: removing them would turn password logins back
 	# on without the owner asking. (keel, and so `keel ssh rollback`, is gone.)
+	if command -v ufw >/dev/null && grep -q "Keelhost (Caddy)" <<<"$(ufw status 2>/dev/null)"; then
+		log "Kept the ufw rules for 80/tcp and 443/tcp. Remove them with: ufw delete allow 80/tcp; ufw delete allow 443/tcp"
+	fi
 	if [[ -f /etc/ssh/sshd_config.d/10-keelhost.conf ]]; then
 		log "Kept /etc/ssh/sshd_config.d/10-keelhost.conf (key-only SSH). Delete it and reload ssh to undo."
 	fi
@@ -362,6 +375,7 @@ main() {
 	configure_docker
 	configure_host
 	configure_caddy
+	open_ufw
 	create_master_key
 	start_services
 	print_next_steps
