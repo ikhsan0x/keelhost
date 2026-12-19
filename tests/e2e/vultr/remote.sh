@@ -32,7 +32,7 @@ facts() {
 	result INFO ssh-unit "ssh.socket $(systemctl is-active ssh.socket 2>/dev/null || true), $unit $(systemctl is-active "$unit" 2>/dev/null || true)"
 	result INFO sshd-defaults "$(sshd -T 2>/dev/null | grep -E '^(passwordauthentication|permitrootlogin|kbdinteractiveauthentication) ' | tr '\n' ' ')"
 	if command -v ufw >/dev/null && grep -q 'Status: active' <<<"$(ufw status 2>/dev/null)"; then
-		result WARN ufw-on-image "ufw is active on the fresh image: $(ufw status | grep -E 'ALLOW' | tr -s ' ' | tr '\n' ';')"
+		result INFO ufw-on-image "ufw is active on the fresh image: $(ufw status | grep -E 'ALLOW' | tr -s ' ' | tr '\n' ';')"
 	else
 		result INFO ufw-on-image "ufw not active"
 	fi
@@ -82,6 +82,16 @@ server() {
 		result FAIL "unattended-upgrades security only" "${origins:-no 'Allowed origins' line}"
 	fi
 
+	# The installer opens 80 and 443 when ufw is on.
+	if command -v ufw >/dev/null && grep -q 'Status: active' <<<"$(ufw status 2>/dev/null)"; then
+		local rules
+		rules=$(ufw status)
+		if grep -qE '^80/tcp +ALLOW' <<<"$rules" && grep -qE '^443/tcp +ALLOW' <<<"$rules"; then
+			result PASS "ufw allows 80 and 443" "installer added the rules"
+		else
+			result FAIL "ufw allows 80 and 443" "$(grep ALLOW <<<"$rules" | tr -s ' ' | tr '\n' ';')"
+		fi
+	fi
 	result INFO "keel ssh status" "$(keel ssh status 2>&1 | tr '\n' ' ' | head -c 400)"
 	result INFO memory "idle: $(free -m | awk '/^Mem:/ {print $3 " MB used of " $2 " MB"}')"
 	containers

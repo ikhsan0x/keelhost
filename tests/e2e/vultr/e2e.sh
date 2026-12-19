@@ -38,6 +38,7 @@ record() { # record STATUS NAME DETAIL (colour codes and tabs removed)
 	local detail=${3:-}
 	detail=$(sed 's/\x1b\[[0-9;]*m//g; s/\t/ /g' <<<"$detail")
 	printf '%s\t%s\t%s\n' "$1" "$2" "$detail" >>"$RESULTS"
+	printf '  %s\t%s\t%s\n' "$1" "$2" "$detail"
 }
 die() {
 	printf 'error: %s\n' "$*" >&2
@@ -124,10 +125,6 @@ upload() {
 		die "copy of the bundle failed"
 	fi
 	remote facts | collect
-	# A fresh image with ufw on blocks 80/443, which the panel needs for
-	# HTTPS. The installer does not touch ufw (yet), so open them like an
-	# owner following the docs would, and keep the warning in the results.
-	on "sudo ufw status 2>/dev/null | grep -q 'Status: active' && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp" || true
 }
 
 install() {
