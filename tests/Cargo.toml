@@ -26,6 +26,10 @@ path = "security/helper_security.rs"
 name = "helper_umask"
 path = "security/helper_umask.rs"
 
+[[test]]
+name = "helper_unit"
+path = "security/helper_unit.rs"
+
 [dependencies]
 keelhost-helper = { path = "../bins/keelhost-helper" }
 kh-deploy = { path = "../crates/kh-deploy" }
