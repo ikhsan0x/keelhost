@@ -16,7 +16,10 @@ export default defineConfig({
 				directives: {
 					'default-src': ['self'],
 					'script-src': ['self'],
-					'style-src': ['self'],
+					// SvelteKit's route announcer sets one inline style; only that
+					// exact style is allowed (same hash as kh-api's CSP header,
+					// checked by `bun run check:csp`).
+					'style-src': ['self', 'unsafe-hashes', 'sha256-S8qMpvofolR8Mpjy4kQvEm7m1q8clzU4dfDH0AmvZjo='],
 					'img-src': ['self', 'data:'],
 					'connect-src': ['self'],
 					'object-src': ['none'],

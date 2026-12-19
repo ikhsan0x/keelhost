@@ -1,6 +1,7 @@
 // Fails when the built UI uses an inline style the panel's CSP does not
 // allow. The CSP (crates/kh-api/src/security.rs) allows one inline style by
 // hash: SvelteKit's route announcer. Run after `bun run build`.
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -33,4 +34,17 @@ if (!found.has(allowed)) {
 	console.error('the SvelteKit announcer style in security.rs no longer matches the bundle; update it');
 	process.exit(1);
 }
-console.log(`inline styles: only the SvelteKit announcer (${found.size} distinct)`);
+// The shell also carries a CSP in a <meta> tag, and browsers enforce both
+// policies, so the meta policy has to allow the same style.
+const hash = `'sha256-${createHash('sha256').update(allowed).digest('base64')}'`;
+const shell = readFileSync(join(root, 'build/200.html'), 'utf8');
+const meta = /<meta http-equiv="content-security-policy" content="([^"]+)"/.exec(shell)?.[1];
+if (meta) {
+	const styleSrc = meta.split(';').map((d) => d.trim()).find((d) => d.startsWith('style-src')) ?? '';
+	if (!styleSrc.includes("'unsafe-hashes'") || !styleSrc.includes(hash)) {
+		console.error(`the CSP <meta> in 200.html does not allow the announcer style: ${styleSrc}`);
+		console.error(`add 'unsafe-hashes' and ${hash} to style-src in vite.config.ts`);
+		process.exit(1);
+	}
+}
+console.log(`inline styles: only the SvelteKit announcer (${found.size} distinct); CSP <meta> allows it`);
