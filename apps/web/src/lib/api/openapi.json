@@ -1693,6 +1693,14 @@
             "type": "number",
             "format": "double"
           },
+          "latency_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Mean probe duration for HTTP responses, excluding connection failures and timeouts."
+          },
           "mem_bytes": {
             "type": "integer",
             "format": "int64",

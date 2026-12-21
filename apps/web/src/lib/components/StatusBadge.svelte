@@ -6,16 +6,30 @@
 
 <style>
 	.badge {
-		display: inline-block;
-		padding: 0.15rem 0.6rem;
-		border-radius: 999px;
-		background: #e5e7eb;
-		font-size: 0.85rem;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		background: #edf2ef;
+		color: #52635e;
+		border-radius: 2rem;
+		padding: 4px 10px;
+		font-size: 12px;
+		font-weight: 550;
+		white-space: nowrap;
+	}
+	.badge::before {
+		content: '';
+		background: currentColor;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
 	}
 	.ok {
-		background: #d1fae5;
+		background: #e7f8ed;
+		color: #087450;
 	}
 	.bad {
 		background: #fee2e2;
+		color: #b91c1c;
 	}
 </style>

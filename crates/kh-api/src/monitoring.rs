@@ -113,6 +113,8 @@ pub(crate) struct AppPointView {
     pub cpu_pct: f64,
     pub mem_bytes: u64,
     pub uptime_pct: Option<f64>,
+    /// Mean probe duration for HTTP responses, excluding connection failures and timeouts.
+    pub latency_ms: Option<f64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -245,6 +247,7 @@ pub(crate) async fn app_metrics(
             cpu_pct: p.cpu_pct,
             mem_bytes: p.mem_bytes,
             uptime_pct: p.uptime_pct,
+            latency_ms: p.latency_ms,
         })
         .collect();
     Ok(Json(points))

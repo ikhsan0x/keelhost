@@ -1,40 +1,74 @@
 <script lang="ts">
-	// A small line chart drawn with SVG attributes only, so it works under
-	// the panel's strict CSP (no inline style attributes).
+	import { when } from '#lib/panel.svelte.ts';
 	let {
 		values,
 		label,
-		max = null,
+		max,
+		times,
+		format = (n) => n.toFixed(1),
+		second,
 		height = 48
-	}: { values: (number | null)[]; label: string; max?: number | null; height?: number } = $props();
-
-	const width = 240;
-	const points = $derived.by(() => {
-		const nums = values.filter((v): v is number => v !== null && Number.isFinite(v));
-		if (nums.length < 2) return '';
-		const top = max ?? Math.max(...nums, 1e-9);
-		const step = width / Math.max(values.length - 1, 1);
-		return values
-			.map((v, i) =>
-				v === null ? null : `${(i * step).toFixed(1)},${(height - (Math.min(v, top) / top) * (height - 2) - 1).toFixed(1)}`
-			)
-			.filter(Boolean)
+	}: {
+		values: (number | null)[];
+		label: string;
+		max?: number;
+		times: number[];
+		format?: (n: number) => string;
+		second?: (number | null)[];
+		height?: number;
+	} = $props();
+	const width = 500;
+	const scale = $derived(max ?? Math.max(...values.map((v) => v ?? 0), 1));
+	const x = (i: number) => (width * (times[i]! - times[0]!)) / Math.max(1, times.at(-1)! - times[0]!);
+	const y = (v: number) => height - 3 - (height - 6) * Math.min(1, v / scale);
+	function line(data: (number | null)[]) {
+		return data
+			.map((v, i) => (v == null ? '' : (data[i - 1] == null ? 'M' : 'L') + x(i) + ',' + y(v)))
 			.join(' ');
-	});
+	}
 </script>
 
-<svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={label} class="spark">
-	{#if points}
-		<polyline points={points} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
-	{:else}
-		<text x="4" y={height / 2} font-size="11" fill="currentColor" opacity="0.6">Not enough data yet</text>
+<svg
+	role="img"
+	aria-label={label}
+	viewBox={'0 0 ' + width + ' ' + height}
+	preserveAspectRatio="none"
+	class="w-full"
+	{height}
+>
+	{#if second}
+		{#each [0, 25, 50, 75, 100] as v}
+			<path d={'M0 ' + y(v) + 'h500'} stroke="#dee7e2" stroke-dasharray="4 4" />
+		{/each}
+		<path d={line(second)} stroke="#8666dc" fill="none" stroke-width="2" vector-effect="non-scaling-stroke" />
 	{/if}
+	<path
+		d={line(values)}
+		fill="none"
+		stroke="currentColor"
+		stroke-width="2"
+		vector-effect="non-scaling-stroke"
+	/>
+	{#each values as v, i}
+		{#if v != null}
+			{#if values[i - 1] == null && values[i + 1] == null}<circle
+					cx={x(i)}
+					cy={y(v)}
+					r="3"
+					fill="currentColor"
+				/>{/if}
+			<rect
+				x={x(i) - width / values.length / 2}
+				width={width / values.length}
+				{height}
+				fill="currentColor"
+				class="opacity-0 hover:opacity-20"
+			>
+				<title>
+					{when(times[i])} · {label}
+					{format(v)}{second?.[i] != null ? ' · Memory ' + format(second[i]) : ''}
+				</title>
+			</rect>
+		{/if}
+	{/each}
 </svg>
-
-<style>
-	.spark {
-		width: 100%;
-		height: 3rem;
-		color: #2563eb;
-	}
-</style>

@@ -22,7 +22,11 @@
 	let monthly = $state(6);
 
 	async function load() {
-		const { data } = await api.GET('/api/backups');
+		const { data, error: err } = await api.GET('/api/backups');
+		if (!data) {
+			error = message(err);
+			return;
+		}
 		overview = data ?? null;
 		if (data) {
 			enabled = data.schedule.enabled;
@@ -43,7 +47,10 @@
 		return () => clearInterval(t);
 	});
 
-	async function act(run: () => Promise<{ data?: unknown; error?: unknown; response?: Response }>, ok: string) {
+	async function act(
+		run: () => Promise<{ data?: unknown; error?: unknown; response?: Response }>,
+		ok: string
+	) {
 		const r = await guarded(run);
 		const failed = r.error !== undefined;
 		error = failed ? message(r.error) : '';
@@ -103,54 +110,68 @@
 <svelte:head><title>Backups · Keelhost</title></svelte:head>
 
 <h1>Backups</h1>
-{#if note}<p>{note}</p>{/if}
+{#if note}<p role="status" class="rounded-xl bg-emerald-50 text-brand px-4 py-3">{note}</p>{/if}
 {#if error}<p class="error">{error}</p>{/if}
 
 <p class="muted">
-	Keelhost backs up its own state (apps, settings, users, the audit log and the encrypted secrets) to an S3-compatible
-	bucket with restic, encrypted with your password. App data volumes are not included yet. Restoring is done on the
-	server with <code>keel restore</code>; see the backups runbook.
+	Keelhost backs up its own state (apps, settings, users, the audit log and the encrypted secrets) to an
+	S3-compatible bucket with restic, encrypted with your password. App data volumes are not included yet.
+	Restoring is done on the server with <code>keel restore</code>; see the backups runbook.
 </p>
 
 {#if overview?.target}
-	<h2>Target</h2>
-	<p>
-		<code>{overview.target.endpoint}/{overview.target.bucket}{overview.target.prefix ? `/${overview.target.prefix}` : ''}</code>
-		· key <code>{overview.target.access_key_id}</code>
-		<button onclick={removeTarget}>Remove</button>
-	</p>
-	<p>
-		Last successful backup: {overview.last_success_at ? when(overview.last_success_at) : 'never'}
-		<button onclick={runNow} disabled={overview.running}>{overview.running ? 'Backing up…' : 'Back up now'}</button>
-	</p>
-
-	<h2>Schedule</h2>
-	<form class="card" onsubmit={saveSchedule}>
-		<label><input type="checkbox" bind:checked={enabled} /> Back up once a day</label>
-		<label>Keep daily <input type="number" min="0" max="400" bind:value={daily} /></label>
-		<label>Keep weekly <input type="number" min="0" max="400" bind:value={weekly} /></label>
-		<label>Keep monthly <input type="number" min="0" max="400" bind:value={monthly} /></label>
-		<button type="submit">Save schedule</button>
-	</form>
-
+	<div class="grid md:grid-cols-2 gap-4">
+		<section class="card">
+			<h2>Target</h2>
+			<p>
+				<code>
+					{overview.target.endpoint}/{overview.target.bucket}{overview.target.prefix
+						? `/${overview.target.prefix}`
+						: ''}
+				</code>
+				· key <code>{overview.target.access_key_id}</code>
+				<button onclick={removeTarget}>Remove</button>
+			</p>
+			<p>
+				Last successful backup: {overview.last_success_at ? when(overview.last_success_at) : 'never'}
+				<button class="primary" onclick={runNow} disabled={overview.running}>
+					{overview.running ? 'Backing up…' : 'Back up now'}
+				</button>
+			</p>
+		</section>
+		<section class="card">
+			<h2>Schedule</h2>
+			<form class="card" onsubmit={saveSchedule}>
+				<label><input type="checkbox" bind:checked={enabled} /> Back up once a day</label>
+				<label>Keep daily <input type="number" min="0" max="400" bind:value={daily} /></label>
+				<label>Keep weekly <input type="number" min="0" max="400" bind:value={weekly} /></label>
+				<label>Keep monthly <input type="number" min="0" max="400" bind:value={monthly} /></label>
+				<button type="submit">Save schedule</button>
+			</form>
+		</section>
+	</div>
 	<h2>Recent runs</h2>
-	<table>
-		<thead><tr><th>Started</th><th>Trigger</th><th>Result</th><th>Added</th><th>Snapshot</th></tr></thead>
-		<tbody>
-			{#each overview.runs as r (r.id)}
-				<tr>
-					<td>{when(r.started_at)}</td>
-					<td>{r.trigger}</td>
-					<td class={r.state === 'failed' ? 'error' : ''}>{r.state}{r.error ? `: ${r.error}` : ''}</td>
-					<td>{bytes(r.bytes_added)}</td>
-					<td><code>{r.snapshot_id?.slice(0, 8) ?? ''}</code></td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<div class="sheet">
+		<table class="responsive">
+			<thead><tr><th>Started</th><th>Trigger</th><th>Result</th><th>Added</th><th>Snapshot</th></tr></thead>
+			<tbody>
+				{#each overview.runs as r (r.id)}
+					<tr>
+						<td data-label="Started">{when(r.started_at)}</td>
+						<td data-label="Trigger">{r.trigger}</td>
+						<td data-label="Result" class={r.state === 'failed' ? 'error' : ''}>
+							{r.state}{r.error ? `: ${r.error}` : ''}
+						</td>
+						<td data-label="Added">{bytes(r.bytes_added)}</td>
+						<td data-label="Snapshot"><code>{r.snapshot_id?.slice(0, 8) ?? ''}</code></td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 
 	<h2>Snapshots in the bucket</h2>
-	<button onclick={loadSnapshots}>List snapshots</button>
+	<button class="justify-self-start" onclick={loadSnapshots}>List snapshots</button>
 	{#if snapshots}
 		{#if snapshots.length === 0}<p class="muted">None yet.</p>{/if}
 		<ul>
@@ -161,20 +182,40 @@
 	{/if}
 {/if}
 
-<h2>{overview?.target ? 'Change target' : 'Set up backups'}</h2>
-<p class="muted">
-	Use a bucket only Keelhost writes to, with a prefix per server. On Cloudflare R2 the endpoint is
-	<code>https://&lt;account-id&gt;.r2.cloudflarestorage.com</code> and the region <code>auto</code>. The key is checked
-	with restic before it is saved. Pointing at an existing repository needs its password.
-</p>
-<form class="card" onsubmit={saveTarget}>
-	<label>Endpoint <input bind:value={endpoint} placeholder="https://s3.eu-central-1.amazonaws.com" required /></label>
-	<label>Bucket <input bind:value={bucket} required /></label>
-	<label>Prefix <input bind:value={prefix} placeholder="vps-1" /></label>
-	<label>Region <input bind:value={region} placeholder="auto" /></label>
-	<label>Access key ID <input bind:value={accessKeyId} autocomplete="off" required /></label>
-	<label>Secret access key <input type="password" bind:value={secret} autocomplete="off" required /></label>
-	<label>Repository password <input type="password" bind:value={password} autocomplete="new-password" minlength="16" required /></label>
-	<label>Repeat password <input type="password" bind:value={password2} autocomplete="new-password" minlength="16" required /></label>
-	<button type="submit">Save target</button>
-</form>
+<section class="card max-w-xl">
+	<h2>{overview?.target ? 'Change target' : 'Set up backups'}</h2>
+	<p class="muted">
+		Use a bucket only Keelhost writes to, with a prefix per server. On Cloudflare R2 the endpoint is
+		<code>https://&lt;account-id&gt;.r2.cloudflarestorage.com</code> and the region <code>auto</code>. The key
+		is checked with restic before it is saved. Pointing at an existing repository needs its password.
+	</p>
+	<form class="card" onsubmit={saveTarget}>
+		<label>
+			Endpoint <input bind:value={endpoint} placeholder="https://s3.eu-central-1.amazonaws.com" required />
+		</label>
+		<label>Bucket <input bind:value={bucket} required /></label>
+		<label>Prefix <input bind:value={prefix} placeholder="vps-1" /></label>
+		<label>Region <input bind:value={region} placeholder="auto" /></label>
+		<label>Access key ID <input bind:value={accessKeyId} autocomplete="off" required /></label>
+		<label>Secret access key <input type="password" bind:value={secret} autocomplete="off" required /></label>
+		<label>
+			Repository password <input
+				type="password"
+				bind:value={password}
+				autocomplete="new-password"
+				minlength="16"
+				required
+			/>
+		</label>
+		<label>
+			Repeat password <input
+				type="password"
+				bind:value={password2}
+				autocomplete="new-password"
+				minlength="16"
+				required
+			/>
+		</label>
+		<button type="submit">Save target</button>
+	</form>
+</section>

@@ -1,84 +1,222 @@
-:root {
-	font-family: system-ui, sans-serif;
-	color-scheme: light dark;
-	--line: #d1d5db;
-	--muted: #6b7280;
-	--bad: #b91c1c;
+@import 'tailwindcss';
+@font-face {
+	font-family: 'Inter Variable';
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
 }
-body {
-	margin: 0;
+@theme {
+	--font-sans: 'Inter Variable', system-ui, sans-serif;
+	--color-forest: #102e29;
+	--color-lime-active: #c4f889;
+	--color-brand: #10664f;
+	--color-line: #e2e8e5;
+	--color-muted: #60716b;
+	--color-ink: #172723;
+	--color-canvas: #f6f8f7;
 }
-/* The wrapper in app.html. An inline style there would break the CSP
-   (style-src 'self'), so it lives here. */
-.app-root {
-	display: contents;
+@layer base {
+	:root {
+		--line: var(--color-line);
+		--muted: var(--color-muted);
+		--bad: #b91c1c;
+	}
+	body {
+		@apply bg-canvas text-ink text-sm antialiased;
+	}
+	.app-root {
+		display: contents;
+	}
+	h1 {
+		@apply text-2xl md:text-[29px] font-semibold tracking-tight leading-tight;
+	}
+	h2 {
+		@apply text-base font-semibold tracking-tight;
+	}
+	h3 {
+		@apply font-semibold;
+	}
+	p {
+		@apply leading-relaxed;
+	}
+	a {
+		@apply font-medium text-brand hover:underline underline-offset-4;
+	}
+	:focus-visible {
+		outline: 3px solid #25ac87;
+		outline-offset: 2px;
+	}
+	button,
+	.button {
+		@apply inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-line bg-white px-3.5 py-2.5 text-[13px] font-medium hover:bg-emerald-50 hover:no-underline disabled:opacity-50 disabled:cursor-wait;
+	}
+	button[type='submit'],
+	.primary {
+		@apply bg-brand text-white border-transparent hover:bg-forest;
+	}
+	input:not([type='radio'], [type='checkbox']),
+	select {
+		@apply w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 font-normal;
+	}
+	label,
+	fieldset {
+		@apply grid gap-1.5 min-w-0 text-[13px] font-medium;
+	}
+	label:has(input:is([type='radio'], [type='checkbox'])) {
+		@apply flex items-center gap-2 py-1;
+	}
+	input {
+		@apply accent-brand;
+	}
+	fieldset {
+		@apply rounded-xl border border-line p-3;
+	}
+	legend {
+		@apply px-1;
+	}
+	table {
+		@apply w-full text-left text-[13px];
+	}
+	td,
+	th {
+		@apply px-4 py-3.5 border-b border-line;
+	}
+	th {
+		@apply bg-slate-50 text-xs text-muted font-medium whitespace-nowrap;
+	}
+	tr:last-child td {
+		border: 0;
+	}
+	tbody tr:hover {
+		@apply bg-emerald-50/50;
+	}
+	dialog {
+		@apply m-auto w-[min(94vw,32rem)] max-h-[90dvh] rounded-2xl p-6 text-ink;
+	}
+	dialog::backdrop {
+		background: #071e1966;
+		backdrop-filter: blur(3px);
+	}
+	pre {
+		@apply whitespace-pre-wrap break-all rounded-xl bg-forest text-emerald-100 p-5 overflow-auto max-h-96;
+	}
+	code,
+	p,
+	h1,
+	td,
+	li,
+	strong {
+		overflow-wrap: anywhere;
+	}
+	svg {
+		flex-shrink: 0;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		button,
+		a,
+		input {
+			transition:
+				color 0.16s,
+				background-color 0.16s,
+				border-color 0.16s;
+		}
+	}
 }
-main {
-	max-width: 52rem;
-	margin: 2rem auto;
-	padding: 0 1rem;
+@layer components {
+	.card,
+	.sheet {
+		@apply min-w-0 rounded-2xl bg-white border border-line shadow-xs;
+	}
+	.sheet {
+		@apply overflow-x-auto;
+	}
+	.card {
+		@apply p-4 sm:p-5;
+	}
+	.card > .sheet {
+		@apply shadow-none;
+	}
+	form.card,
+	section.card,
+	.stack {
+		@apply grid gap-4 content-start;
+	}
+	.card form.card,
+	dialog form.card {
+		@apply p-0 border-none shadow-none;
+	}
+	.row {
+		@apply flex items-center justify-between flex-wrap gap-3;
+	}
+	.muted {
+		@apply text-muted text-[13px];
+	}
+	.error {
+		@apply text-red-800;
+	}
+	p.error {
+		@apply bg-red-50 rounded-lg p-3;
+	}
+	.tiles {
+		@apply grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4;
+	}
+	.chip {
+		@apply inline-flex items-center justify-center bg-emerald-50 text-brand size-9 rounded-xl shrink-0;
+	}
+	.tiles > .card:nth-child(2) .chip {
+		@apply bg-violet-50 text-violet-700;
+	}
+	.tiles > .card:nth-child(3) .chip {
+		@apply bg-amber-50 text-amber-700;
+	}
+	.tiles > .card:nth-child(4) .chip {
+		@apply bg-blue-50 text-blue-700;
+	}
+	.range {
+		@apply flex rounded-lg bg-[#edf2ef] p-1;
+	}
+	.range button {
+		@apply text-xs px-2 sm:px-3 py-1 border-0 bg-transparent text-muted;
+	}
+	.range .active {
+		@apply bg-white shadow-sm text-brand;
+	}
+	.plain {
+		@apply p-1 border-none bg-transparent text-brand;
+	}
+	.danger {
+		@apply text-red-700 border-red-200 hover:bg-red-50;
+	}
+	.split {
+		@apply grid gap-4 xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)];
+	}
+	.placeholder {
+		@apply bg-slate-200 rounded-xl h-32 motion-safe:animate-pulse;
+	}
 }
-nav {
-	display: flex;
-	gap: 1rem;
-	align-items: center;
-	padding: 0.75rem 1rem;
-	border-bottom: 1px solid var(--line);
-}
-nav .spacer {
-	flex: 1;
-}
-form.card,
-section.card {
-	display: grid;
-	gap: 0.75rem;
-	max-width: 28rem;
-	padding: 1.25rem;
-	border: 1px solid var(--line);
-	border-radius: 0.5rem;
-	background: Canvas;
-}
-label {
-	display: grid;
-	gap: 0.25rem;
-}
-input,
-button {
-	font: inherit;
-	padding: 0.4rem 0.6rem;
-}
-table {
-	width: 100%;
-	border-collapse: collapse;
-}
-th,
-td {
-	text-align: left;
-	padding: 0.4rem;
-	border-bottom: 1px solid var(--line);
-}
-.error {
-	color: var(--bad);
-}
-.muted {
-	color: var(--muted);
-}
-code {
-	word-break: break-all;
-}
-
-fieldset {
-	border: 1px solid var(--line);
-	border-radius: 4px;
-	padding: 0.5rem 0.75rem;
-}
-
-pre.log {
-	max-height: 24rem;
-	overflow: auto;
-	white-space: pre-wrap;
-	word-break: break-all;
-	padding: 0.75rem;
-	border: 1px solid var(--line);
-	border-radius: 4px;
+@media (max-width: 767px) {
+	.responsive,
+	.responsive tbody,
+	.responsive tr {
+		display: block;
+	}
+	.responsive thead {
+		@apply sr-only;
+	}
+	.responsive tr {
+		@apply p-4 border-b border-line last:border-none;
+	}
+	.responsive td {
+		@apply grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 py-1 px-0 border-none;
+	}
+	.responsive td::before {
+		content: attr(data-label);
+		@apply text-muted text-xs;
+	}
+	.responsive td:empty {
+		display: none;
+	}
+	.responsive td > * {
+		justify-self: start;
+	}
 }

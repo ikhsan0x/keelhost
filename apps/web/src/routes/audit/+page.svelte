@@ -42,9 +42,13 @@
 <svelte:head><title>Audit log · Keelhost</title></svelte:head>
 
 <h1>Audit log</h1>
-<p class="muted">Every sign-in, change and alert is recorded here. Each entry is chained to the one before it, so edits show up.</p>
-<div class="bar">
-	<label>Show
+<p class="muted">
+	Every sign-in, change and alert is recorded here. Each entry is chained to the one before it, so edits show
+	up.
+</p>
+<div class="bar card flex-wrap">
+	<label>
+		Show
 		<select bind:value={action}>
 			{#each FILTERS as f (f.value)}<option value={f.value}>{f.label}</option>{/each}
 		</select>
@@ -54,23 +58,26 @@
 {#if check}<p>{check}</p>{/if}
 {#if error}<p class="error">{error}</p>{/if}
 
-<table>
-	<thead><tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
-	<tbody>
-		{#each events as e (e.seq)}
-			<tr>
-				<td>{e.seq}</td>
-				<td>{when(e.at)}</td>
-				<td>{e.actor}</td>
-				<td><code>{e.action}</code></td>
-				<td>{e.target}</td>
-				<td class="detail">{e.detail}</td>
-			</tr>
-		{/each}
-	</tbody>
-</table>
+{#if !events.length && !error}<p class="muted">No matching events.</p>{/if}
+<div class="sheet">
+	<table class="responsive">
+		<thead><tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+		<tbody>
+			{#each events as e (e.seq)}
+				<tr>
+					<td data-label="#">{e.seq}</td>
+					<td data-label="When">{when(e.at)}</td>
+					<td data-label="Who">{e.actor}</td>
+					<td data-label="Action"><code>{e.action}</code></td>
+					<td data-label="Target">{e.target}</td>
+					<td data-label="Detail" class="detail">{e.detail}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 {#if next}
-	<button class="more" onclick={() => page(next)}>Older entries</button>
+	<button class="more justify-self-start" onclick={() => page(next)}>Older entries</button>
 {/if}
 
 <style>

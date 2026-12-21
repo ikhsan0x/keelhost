@@ -23,9 +23,13 @@
 
 <form class="card" onsubmit={submit}>
 	<h1>Sign in</h1>
+	<p class="muted">Manage your server and applications.</p>
 	<label>Username <input bind:value={username} autocomplete="username" required /></label>
-	<label>Password <input type="password" bind:value={password} autocomplete="current-password" required /></label>
-	<label>Authenticator code or recovery code
+	<label>
+		Password <input type="password" bind:value={password} autocomplete="current-password" required />
+	</label>
+	<label>
+		Authenticator code or recovery code
 		<input bind:value={code} autocomplete="one-time-code" required />
 	</label>
 	{#if error}<p class="error">{error}</p>{/if}

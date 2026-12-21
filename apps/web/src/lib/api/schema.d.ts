@@ -587,6 +587,11 @@ export interface components {
             at: number;
             /** Format: double */
             cpu_pct: number;
+            /**
+             * Format: double
+             * @description Mean probe duration for HTTP responses, excluding connection failures and timeouts.
+             */
+            latency_ms?: number | null;
             /** Format: int64 */
             mem_bytes: number;
             /** Format: double */

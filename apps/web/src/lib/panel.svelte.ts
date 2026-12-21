@@ -29,7 +29,8 @@ class Session {
 	#waiting: ((ok: boolean) => void) | null = null;
 
 	async refresh(): Promise<void> {
-		const { data } = await api.GET('/api/auth/me');
+		const { data, response } = await api.GET('/api/auth/me');
+		if (response.status >= 500) throw new Error(message(null));
 		this.me = data ?? null;
 		this.loaded = true;
 	}
@@ -65,3 +66,22 @@ export async function guarded<T>(
 export function when(unix: number | null | undefined): string {
 	return unix ? new Date(unix * 1000).toLocaleString() : '';
 }
+
+// The shell owns the refresh timer so the dashboard and app share one snapshot.
+export const server = $state<{ overview?: Schemas['Overview']; failed: boolean }>({ failed: false });
+
+api.use({
+	onError() {
+		return Response.json({ message: message(null) }, { status: 503 });
+	},
+	onResponse({ response, schemaPath }) {
+		if (
+			response.status === 401 &&
+			!schemaPath.startsWith('/api/auth/') &&
+			session.me &&
+			!session.stepUpOpen
+		) {
+			session.me = null;
+		}
+	}
+});
