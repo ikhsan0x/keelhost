@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use kh_deploy::LogReader;
 use kh_deploy::backup::Backups;
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
@@ -40,6 +41,8 @@ pub struct Inner {
     pub(crate) config: ApiConfig,
     /// Off-site backups; `None` when the panel runs without them.
     pub(crate) backups: Option<Arc<Backups>>,
+    /// Reads runtime logs through the helper; `None` when there is none.
+    pub(crate) logs: Option<Arc<dyn LogReader>>,
 }
 
 #[derive(Clone)]
@@ -83,6 +86,7 @@ impl AppState {
             jobs,
             config,
             backups: None,
+            logs: None,
         }))
     }
 
@@ -96,6 +100,21 @@ impl AppState {
             }
             Err(shared) => {
                 tracing::error!("backups were added after the state was shared; they stay off");
+                Self(shared)
+            }
+        }
+    }
+
+    /// Adds the runtime log reader. Call right after [`AppState::new`].
+    #[must_use]
+    pub fn with_logs(self, logs: Arc<dyn LogReader>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.logs = Some(logs);
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!("logs were added after the state was shared; they stay off");
                 Self(shared)
             }
         }

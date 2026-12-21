@@ -12,11 +12,13 @@ import {
 const STEP_UP_SECS = 300;
 
 function health(app: App): Schemas['AppHealth'] {
-	if (!live(app)) return { slug: app.slug };
+	if (!live(app)) return { slug: app.slug, stopped: false };
+	if (app.stopped) return { slug: app.slug, stopped: true, state: 'exited' };
 	const point = appPoint(app.slug, app.limits.memory_mib);
 	const isDown = broken.app === app.slug;
 	return {
 		slug: app.slug,
+		stopped: false,
 		state: 'running',
 		up: !isDown,
 		status: isDown ? 502 : 200,

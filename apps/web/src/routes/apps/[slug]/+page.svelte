@@ -5,8 +5,10 @@
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import BuildLogs from '#lib/components/app/BuildLogs.svelte';
+	import Controls from '#lib/components/app/Controls.svelte';
 	import Deployments from '#lib/components/app/Deployments.svelte';
 	import Environment from '#lib/components/app/Environment.svelte';
+	import RuntimeLogs from '#lib/components/app/RuntimeLogs.svelte';
 	import Settings from '#lib/components/app/Settings.svelte';
 	import Storage from '#lib/components/app/Storage.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
@@ -38,7 +40,7 @@
 	const tabs = [
 		{ id: 'overview', name: 'Overview', icon: LayoutGrid },
 		{ id: 'deployments', name: 'Deployments', icon: Rocket },
-		{ id: 'logs', name: 'Build logs', icon: Terminal },
+		{ id: 'logs', name: 'Logs', icon: Terminal },
 		{ id: 'environment', name: 'Environment', icon: Braces },
 		{ id: 'storage', name: 'Storage', icon: HardDrive },
 		{ id: 'settings', name: 'Settings', icon: Settings2 }
@@ -49,6 +51,15 @@
 	const logId = $derived(
 		builds.find((d) => String(d.id) === page.url.searchParams.get('deployment'))?.id ?? builds[0]?.id
 	);
+	/** The Logs tab shows a build when the address names a deployment. */
+	const showBuild = $derived(page.url.searchParams.has('deployment'));
+	const status = $derived.by((): { label: string; ok: boolean | null } => {
+		if (app?.stopped) return { label: 'Stopped', ok: null };
+		// The overview is refreshed less often than the app.
+		if (runtime?.stopped) return { label: 'Starting', ok: null };
+		if (runtime?.up === false) return { label: 'Down', ok: false };
+		return { label: runtime?.state ?? (app?.live ? 'Live' : 'Not deployed'), ok: runtime?.up ?? null };
+	});
 	const ms = (n?: number | null) => (n == null ? '–' : Number(n.toFixed(1)) + ' ms');
 	const percent = (n: number) => pct(n, 1);
 	let range = $state<Range>('24h');
@@ -176,10 +187,7 @@
 			<div class="min-w-0">
 				<div class="row justify-start">
 					<h1>{slug}</h1>
-					<StatusBadge
-						label={runtime?.up === false ? 'Down' : (runtime?.state ?? (app.live ? 'Live' : 'Not deployed'))}
-						ok={runtime?.up ?? null}
-					/>
+					<StatusBadge label={status.label} ok={status.ok} />
 				</div>
 				<div class="flex flex-wrap gap-2 mt-1">
 					{#each app.domains as domain}
@@ -190,10 +198,8 @@
 				</div>
 			</div>
 		</div>
-		<div class="flex gap-2 max-sm:w-full">
-			{#if builds.length}<a href="?tab=logs" class="button max-sm:flex-1">
-					<Terminal size={16} />Build logs
-				</a>{/if}
+		<div class="flex flex-wrap gap-2 max-sm:w-full">
+			<Controls {app} {running} onchange={load} />
 			<button class="primary max-sm:flex-1" disabled={busy || running} onclick={deploy}>
 				<Rocket size={16} />{running ? 'In progress…' : app.live ? 'Redeploy' : 'Deploy'}
 			</button>
@@ -285,7 +291,21 @@
 			<button class="danger" onclick={remove}>Delete app</button>
 		</div>
 	{:else if tab === 'logs'}
-		<BuildLogs {slug} {builds} {logId} onselect={openLog} />
+		{#if builds.length}
+			<nav class="flex gap-2" aria-label="Kind of log">
+				<a class="button" class:primary={!showBuild} aria-current={!showBuild} href="?tab=logs">App output</a>
+				<a
+					class="button"
+					class:primary={showBuild}
+					aria-current={showBuild}
+					href={'?tab=logs&deployment=' + logId}
+				>
+					Build log
+				</a>
+			</nav>
+		{/if}
+		{#if showBuild}<BuildLogs {slug} {builds} {logId} onselect={openLog} />
+		{:else}<RuntimeLogs {slug} live={!!app.live} stopped={app.stopped} />{/if}
 	{:else if tab === 'storage'}
 		<Storage {slug} volume={app.volume} onchange={load} />
 	{:else if tab === 'environment'}

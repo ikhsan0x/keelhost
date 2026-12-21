@@ -92,7 +92,7 @@ pub struct DockerApi {
 }
 
 /// Docker error bodies are `{"message": "..."}`; keep them short.
-fn error_message(body: &[u8]) -> String {
+pub(crate) fn error_message(body: &[u8]) -> String {
     let msg = serde_json::from_slice::<Value>(body)
         .ok()
         .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
@@ -115,7 +115,11 @@ impl DockerApi {
         }
     }
 
-    fn raw(
+    pub(crate) fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    pub(crate) fn raw(
         &self,
         method: &str,
         path: &str,
@@ -148,7 +152,7 @@ impl DockerApi {
     }
 
     /// GET that maps 404 to `None`.
-    fn get_optional(&self, path: &str) -> Result<Option<Value>, DockerError> {
+    pub(crate) fn get_optional(&self, path: &str) -> Result<Option<Value>, DockerError> {
         let resp = self.raw("GET", path, None, self.timeout, http1::MAX_RESPONSE_BYTES)?;
         match resp.status {
             404 => Ok(None),
@@ -532,7 +536,7 @@ fn parse_json(body: &[u8]) -> Result<Value, DockerError> {
 }
 
 /// `Labels` must say the object is ours and belongs to `app`.
-fn check_managed(obj: &Value, app: &AppName, name: &str) -> Result<(), DockerError> {
+pub(crate) fn check_managed(obj: &Value, app: &AppName, name: &str) -> Result<(), DockerError> {
     let labels = obj.get("Labels");
     let label = |k: &str| labels.and_then(|l| l.get(k)).and_then(Value::as_str);
     if label(MANAGED_LABEL) == Some("true") && label(APP_LABEL) == Some(app.as_str()) {

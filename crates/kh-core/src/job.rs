@@ -21,6 +21,17 @@ pub enum JobKind {
     ApplyRoute {
         app: AppSlug,
     },
+    /// Stops the live container and keeps it.
+    Stop {
+        app: AppSlug,
+    },
+    /// Starts the stopped live container again.
+    Start {
+        app: AppSlug,
+    },
+    Restart {
+        app: AppSlug,
+    },
     /// Removes the app's route and containers, then its records.
     RemoveApp {
         app: AppSlug,
@@ -34,6 +45,9 @@ impl JobKind {
             | JobKind::Rollback { app, .. }
             | JobKind::Backup { app }
             | JobKind::ApplyRoute { app }
+            | JobKind::Stop { app }
+            | JobKind::Start { app }
+            | JobKind::Restart { app }
             | JobKind::RemoveApp { app } => app,
         }
     }

@@ -261,3 +261,33 @@ async fn volume_usage_is_stored_and_a_full_volume_alerts() {
         [("volume_full:blog".to_owned(), true)]
     );
 }
+
+#[tokio::test]
+async fn a_stopped_app_raises_no_alert_and_resolves_the_open_one() {
+    let mut s = setup(false);
+    // Nothing listens on port 1.
+    let id = s.store.create_deployment("blog", 1).unwrap();
+    let run = kh_store::apps::Placement {
+        image: "nginx",
+        digest: "sha256:1",
+        container_port: 8080,
+    };
+    s.store.assign_port(id, &run, &(1..=1)).unwrap();
+    s.store.promote_deployment("blog", id, 2).unwrap();
+    for _ in 0..3 {
+        s.monitor.probes_tick().await.unwrap();
+    }
+    s.store.set_app_stopped("blog", true, 3).unwrap();
+    *s.helper.0.lock().unwrap() = vec![wire(0, 0, true)];
+    for _ in 0..4 {
+        s.monitor.probes_tick().await.unwrap();
+        s.monitor.containers_tick().await.unwrap();
+    }
+    assert_eq!(
+        *s.notes.0.lock().unwrap(),
+        [
+            ("app_down:blog".to_owned(), true),
+            ("app_down:blog".to_owned(), false)
+        ]
+    );
+}

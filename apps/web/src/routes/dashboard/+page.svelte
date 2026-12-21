@@ -50,6 +50,7 @@
 	const diskPct = $derived(host ? share(host.disk_used, host.disk_total) : null);
 
 	function health(a: Schemas['AppHealth']): { label: string; ok: boolean | null } {
+		if (a.stopped) return { label: 'stopped', ok: null };
 		if (a.up === false) return { label: a.status ? `down (HTTP ${a.status})` : 'down', ok: false };
 		if (a.state && a.state !== 'running') return { label: a.state, ok: false };
 		if (a.up === true) return { label: 'up', ok: true };
