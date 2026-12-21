@@ -42,9 +42,15 @@ fuzz_target!(|data: &[u8]| {
         Operation::CaddyRemoveRoute(args) | Operation::DockerEnsureNetwork(args) => {
             let _ = invariants::check_app(&args.app);
         }
-        Operation::DockerRemoveAppContainer(args) | Operation::DockerAppStatus(args) => {
+        Operation::DockerRemoveAppContainer(args)
+        | Operation::DockerAppStatus(args)
+        | Operation::DockerStopApp(args)
+        | Operation::DockerStartApp(args) => {
             let _ = invariants::check_app(&args.app);
             let _ = invariants::check_deployment(args.deployment);
+        }
+        Operation::DockerAppLogs(args) => {
+            let _ = invariants::check_read_logs(args);
         }
         Operation::DockerBuildImage(args) => {
             if invariants::check_build(args).is_ok() {

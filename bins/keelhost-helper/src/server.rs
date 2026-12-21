@@ -292,6 +292,33 @@ impl Server {
                     oom_killed,
                 })
             }
+            Operation::DockerStopApp(args) => {
+                check_app_deployment(args)?;
+                let was_running = self
+                    .docker
+                    .stop_app(&args.app, args.deployment)
+                    .map_err(docker_err)?;
+                Ok(OkDetail::ContainerStopped { was_running })
+            }
+            Operation::DockerStartApp(args) => {
+                check_app_deployment(args)?;
+                let was_running = self.docker.start_app(
+                    &args.app,
+                    args.deployment,
+                    || -> Result<_, OpError> {
+                        self.volumes()?.bind_source(&args.app).map_err(volume_err)
+                    },
+                )?;
+                Ok(OkDetail::ContainerStarted { was_running })
+            }
+            Operation::DockerAppLogs(args) => {
+                invariants::check_read_logs(args).map_err(violation)?;
+                let (lines, truncated) = self
+                    .docker
+                    .app_logs(&args.app, args.deployment, args.lines)
+                    .map_err(docker_err)?;
+                Ok(OkDetail::AppLogs { lines, truncated })
+            }
             Operation::DockerStats => {
                 invariants::check_stats();
                 let (containers, truncated) = self.docker.stats().map_err(docker_err)?;
@@ -371,6 +398,12 @@ fn volume_err(e: VolumeError) -> OpError {
         VolumeError::Unsafe(_) | VolumeError::Io(_) => ErrorCode::Internal,
     };
     (code, e.to_string())
+}
+
+impl From<DockerError> for OpError {
+    fn from(e: DockerError) -> Self {
+        docker_err(e)
+    }
 }
 
 fn docker_err(e: DockerError) -> OpError {

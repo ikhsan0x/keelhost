@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use keelhost_tests::{FAKE_DIGEST, Harness, current_uid};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, BuildImage, BuildLimits, ContainerState, ContextPath, EnvName,
-    EnvValue, EnvVar, ErrorCode, ImageDigest, ImageRef, Limits, OkDetail, Operation, Outcome,
-    PullImage, Request, RunApp,
+    EnvValue, EnvVar, ErrorCode, ImageDigest, ImageRef, Limits, LogStream, OkDetail, Operation,
+    Outcome, PullImage, ReadLogs, Request, RunApp,
 };
 use serde_json::json;
 
@@ -145,6 +145,34 @@ fn deploy_cycle_against_fake_docker() {
 }
 
 #[test]
+fn an_app_is_stopped_and_started_against_fake_docker() {
+    let h = Harness::start(None, vec![]);
+    let pinned = ImageRef::parse("nginx:1.27")
+        .unwrap()
+        .pinned_to(&ImageDigest::parse(FAKE_DIGEST).unwrap());
+    ok(
+        &h,
+        Operation::DockerRunApp(run_app("blog", pinned, 8080, 20001)),
+    );
+    let target = AppDeployment {
+        app: AppName::parse("blog").unwrap(),
+        deployment: 1,
+    };
+    for was_running in [true, false] {
+        assert_eq!(
+            ok(&h, Operation::DockerStopApp(target.clone())),
+            OkDetail::ContainerStopped { was_running }
+        );
+    }
+    for was_running in [false, true] {
+        assert_eq!(
+            ok(&h, Operation::DockerStartApp(target.clone())),
+            OkDetail::ContainerStarted { was_running }
+        );
+    }
+}
+
+#[test]
 fn stats_report_running_apps_against_fake_docker() {
     let h = Harness::start(None, vec![]);
     let name = AppName::parse("blog").unwrap();
@@ -241,10 +269,15 @@ fn deploy_cycle_against_real_docker() {
 /// A tiny static HTTP server, so the test image needs no base image.
 const SERVER_C: &str = r#"
 #include <netinet/in.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+static void stop(int sig) { (void)sig; _exit(0); }
 int main(void) {
+    signal(SIGTERM, stop);
     int s = socket(AF_INET, SOCK_STREAM, 0);
     int one = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
@@ -252,6 +285,10 @@ int main(void) {
     a.sin_family = AF_INET;
     a.sin_port = htons(8080);
     if (bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 8)) return 1;
+    const char *greeting = getenv("GREETING");
+    printf("greeting %s\n", greeting ? greeting : "none");
+    fflush(stdout);
+    fprintf(stderr, "listening\n");
     const char *r = "HTTP/1.0 200 OK\r\nContent-Length: 6\r\n\r\nbuilt\n";
     for (;;) {
         int c = accept(s, 0, 0);
@@ -365,10 +402,17 @@ fn build_and_run_against_real_docker() {
     // Removing the container keeps the image, so a rollback can run the
     // same build again as a new deployment (ADR-0015).
     let mut run = run_app(&app, image, 8080, 29872);
+    run.env = vec![EnvVar {
+        name: EnvName::parse("GREETING").unwrap(),
+        value: EnvValue::parse("hello-from-env").unwrap(),
+    }];
     for deployment in [2, 3] {
         run.deployment = deployment;
         ok(&h, Operation::DockerRunApp(run.clone()));
         let line = http_status(29872, Duration::from_secs(20));
+        if deployment == 3 {
+            stop_start_and_logs(&h, &name, deployment);
+        }
         ok(
             &h,
             Operation::DockerRemoveAppContainer(AppDeployment {
@@ -379,6 +423,59 @@ fn build_and_run_against_real_docker() {
         let line = line.expect("built app did not answer on 127.0.0.1:29872");
         assert!(line.contains(" 200 "), "{deployment}: {line}");
     }
+}
+
+/// Against a real container that answers on port 29872, prints its
+/// `GREETING` at start and has `hello-from-env` in it.
+fn stop_start_and_logs(h: &Harness, app: &AppName, deployment: u64) {
+    let target = AppDeployment {
+        app: app.clone(),
+        deployment,
+    };
+    for was_running in [true, false] {
+        assert_eq!(
+            ok(h, Operation::DockerStopApp(target.clone())),
+            OkDetail::ContainerStopped { was_running }
+        );
+    }
+    assert!(matches!(
+        ok(h, Operation::DockerAppStatus(target.clone())),
+        OkDetail::AppStatus {
+            state: ContainerState::Exited,
+            ..
+        }
+    ));
+    for was_running in [false, true] {
+        assert_eq!(
+            ok(h, Operation::DockerStartApp(target.clone())),
+            OkDetail::ContainerStarted { was_running }
+        );
+    }
+    let line = http_status(29872, Duration::from_secs(20)).expect("no answer after a restart");
+    assert!(line.contains(" 200 "), "{line}");
+
+    // Two starts, each with one line on both streams.
+    let OkDetail::AppLogs { lines, truncated } = ok(
+        h,
+        Operation::DockerAppLogs(ReadLogs {
+            app: app.clone(),
+            deployment,
+            lines: 100,
+        }),
+    ) else {
+        panic!("expected AppLogs");
+    };
+    assert!(!truncated);
+    let on = |stream| {
+        lines
+            .iter()
+            .filter(|l| l.stream == stream)
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on(LogStream::Stdout), ["greeting [GREETING]"; 2]);
+    assert_eq!(on(LogStream::Stderr), ["listening"; 2]);
+    assert!(lines.iter().all(|l| l.at.ends_with('Z')), "{lines:?}");
 }
 
 /// Packs `files` the way the panel does after a clone, builds the context
@@ -754,6 +851,12 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
         app: name.clone(),
         deployment: 1,
     };
+    // A start accepts the app's own volume, and the app runs on it again.
+    ok(&h, Operation::DockerStopApp(target.clone()));
+    std::fs::remove_file(data.join("done")).unwrap();
+    let started = h.call(&Request::new(1, Operation::DockerStartApp(target.clone())));
+    let ran_again = wait_for(&data.join("done"), Duration::from_secs(60));
+
     ok(&h, Operation::DockerRemoveAppContainer(target));
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     unit.join().unwrap();
@@ -763,6 +866,12 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
         .unwrap();
 
     assert!(finished, "the probe did not finish");
+    let started = started.unwrap().outcome;
+    assert!(
+        matches!(started, Outcome::Ok(OkDetail::ContainerStarted { .. })),
+        "{started:?}"
+    );
+    assert!(ran_again, "the app did not run on its volume after a start");
     assert_eq!(hello, "kept\n");
     // The quota: writing 100 MiB stops with ENOSPC (28) at 64 MiB or less.
     let mut parts = fill.split_whitespace();

@@ -250,6 +250,8 @@ pub(crate) struct AppView {
     pub(crate) domains: Vec<String>,
     pub(crate) limits: Limits,
     pub(crate) volume: Option<VolumeView>,
+    /// The owner stopped the app; it stays down until started or deployed.
+    pub(crate) stopped: bool,
     pub(crate) live: Option<DeploymentView>,
 }
 
@@ -304,6 +306,7 @@ pub(crate) fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
             pids: row.limits.pids,
         },
         volume,
+        stopped: row.stopped,
         live,
     })
 }

@@ -75,6 +75,8 @@ pub(crate) struct HostNow {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct AppHealth {
     pub slug: String,
+    /// The owner stopped the app, so it is not checked.
+    pub stopped: bool,
     /// Container state from the last sample, if a container exists.
     pub state: Option<String>,
     pub cpu_pct: Option<f64>,
@@ -171,10 +173,13 @@ pub(crate) async fn overview(
         .store
         .app_slugs()?
         .into_iter()
-        .map(|slug| {
+        .map(|slug| -> ApiResult<AppHealth> {
+            let stopped = state.store.app(&slug)?.is_some_and(|a| a.stopped);
             let c = containers.get(&slug);
-            let p = probes.get(&slug);
-            AppHealth {
+            // The last check of a stopped app is from before it stopped.
+            let p = probes.get(&slug).filter(|_| !stopped);
+            Ok(AppHealth {
+                stopped,
                 state: c.map(|c| c.state.clone()),
                 cpu_pct: c.map(|c| c.cpu_pct),
                 mem_bytes: c.map(|c| c.mem_bytes),
@@ -184,9 +189,9 @@ pub(crate) async fn overview(
                 status: p.and_then(|p| p.status),
                 latency_ms: p.map(|p| p.latency_ms),
                 slug,
-            }
+            })
         })
-        .collect();
+        .collect::<ApiResult<_>>()?;
     let open_alerts = state
         .store
         .alerts(true, 100)?

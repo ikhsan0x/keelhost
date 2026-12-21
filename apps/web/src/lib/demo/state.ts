@@ -12,6 +12,7 @@ export type Handler = (c: Context) => Response;
 
 const QUEUED_SECS = 2;
 const DEPLOY_SECS = 8;
+const CONTROL_SECS = 4;
 const BACKUP_SECS = 5;
 
 export const state: DemoState = initialState();
@@ -41,6 +42,7 @@ export function enqueue(kind: string, app: string): Schemas['JobView'] {
 	return job;
 }
 
+const isControl = (job: Schemas['JobView']) => ['stop', 'start', 'restart'].includes(job.kind);
 const isDeploy = (job: Schemas['JobView']) => job.kind === 'deploy' || job.kind === 'rollback';
 
 /** Moves background work forward by the clock; runs before every answer. */
@@ -53,9 +55,10 @@ export function advance(): void {
 			Object.assign(job, { state: 'running', attempts: 1, updated_at: t });
 			if (isDeploy(job) && deployment) deployment.state = 'starting';
 		}
-		if (job.state === 'running' && age >= DEPLOY_SECS) {
+		if (job.state === 'running' && age >= (isControl(job) ? CONTROL_SECS : DEPLOY_SECS)) {
 			Object.assign(job, { state: 'succeeded', updated_at: t });
 			if (isDeploy(job)) finishDeploy(job.app!, t);
+			if (isControl(job)) finishControl(job, t);
 		}
 	}
 	const run = state.backups.runs[0];
@@ -69,6 +72,23 @@ export function advance(): void {
 		});
 		state.backups.last_success_at = t;
 		record('backup.succeeded', 'backups', run.snapshot_id!.slice(0, 8), 'system');
+	}
+}
+
+function resolveAlerts(slug: string, t: number): void {
+	const open = state.alerts.filter((a) => a.subject === slug && a.kind === 'app_down' && !a.resolved_at);
+	for (const alert of open) alert.resolved_at = t;
+	if (open.length) record('alert.resolve', slug, 'app_down', 'system');
+}
+
+function finishControl(job: Schemas['JobView'], t: number): void {
+	const app = findApp(job.app ?? '');
+	if (!app) return;
+	app.stopped = job.kind === 'stop';
+	// Nobody checks an app that is meant to be down.
+	if (app.stopped) resolveAlerts(app.slug, t);
+	else if (broken.app === app.slug) {
+		Object.assign(job, { state: 'failed', last_error: 'the app did not answer on its port: HTTP 502' });
 	}
 }
 
@@ -88,12 +108,10 @@ function finishDeploy(slug: string, t: number): void {
 		image_digest: image_digest ?? finished.image_digest
 	};
 	if (app.volume) app.volume = { ...app.volume, mounted: true, used_bytes: app.volume.used_bytes ?? 4 * MIB };
+	app.stopped = false;
 	if (broken.app !== slug) return;
 	broken.app = null;
-	for (const alert of state.alerts) {
-		if (alert.subject === slug && !alert.resolved_at) alert.resolved_at = t;
-	}
-	record('alert.resolve', slug, 'app_down', 'system');
+	resolveAlerts(slug, t);
 }
 
 export const live = (app: App) => app.deployments.find((d) => d.state === 'live') ?? null;

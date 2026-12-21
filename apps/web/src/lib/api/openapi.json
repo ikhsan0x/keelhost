@@ -611,6 +611,265 @@
         }
       }
     },
+    "/api/apps/{slug}/logs": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "runtime_logs",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "description": "How many of the newest lines, 1 to 500. Default 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeLogs"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing is deployed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The helper or Docker did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/restart": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "restart_app",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued; the same container, so changed settings need a deploy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing is deployed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/start": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "start_app",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing is deployed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/stop": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "stop_app",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued; the app stays down until it is started or deployed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing is deployed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{slug}/volume": {
       "put": {
         "tags": [
@@ -1824,7 +2083,8 @@
       "AppHealth": {
         "type": "object",
         "required": [
-          "slug"
+          "slug",
+          "stopped"
         ],
         "properties": {
           "cpu_pct": {
@@ -1884,6 +2144,10 @@
             "format": "int32",
             "minimum": 0
           },
+          "stopped": {
+            "type": "boolean",
+            "description": "The owner stopped the app, so it is not checked."
+          },
           "up": {
             "type": [
               "boolean",
@@ -1938,7 +2202,8 @@
           "source",
           "internal_port",
           "domains",
-          "limits"
+          "limits",
+          "stopped"
         ],
         "properties": {
           "domains": {
@@ -1970,6 +2235,10 @@
           },
           "source": {
             "$ref": "#/components/schemas/SourceBody"
+          },
+          "stopped": {
+            "type": "boolean",
+            "description": "The owner stopped the app; it stays down until started or deployed."
           },
           "volume": {
             "oneOf": [
@@ -2484,6 +2753,28 @@
         },
         "additionalProperties": false
       },
+      "LogLineView": {
+        "type": "object",
+        "required": [
+          "at",
+          "stderr",
+          "text"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "RFC 3339 time; empty if the server has none for this line."
+          },
+          "stderr": {
+            "type": "boolean",
+            "description": "True for standard error."
+          },
+          "text": {
+            "type": "string",
+            "description": "Values of the app's environment appear as `[NAME]`."
+          }
+        }
+      },
       "Login": {
         "type": "object",
         "required": [
@@ -2629,6 +2920,31 @@
           "trigger": {
             "type": "string",
             "description": "`manual` or `schedule`."
+          }
+        }
+      },
+      "RuntimeLogs": {
+        "type": "object",
+        "required": [
+          "deployment",
+          "lines",
+          "truncated"
+        ],
+        "properties": {
+          "deployment": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogLineView"
+            },
+            "description": "Oldest first."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when some of the requested lines did not fit one answer."
           }
         }
       },

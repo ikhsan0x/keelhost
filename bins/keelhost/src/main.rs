@@ -154,7 +154,7 @@ async fn main() -> anyhow::Result<()> {
     let monitor = Monitor::new(
         store.clone(),
         metrics.clone(),
-        helper,
+        helper.clone(),
         Arc::new(WebhookNotifier {
             store: store.clone(),
             key: key.clone(),
@@ -180,7 +180,8 @@ async fn main() -> anyhow::Result<()> {
         .recover()
         .context("cleaning up after an interrupted backup")?;
     let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config)
-        .with_backups(backups.clone());
+        .with_backups(backups.clone())
+        .with_logs(helper);
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut monitor_stop = stop_rx.clone();

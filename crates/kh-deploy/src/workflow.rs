@@ -21,6 +21,7 @@ use kh_store::{Store, StoreError};
 use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
 
+mod lifecycle;
 mod rollback;
 
 /// Setting keys the workflow reads.
@@ -515,6 +516,9 @@ impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
             JobKind::RemoveApp { app } => self.remove_app(app).await,
             JobKind::ApplyRoute { app } => self.reroute(app).await,
             JobKind::Rollback { app, to } => self.roll_back(app, *to).await,
+            JobKind::Stop { app } => self.stop(app).await,
+            JobKind::Start { app } => self.start(app).await,
+            JobKind::Restart { app } => self.restart(app).await,
             JobKind::Backup { .. } => Err(Failure::permanent(
                 "this job kind is not supported in this version",
             )),

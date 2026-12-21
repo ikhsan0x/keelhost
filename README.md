@@ -50,7 +50,8 @@ Working now (alpha):
 - **Deploy apps** from a public container image, from a public Git
   repository with a Dockerfile, or as a static site from Git. Each app gets
   its own Docker network, memory and CPU limits, a health check before
-  traffic switches, and build logs for Git builds.
+  traffic switches, and build logs for Git builds. Runtime logs, stop, start
+  and restart from the app page.
 - **HTTPS** through Caddy. With a Cloudflare API token, deploys also create
   the DNS records for each domain.
 - **Volumes**: one persistent directory per app, with a fixed size limit.
@@ -226,7 +227,9 @@ the certificate. Check it:
 curl -sI https://app.example.com
 ```
 
-Environment variables, deployments and build logs are on the app page.
+Environment variables, deployments and logs are on the app page. Values of
+environment variables are hidden in the app's output, but secrets the app
+prints in another form are not.
 The **Settings** tab changes the source, port, limits and domains. New domains
 apply right away, the rest on the next deploy. **Roll back** in Deployments
 runs an earlier version again.

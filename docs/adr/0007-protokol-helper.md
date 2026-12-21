@@ -136,3 +136,13 @@ Other changes in v4:
 - The helper serves each connection on its own thread (at most 8). Builds
   hold a build lock; every other operation holds the operations lock, so a
   build does not block them.
+
+## Update: protocol v6 (runtime logs, stop and start)
+
+A v5 peer gets `unsupported_version`. See ADR-0016 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `docker.app_logs` | `app`, `deployment`, `lines` (1 to 500) | Checks the container's labels, reads its newest log entries (10 MiB cap), removes control characters, replaces the container's own environment values with `[NAME]` and returns at most 48 KiB of lines. |
+| `docker.stop_app` | `app`, `deployment` | Checks the labels, then stops the container with 10 seconds of grace. Stopping a stopped container succeeds (`was_running: false`). |
+| `docker.start_app` | `app`, `deployment` | Checks the labels and that any bind mount is the app's own mounted volume, then starts the existing container. It creates and changes nothing else. |
