@@ -16,7 +16,8 @@ built to stay small on a 1 GB server.
 > release builds yet; you build the bundle yourself. If you try it, use a
 > fresh, disposable VPS, and please report what happened.
 
-[Browse all nine pages on desktop and mobile](screenshots/README.md)
+**[Try the live demo](https://ikhsan0x.github.io/keelhost/dashboard)** (sample data, runs only in
+your browser) or [browse all eleven pages on desktop and mobile](screenshots/README.md).
 
 [![Keelhost dashboard showing server usage, recent activity and application health](screenshots/dashboard.png)](screenshots/README.md)
 
