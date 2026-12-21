@@ -1,11 +1,16 @@
 <script lang="ts">
-	import { api, guarded, message, type Schemas } from '#lib/panel.svelte.ts';
+	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import { confirmAction } from '#lib/confirm.svelte.ts';
+	import { api, message, session, type Schemas } from '#lib/panel.svelte.ts';
+	import { perform } from '#lib/perform.ts';
 
+	/** At or below this many recovery codes the account card warns. */
+	const LOW_CODES = 2;
 	let settings = $state<Schemas['Settings'] | null>(null);
 	let v4 = $state('');
 	let v6 = $state('');
 	let token = $state('');
-	let note = $state('');
+	let busy = $state(false);
 	let error = $state('');
 
 	async function load() {
@@ -14,7 +19,8 @@
 			error = message(err);
 			return;
 		}
-		settings = data ?? null;
+		error = '';
+		settings = data;
 		v4 = data?.public_ipv4 ?? '';
 		v6 = data?.public_ipv6 ?? '';
 	}
@@ -23,16 +29,12 @@
 		void load();
 	});
 
-	async function act(
-		run: () => Promise<{ data?: unknown; error?: unknown; response?: Response }>,
-		ok: string
-	) {
-		const r = await guarded(run);
-		const failed = r.error !== undefined;
-		error = failed ? message(r.error) : '';
-		note = failed ? '' : ok;
-		await load();
-		return !failed;
+	async function act(run: Parameters<typeof perform>[0], done: string) {
+		busy = true;
+		const ok = (await perform(run, done)) !== null;
+		if (ok) await load();
+		busy = false;
+		return ok;
 	}
 
 	async function saveAddresses(e: SubmitEvent) {
@@ -68,10 +70,24 @@
 	}
 
 	async function removeWebhook() {
+		const ok = await confirmAction({
+			title: 'Remove the alert webhook?',
+			body: 'Alerts still show in the panel, but nothing is sent to Slack, Discord or your endpoint anymore.',
+			action: 'Remove webhook',
+			danger: true
+		});
+		if (!ok) return;
 		await act(() => api.DELETE('/api/settings/alerts/webhook'), 'Alert webhook removed.');
 	}
 
 	async function removeToken() {
+		const ok = await confirmAction({
+			title: 'Remove the Cloudflare token?',
+			body: 'Deploys stop updating DNS records. Existing records stay as they are.',
+			action: 'Remove token',
+			danger: true
+		});
+		if (!ok) return;
 		await act(() => api.DELETE('/api/settings/cloudflare'), 'Cloudflare token removed.');
 	}
 </script>
@@ -79,8 +95,7 @@
 <svelte:head><title>Settings · Keelhost</title></svelte:head>
 
 <h1>Settings</h1>
-{#if note}<p role="status" class="rounded-xl bg-emerald-50 text-brand px-4 py-3">{note}</p>{/if}
-{#if error}<p class="error">{error}</p>{/if}
+{#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <div class="grid xl:grid-cols-2 gap-4 items-start">
 	<section class="card">
@@ -92,13 +107,13 @@
 		<form class="card" onsubmit={saveAddresses}>
 			<label>Public IPv4 <input bind:value={v4} placeholder="203.0.113.10" /></label>
 			<label>Public IPv6 <input bind:value={v6} placeholder="2001:db8::10" /></label>
-			<button type="submit">Save</button>
+			<button type="submit" disabled={busy}>Save</button>
 		</form>
 	</section>
 	<section class="card">
 		<h2>Cloudflare</h2>
 		{#if settings?.cloudflare_configured}
-			<p>A token is stored (encrypted). <button onclick={removeToken}>Remove</button></p>
+			<p>A token is stored (encrypted). <button class="danger" onclick={removeToken} disabled={busy}>Remove</button></p>
 		{/if}
 		<p class="muted">
 			Create an API token with Zone · DNS · Edit for your zones only. It is checked with Cloudflare before it
@@ -106,15 +121,15 @@
 		</p>
 		<form class="card" onsubmit={saveToken}>
 			<label>API token <input type="password" bind:value={token} autocomplete="off" required /></label>
-			<button type="submit">{settings?.cloudflare_configured ? 'Replace token' : 'Save token'}</button>
+			<button type="submit" disabled={busy}>{settings?.cloudflare_configured ? 'Replace token' : 'Save token'}</button>
 		</form>
 	</section>
 	<section class="card">
 		<h2>Alert webhook</h2>
 		{#if settings?.alerts_webhook_configured}
 			<p>
-				A webhook is stored (encrypted). <button onclick={testWebhook}>Send a test</button>
-				<button onclick={removeWebhook}>Remove</button>
+				A webhook is stored (encrypted). <button onclick={testWebhook} disabled={busy}>Send a test</button>
+				<button class="danger" onclick={removeWebhook} disabled={busy}>Remove</button>
 			</p>
 		{/if}
 		<p class="muted">
@@ -131,9 +146,27 @@
 					required
 				/>
 			</label>
-			<button type="submit">
+			<button type="submit" disabled={busy}>
 				{settings?.alerts_webhook_configured ? 'Replace webhook' : 'Save webhook'}
 			</button>
 		</form>
 	</section>
+	{#if session.me}
+		<section class="card">
+			<h2>Account</h2>
+			<div class="row text-[13px]"><span class="text-muted">Username</span><strong>{session.me.username}</strong></div>
+			<div class="row text-[13px]">
+				<span class="text-muted">Recovery codes left</span>
+				<StatusBadge
+					label={String(session.me.recovery_codes_left)}
+					ok={session.me.recovery_codes_left > LOW_CODES}
+				/>
+			</div>
+			<p class="muted">
+				{session.me.recovery_codes_left > LOW_CODES
+					? 'Each code signs you in once if you lose your authenticator.'
+					: 'You are almost out of recovery codes. Without one, losing your authenticator locks you out.'}
+			</p>
+		</section>
+	{/if}
 </div>

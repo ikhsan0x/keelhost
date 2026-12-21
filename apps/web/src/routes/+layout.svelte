@@ -1,37 +1,48 @@
 <script lang="ts">
 	import { goto, afterNavigate } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 	import Layers from '@lucide/svelte/icons/layers';
 	import Bell from '@lucide/svelte/icons/bell';
 	import History from '@lucide/svelte/icons/history';
 	import Database from '@lucide/svelte/icons/database';
+	import HardDrive from '@lucide/svelte/icons/hard-drive';
+	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Menu from '@lucide/svelte/icons/menu';
 	import Server from '@lucide/svelte/icons/server';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import X from '@lucide/svelte/icons/x';
 	import StepUpDialog from '#lib/components/StepUpDialog.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import DemoBanner from '#lib/demo/DemoBanner.svelte';
+	import Toaster from '#lib/components/Toaster.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import Brand from '#lib/components/Brand.svelte';
 	import { api, session, server } from '#lib/panel.svelte.ts';
+	import { toasts } from '#lib/toast.svelte.ts';
 	import '../app.css';
 	let { children } = $props();
 	const links = [
-		{ href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-		{ href: '/', label: 'Apps', icon: Layers },
-		{ href: '/alerts', label: 'Alerts', icon: Bell },
-		{ href: '/audit', label: 'Audit log', icon: History },
-		{ href: '/backups', label: 'Backups', icon: Database },
-		{ href: '/settings', label: 'Settings', icon: Settings }
-	];
+		{ route: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+		{ route: '/', label: 'Apps', icon: Layers },
+		{ route: '/volumes', label: 'Volumes', icon: HardDrive },
+		{ route: '/jobs', label: 'Jobs', icon: ListChecks },
+		{ route: '/alerts', label: 'Alerts', icon: Bell },
+		{ route: '/audit', label: 'Audit log', icon: History },
+		{ route: '/backups', label: 'Backups', icon: Database, group: 'System' },
+		{ route: '/settings', label: 'Settings', icon: Settings }
+	] as const;
+	const demo = import.meta.env.MODE === 'demo';
 	const current = $derived(
-		links.find((l) => l.href === page.url.pathname || (l.href === '/' && page.params.slug))
+		links.find((l) => l.route === page.route.id || (l.route === '/' && page.params.slug))
 	);
-	const open = $derived(['/setup', '/login'].includes(page.url.pathname));
+	// Route ids do not change with the base path the panel is served under.
+	const signedOutPage = (id: string | null) => id === '/setup' || id === '/login';
+	const open = $derived(signedOutPage(page.route.id));
 	let drawer = $state<HTMLDialogElement>();
 	let offline = $state(false);
-	let logoutFailed = $state(false);
 	let retry = $state(0);
 	let host = $state('');
 	afterNavigate(() => {
@@ -40,19 +51,19 @@
 	});
 	$effect(() => {
 		void retry;
-		const path = page.url.pathname;
+		const path = page.route.id;
 		let cancelled = false;
 		async function check() {
 			offline = false;
 			try {
 				if (!session.loaded) await session.refresh();
-				if (cancelled || session.me || ['/login', '/setup'].includes(path)) return;
+				if (cancelled || session.me || signedOutPage(path)) return;
 				const { data } = await api.GET('/api/setup');
 				if (!data) {
 					offline = true;
 					return;
 				}
-				if (!cancelled && !session.me) await goto(data?.needed ? '/setup' : '/login');
+				if (!cancelled && !session.me) await goto(resolve(data.needed ? '/setup' : '/login'));
 			} catch {
 				offline = true;
 			}
@@ -92,13 +103,12 @@
 	async function logout() {
 		const { response } = await api.POST('/api/auth/logout');
 		if (!response.ok && response.status !== 401) {
-			logoutFailed = true;
+			toasts.error('Sign out failed. Check your connection and try again.');
 			drawer?.close();
 			return;
 		}
-		logoutFailed = false;
 		session.me = null;
-		await goto('/login');
+		await goto(resolve('/login'));
 	}
 </script>
 
@@ -115,19 +125,19 @@
 		</div>
 		<nav aria-label="Main">
 			{#each links as link, i}
-				{#if i === 0 || i === 4}<h2
+				{#if i === 0 || 'group' in link}<h2
 						class="text-[10px] tracking-[.15em] text-[#a2bdb5] uppercase mb-2 px-3"
-						class:mt-8={i === 4}
+						class:mt-8={i > 0}
 					>
-						{i === 0 ? 'Workspace' : 'System'}
+						{'group' in link ? link.group : 'Workspace'}
 					</h2>{/if}
 				<a
-					href={link.href}
+					href={resolve(link.route)}
 					aria-current={current === link ? 'page' : undefined}
 					class="flex items-center gap-3 px-3.5 py-3 rounded-lg mb-1 text-[#c1d4cf] hover:bg-white/10 hover:no-underline aria-[current=page]:bg-lime-active aria-[current=page]:text-forest aria-[current=page]:font-semibold"
 				>
 					<link.icon size={18} />{link.label}
-					{#if link.href === '/alerts' && server.overview?.open_alerts.length}<span
+					{#if link.route === '/alerts' && server.overview?.open_alerts.length}<span
 							class="ml-auto rounded-md bg-black/20 px-2 text-xs"
 						>
 							{server.overview.open_alerts.length}
@@ -152,6 +162,7 @@
 		</div>
 	</div>
 {/snippet}
+{#if demo}<DemoBanner />{/if}
 {#if offline}
 	<div class="card m-8">Panel unavailable. <button onclick={() => retry++}>Retry</button></div>
 {:else if session.loaded && open}
@@ -174,7 +185,7 @@
 				<Menu size={20} />
 			</button>
 			<Server size={17} /><span class="truncate max-w-40">{host}</span><span class="text-muted">/</span>
-			{#if current}<a href={current.href}>{current.label}</a>{/if}
+			{#if current}<a href={resolve(current.route)}>{current.label}</a>{/if}
 			{#if page.params.slug}<span class="truncate">/　{page.params.slug}</span>{/if}
 			<span class="ml-auto hidden sm:inline">
 				<StatusBadge
@@ -182,12 +193,10 @@
 					label={server.failed ? 'Connection lost' : server.overview ? 'Server online' : 'Connecting'}
 				/>
 			</span>
-			<a class="max-sm:ml-auto" aria-label="Alerts" href="/alerts"><Bell size={18} /></a>
+			<a class="max-sm:ml-auto" aria-label="Alerts" href={resolve('/alerts')}><Bell size={18} /></a>
 		</header>
 		<main class="max-w-[1450px] mx-auto px-4 md:px-[3.3%] py-6 md:py-8 stack">
-			{#if logoutFailed}<p class="error" role="alert">
-					Sign out failed. Check your connection and try again.
-				</p>{/if}{#if server.failed}<p role="alert" class="error">
+			{#if server.failed}<p role="alert" class="error">
 					Server metrics unavailable. Retrying…
 				</p>{/if}
 			{@render children()}
@@ -195,3 +204,5 @@
 	</div>
 {:else}<div class="placeholder m-8" role="status">Loading…</div>{/if}
 <StepUpDialog />
+<ConfirmDialog />
+<Toaster />
