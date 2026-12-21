@@ -28,6 +28,9 @@ export function share(used: number, total: number): number | null {
 export const RANGES = ['1h', '6h', '24h', '7d'] as const;
 export type Range = (typeof RANGES)[number];
 
+/** A version that was live and then replaced is stored as rolled_back. */
+export const deploymentState = (state: string) => (state === 'rolled_back' ? 'replaced' : state);
+
 export function duration(d: { created_at: number; finished_at?: number | null }): string {
 	return d.finished_at == null ? '–' : `${d.finished_at - d.created_at}s`;
 }
