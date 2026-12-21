@@ -9,6 +9,7 @@
 
 pub mod backup;
 mod dns;
+mod files;
 mod helper;
 mod logs;
 pub mod monitor;
@@ -18,6 +19,7 @@ pub mod source;
 mod workflow;
 
 pub use dns::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, CloudflareDns, Dns, DnsError, NoDns};
+pub use files::{FileAccess, FileOp, FileResult};
 pub use helper::{Helper, HelperClient, HelperError};
 pub use logs::{LogReader, LogTail};
 pub use monitor::{Monitor, MonitorConfig, Notifier, WEBHOOK_NAME, WEBHOOK_SCOPE, WebhookNotifier};

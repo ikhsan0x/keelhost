@@ -19,6 +19,9 @@ use tower::ServiceExt;
 use wiremock::matchers::{bearer_token, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "api/files.rs"]
+mod files;
+
 const HOST: &str = "panel.example.com";
 const ORIGIN: &str = "https://panel.example.com";
 const START: i64 = 1_800_000_000;
@@ -32,6 +35,7 @@ struct Harness {
     jobs: Arc<Notify>,
     cookie: Option<String>,
     totp: Option<TotpSecret>,
+    volume: Arc<files::FakeVolume>,
     /// Holds the backup staging directory while backups are on.
     _staging: Option<tempfile::TempDir>,
 }
@@ -102,6 +106,8 @@ impl Harness {
             config,
         );
         state = state.with_logs(Arc::new(LogHelper));
+        let volume = files::FakeVolume::new();
+        state = state.with_files(volume.clone(), volume.uploads()).unwrap();
         let mut staging = None;
         if let Some(runner) = runner {
             let dir = tempfile::tempdir().unwrap();
@@ -123,6 +129,7 @@ impl Harness {
             jobs,
             cookie: None,
             totp: None,
+            volume,
             _staging: staging,
         }
     }
@@ -556,6 +563,11 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/volume",
         "/api/apps/{slug}/domains",
         "/api/apps/{slug}/logs",
+        "/api/apps/{slug}/files",
+        "/api/apps/{slug}/files/content",
+        "/api/apps/{slug}/files/text",
+        "/api/apps/{slug}/files/folder",
+        "/api/apps/{slug}/files/rename",
         "/api/apps/{slug}/stop",
         "/api/apps/{slug}/start",
         "/api/apps/{slug}/restart",

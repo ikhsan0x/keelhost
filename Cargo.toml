@@ -64,6 +64,7 @@ anyhow = "1.0.105"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
 data-encoding = "2.11.1"
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 getrandom = { version = "0.4.4", features = ["std"] }
 hex = "0.4.3"
 hmac = "0.13.0"

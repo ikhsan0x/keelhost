@@ -6,8 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use keelhost_helper::volume::{VolumeConfig, VolumeOwner};
-use keelhost_tests::{FAKE_BUILD_ID, Harness, current_gid, current_uid, decode};
+use keelhost_tests::{FAKE_BUILD_ID, Harness, VolumeEnv, current_uid, decode};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
     EnvName, EnvValue, EnvVar, ErrorCode, Hostname, ImageRef, Limits, MountPath, OkDetail,
@@ -142,7 +141,7 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":6,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":7,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
@@ -161,20 +160,20 @@ fn malformed_and_foreign_requests_are_rejected() {
         // docker.stats takes no arguments: no filter, no container name.
         (
             frame(
-                r#"{"version":6,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
+                r#"{"version":7,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":6,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+                r#"{"version":7,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":6,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
+                r#"{"version":7,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -182,19 +181,19 @@ fn malformed_and_foreign_requests_are_rejected() {
         // number and a Dockerfile path inside the context.
         (
             frame(
-                r#"{"version":6,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
+                r#"{"version":7,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":6,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
+                r#"{"version":7,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":6,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
+                r#"{"version":7,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -578,67 +577,6 @@ fn a_running_build_does_not_hold_up_other_operations() {
 // The helper never mounts anything itself; `keelhost-volumes.service`
 // does. These tests point the helper at a fake mount table and a fake
 // /sys/block so "mounted" can be simulated without root.
-
-struct VolumeEnv {
-    h: Harness,
-    dir: std::path::PathBuf,
-    root: std::path::PathBuf,
-}
-
-impl VolumeEnv {
-    fn start() -> Self {
-        let mut paths = None;
-        let h = Harness::start_with(None, vec![], |c| {
-            use std::os::unix::fs::PermissionsExt;
-            let root = c.build_dir.parent().unwrap().to_path_buf();
-            let dir = root.join("volumes");
-            std::fs::create_dir(&dir).unwrap();
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
-            std::fs::write(root.join("mountinfo"), "").unwrap();
-            std::fs::create_dir(root.join("block")).unwrap();
-            let mut v = VolumeConfig::new(dir.clone());
-            v.dir_owner = current_uid();
-            v.owner = VolumeOwner::Fixed {
-                uid: current_uid(),
-                gid: current_gid(),
-            };
-            v.mount_timeout = Duration::from_millis(300);
-            v.min_free_bytes = 0;
-            v.mountinfo = root.join("mountinfo");
-            v.sys_block = root.join("block");
-            c.volumes = Some(v);
-            paths = Some((dir, root));
-        });
-        let (dir, root) = paths.unwrap();
-        VolumeEnv { h, dir, root }
-    }
-
-    fn image(&self, app: &str) -> std::path::PathBuf {
-        self.dir.join("images").join(format!("{app}.img"))
-    }
-
-    /// Pretends `keelhost-volumes.service` mounted `app`'s image from
-    /// /dev/loop<n>, with `backing` as the loop device's file.
-    fn fake_mount(&self, app: &str, n: u32, backing: &std::path::Path) {
-        let mount = self.dir.join("mnt").join(app);
-        std::fs::create_dir_all(mount.join("data")).unwrap();
-        let line = format!(
-            "90 29 7:{n} / {} rw,nosuid,nodev,noexec,noatime - ext4 /dev/loop{n} rw\n",
-            mount.display()
-        );
-        let table = self.root.join("mountinfo");
-        let mut all = std::fs::read_to_string(&table).unwrap();
-        all.push_str(&line);
-        std::fs::write(&table, all).unwrap();
-        let sys = self
-            .root
-            .join("block")
-            .join(format!("loop{n}"))
-            .join("loop");
-        std::fs::create_dir_all(&sys).unwrap();
-        std::fs::write(sys.join("backing_file"), format!("{}\n", backing.display())).unwrap();
-    }
-}
 
 fn ensure(app: &str, size_mib: u32) -> Request {
     Request::new(
