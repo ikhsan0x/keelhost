@@ -27,7 +27,7 @@ it do nothing.
 
 ## Check a volume
 
-- In the panel: the app page shows usage, and the **Alerts** page shows
+- In the panel: the **Volumes** page lists every volume with its usage, and the **Alerts** page shows
   *Volume almost full* at 90 %.
 - On the server:
 
@@ -56,8 +56,8 @@ After a reboot the same service mounts every volume before Docker starts.
 ## Delete an app, keep or remove its data
 
 Deleting an app keeps its volume. A new app with the same name gets the
-same data back (it must ask for the same size). `GET /api/volumes` lists
-every volume, also those without an app (`has_app: false`).
+same data back (it must ask for the same size). The **Volumes** page
+lists every volume, also those whose app was deleted.
 
 To remove a volume for good, after its app is deleted:
 

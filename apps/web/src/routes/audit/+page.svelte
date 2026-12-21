@@ -1,11 +1,16 @@
 <script lang="ts">
 	import { api, message, when, type Schemas } from '#lib/panel.svelte.ts';
 
+	import { toasts } from '#lib/toast.svelte.ts';
+
 	const FILTERS = [
 		{ value: '', label: 'Everything' },
 		{ value: 'auth.', label: 'Sign-ins and accounts' },
 		{ value: 'app.', label: 'Apps and deploys' },
 		{ value: 'settings.', label: 'Settings' },
+		{ value: 'backup.', label: 'Backups' },
+		{ value: 'job.', label: 'Background jobs' },
+		{ value: 'setup.', label: 'First setup' },
 		{ value: 'alert.', label: 'Alerts' }
 	];
 
@@ -13,11 +18,18 @@
 	let next = $state<number | null>(null);
 	let action = $state('');
 	let error = $state('');
-	let check = $state('');
+	let broken = $state('');
+	let checking = $state(false);
+	let loaded = $state(false);
 
 	async function page(before: number | null) {
-		const query = { limit: 50, ...(action ? { action } : {}), ...(before ? { before } : {}) };
+		const query: { limit: number; action?: string; before?: number } = { limit: 50 };
+		if (action) query.action = action;
+		if (before) query.before = before;
 		const { data, error: err } = await api.GET('/api/audit', { params: { query } });
+		// The filter changed while this page was loading.
+		if (query.action !== (action || undefined)) return;
+		loaded = true;
 		if (!data) return (error = message(err));
 		error = '';
 		events = before ? [...events, ...data.events] : data.events;
@@ -30,12 +42,15 @@
 	});
 
 	async function verify() {
+		checking = true;
 		const { data } = await api.GET('/api/audit/verify');
-		check = !data
-			? 'Could not check the log.'
-			: data.intact
-				? 'The log is intact: every entry matches the hash chain.'
-				: `The log was changed at entry ${data.broken_at}. Entries from there on cannot be trusted.`;
+		checking = false;
+		if (!data) return toasts.error('Could not check the log.');
+		if (data.intact) toasts.success('The log is intact: every entry matches the hash chain.');
+		// A broken chain stays on the page; it must not disappear on its own.
+		broken = data.intact
+			? ''
+			: `The log was changed at entry ${data.broken_at}. Entries from there on cannot be trusted.`;
 	}
 </script>
 
@@ -53,29 +68,31 @@
 			{#each FILTERS as f (f.value)}<option value={f.value}>{f.label}</option>{/each}
 		</select>
 	</label>
-	<button onclick={verify}>Check integrity</button>
+	<button onclick={verify} disabled={checking}>Check integrity</button>
 </div>
-{#if check}<p>{check}</p>{/if}
+{#if broken}<p class="error" role="alert">{broken}</p>{/if}
 {#if error}<p class="error">{error}</p>{/if}
 
-{#if !events.length && !error}<p class="muted">No matching events.</p>{/if}
-<div class="sheet">
-	<table class="responsive">
-		<thead><tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
-		<tbody>
-			{#each events as e (e.seq)}
-				<tr>
-					<td data-label="#">{e.seq}</td>
-					<td data-label="When">{when(e.at)}</td>
-					<td data-label="Who">{e.actor}</td>
-					<td data-label="Action"><code>{e.action}</code></td>
-					<td data-label="Target">{e.target}</td>
-					<td data-label="Detail" class="detail">{e.detail}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-</div>
+{#if events.length}
+	<div class="sheet">
+		<table class="responsive">
+			<thead><tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+			<tbody>
+				{#each events as e (e.seq)}
+					<tr>
+						<td data-label="#">{e.seq}</td>
+						<td data-label="When">{when(e.at)}</td>
+						<td data-label="Who">{e.actor}</td>
+						<td data-label="Action"><code>{e.action}</code></td>
+						<td data-label="Target">{e.target}</td>
+						<td data-label="Detail" class="detail">{e.detail}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+{:else if !loaded}<div class="placeholder" role="status">Loading events…</div>
+{:else if !error}<p class="muted">No matching events.</p>{/if}
 {#if next}
 	<button class="more justify-self-start" onclick={() => page(next)}>Older entries</button>
 {/if}

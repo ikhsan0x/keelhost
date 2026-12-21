@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { api, message, session } from '#lib/panel.svelte.ts';
 
 	let username = $state('');
@@ -15,7 +16,7 @@
 		busy = false;
 		if (!data) return (error = message(err));
 		session.me = data;
-		await goto('/');
+		await goto(resolve('/'));
 	}
 </script>
 
@@ -32,6 +33,6 @@
 		Authenticator code or recovery code
 		<input bind:value={code} autocomplete="one-time-code" required />
 	</label>
-	{#if error}<p class="error">{error}</p>{/if}
+	{#if error}<p class="error" role="alert">{error}</p>{/if}
 	<button type="submit" disabled={busy}>Sign in</button>
 </form>
