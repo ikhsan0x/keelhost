@@ -7,6 +7,8 @@ These screenshots show the production frontend in Chromium with simulated API re
 | Dashboard | [Desktop](dashboard.png) | [Mobile](mobile/dashboard.png) |
 | Apps | [Desktop](apps.png) | [Mobile](mobile/apps.png) |
 | App details | [Desktop](app-details.png) | [Mobile](mobile/app-details.png) |
+| Volumes | [Desktop](volumes.png) | [Mobile](mobile/volumes.png) |
+| Jobs | [Desktop](jobs.png) | [Mobile](mobile/jobs.png) |
 | Alerts | [Desktop](alerts.png) | [Mobile](mobile/alerts.png) |
 | Audit log | [Desktop](audit.png) | [Mobile](mobile/audit.png) |
 | Backups | [Desktop](backups.png) | [Mobile](mobile/backups.png) |
@@ -31,6 +33,18 @@ These screenshots show the production frontend in Chromium with simulated API re
 ![App details](app-details.png)
 
 [View on mobile](mobile/app-details.png)
+
+## Volumes
+
+![Volumes](volumes.png)
+
+[View on mobile](mobile/volumes.png)
+
+## Jobs
+
+![Jobs](jobs.png)
+
+[View on mobile](mobile/jobs.png)
 
 ## Alerts
 

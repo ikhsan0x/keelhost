@@ -7,7 +7,16 @@ import type { components, paths } from '#lib/api/schema.d.ts';
 export type Schemas = components['schemas'];
 export type ErrorBody = Schemas['ErrorBody'];
 
-export const api = createClient<paths>({ baseUrl: '' });
+// The static demo (ADR-0014) answers requests in the browser. Vite replaces
+// MODE at build time, so the demo code is dropped from the panel's own build.
+export const api = createClient<paths>(
+	import.meta.env.MODE === 'demo'
+		? {
+				baseUrl: '',
+				fetch: async (request) => (await import('#lib/demo/handlers.ts')).answer(request)
+			}
+		: { baseUrl: '' }
+);
 
 /** Turns an error body (or a network failure) into one readable line. */
 export function message(err: unknown): string {
@@ -42,9 +51,10 @@ class Session {
 	}
 
 	finishStepUp(ok: boolean): void {
-		this.stepUpOpen = false;
-		this.#waiting?.(ok);
+		const waiting = this.#waiting;
 		this.#waiting = null;
+		this.stepUpOpen = false;
+		waiting?.(ok);
 	}
 }
 
@@ -54,9 +64,7 @@ export const session = new Session();
  * Runs a request; if the panel asks for a fresh second factor, prompts for
  * it once and retries. Returns the error body if it still fails.
  */
-export async function guarded<T>(
-	run: () => Promise<{ data?: T; error?: unknown }>
-): Promise<{ data?: T; error?: unknown }> {
+export async function guarded<R extends { error?: unknown }>(run: () => Promise<R>): Promise<R> {
 	const first = await run();
 	if (!isStepUp(first.error)) return first;
 	if (!(await session.askStepUp())) return first;

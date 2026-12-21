@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { api, when, type Schemas } from '#lib/panel.svelte.ts';
 
@@ -42,7 +43,7 @@
 <h1>Alerts</h1>
 <p class="muted">
 	Keelhost checks disk, memory, app health and restarts in the background. Add a webhook in
-	<a href="/settings">Settings</a> to get alerts in Slack, Discord or any HTTPS endpoint.
+	<a href={resolve('/settings')}>Settings</a> to get alerts in Slack, Discord or any HTTPS endpoint.
 </p>
 <div class="range justify-self-start">
 	{#each ['All', 'Open', 'Resolved'] as f}<button
@@ -78,4 +79,4 @@
 	</div>
 {:else if loaded}
 	<p class="muted">{error ? 'Could not load alerts.' : 'No matching alerts.'}</p>
-{/if}
+{:else}<div class="placeholder" role="status">Loading alerts…</div>{/if}

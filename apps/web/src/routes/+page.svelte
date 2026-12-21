@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import Modal from '#lib/components/Modal.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { api, guarded, when, message, type Schemas } from '#lib/panel.svelte.ts';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Box from '@lucide/svelte/icons/box';
-	import X from '@lucide/svelte/icons/x';
+	import { toasts } from '#lib/toast.svelte.ts';
 	import { page } from '$app/state';
 
-	let dialog = $state<HTMLDialogElement>();
+	let creating = $state(false);
+	let busy = $state(false);
 	let limits = $state(false);
 	let cpu = $state(1000),
 		memory = $state(512),
@@ -15,7 +18,7 @@
 	let loadError = $state('');
 	let loaded = $state(false);
 	$effect(() => {
-		if (page.url.searchParams.get('new') === '1') dialog?.showModal();
+		if (page.url.searchParams.get('new') === '1') creating = true;
 	});
 	let apps = $state<Schemas['AppView'][]>([]);
 	let slug = $state('');
@@ -33,14 +36,23 @@
 
 	async function load() {
 		const { data } = await api.GET('/api/apps');
-		apps = data ?? [];
+		if (data) apps = data;
 		loaded = true;
 		loadError = data ? '' : 'Could not load applications.';
 	}
 
 	$effect(() => {
 		void load();
+		// Deletions and first deploys finish in the background.
+		const timer = setInterval(() => void load(), 5000);
+		return () => clearInterval(timer);
 	});
+
+	function close() {
+		creating = false;
+		error = '';
+		if (page.url.searchParams.has('new')) void goto(resolve('/'), { replaceState: true });
+	}
 
 	async function create(e: SubmitEvent) {
 		e.preventDefault();
@@ -58,9 +70,13 @@
 			limits: limits ? { cpu_millis: cpu, memory_mib: memory, pids } : null,
 			volume: withVolume ? { path: volumePath, size_mib: volumeMib } : null
 		};
+		busy = true;
 		const { data, error: err } = await guarded(() => api.POST('/api/apps', { body }));
+		busy = false;
 		if (!data) return (error = message(err));
-		await goto(`/apps/${data.slug}`);
+		creating = false;
+		toasts.success(`${data.slug} created. Deploy it to go live.`);
+		await goto(resolve('/apps/[slug]', { slug: data.slug }));
 	}
 </script>
 
@@ -68,7 +84,7 @@
 
 <div class="row">
 	<h1>Apps</h1>
-	<button class="primary" onclick={() => dialog?.showModal()}><Plus size={16} />New app</button>
+	<button class="primary" onclick={() => (creating = true)}><Plus size={16} />New app</button>
 </div>
 <p class="muted">Manage applications, domains and deployments.</p>
 {#if apps.length}
@@ -79,7 +95,7 @@
 				{#each apps as app (app.slug)}
 					<tr>
 						<td data-label="App">
-							<a href={`/apps/${app.slug}`} class="inline-flex gap-2 items-center">
+							<a href={resolve('/apps/[slug]', { slug: app.slug })} class="inline-flex gap-2 items-center">
 								<span class="chip"><Box size={17} /></span>{app.slug}
 							</a>
 						</td>
@@ -99,73 +115,68 @@
 	</p>
 {/if}
 
-<dialog
-	bind:this={dialog}
-	aria-label="New app"
-	onclose={() => {
-		if (page.url.pathname === '/' && page.url.searchParams.has('new')) void goto('/');
-	}}
->
-	<div class="row mb-5">
-		<h2>New app</h2>
-		<button class="plain" aria-label="Close" onclick={() => dialog?.close()}><X size={18} /></button>
-	</div>
-	<form class="card" onsubmit={create}>
-		<label>Name (lowercase, digits, dashes) <input bind:value={slug} required /></label>
-		<fieldset>
-			<legend>Source</legend>
-			<label><input type="radio" bind:group={kind} value="oci_image" /> Container image</label>
-			<label>
-				<input type="radio" bind:group={kind} value="git_dockerfile" /> Git repository with a Dockerfile
-			</label>
-			<label><input type="radio" bind:group={kind} value="static_site" /> Static site from Git</label>
-		</fieldset>
-		{#if kind === 'oci_image'}
-			<label>Container image <input bind:value={image} placeholder="ghcr.io/acme/web:1.0" required /></label>
-		{:else}
-			<label>
-				Public Git URL (https) <input
-					bind:value={url}
-					placeholder="https://github.com/acme/web.git"
-					required
-				/>
-			</label>
-			<label>Branch <input bind:value={branch} required /></label>
-			{#if kind === 'git_dockerfile'}
-				<label>Dockerfile path <input bind:value={dockerfile} required /></label>
+{#if creating}
+	<Modal title="New app" onclose={close}>
+		<form class="stack" onsubmit={create}>
+			<label>Name (lowercase, digits, dashes) <input bind:value={slug} required /></label>
+			<fieldset>
+				<legend>Source</legend>
+				<label><input type="radio" bind:group={kind} value="oci_image" /> Container image</label>
+				<label>
+					<input type="radio" bind:group={kind} value="git_dockerfile" /> Git repository with a Dockerfile
+				</label>
+				<label><input type="radio" bind:group={kind} value="static_site" /> Static site from Git</label>
+			</fieldset>
+			{#if kind === 'oci_image'}
+				<label>Container image <input bind:value={image} placeholder="ghcr.io/acme/web:1.0" required /></label>
 			{:else}
+				<label>
+					Public Git URL (https) <input
+						bind:value={url}
+						placeholder="https://github.com/acme/web.git"
+						required
+					/>
+				</label>
+				<label>Branch <input bind:value={branch} required /></label>
+				{#if kind === 'git_dockerfile'}
+					<label>Dockerfile path <input bind:value={dockerfile} required /></label>
+				{:else}
+					<p class="muted">
+						Every file in the branch is served as is, except dotfiles other than <code>.well-known</code>.
+						Nothing is built.
+					</p>
+				{/if}
+			{/if}
+			{#if kind !== 'static_site'}
+				<label>
+					Port the app listens on <input type="number" bind:value={port} min="1" max="65535" required />
+				</label>
+			{/if}
+			<label>
+				Domains (comma separated) <input bind:value={domains} placeholder="app.example.com" required />
+			</label>
+			<label><input type="checkbox" bind:checked={limits} /> Custom resource limits</label>
+			{#if limits}
+				<label>CPU (millicores)<input required type="number" min="100" max="8000" bind:value={cpu} /></label>
+				<label>Memory (MiB)<input required type="number" min="64" max="16384" bind:value={memory} /></label>
+				<label>Processes<input required type="number" min="32" max="4096" bind:value={pids} /></label>
+			{/if}
+			<label><input type="checkbox" bind:checked={withVolume} /> Keep data in a volume</label>
+			{#if withVolume}
+				<label>Path inside the container <input bind:value={volumePath} placeholder="/data" required /></label>
+				<label>
+					Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required />
+				</label>
 				<p class="muted">
-					Every file in the branch is served as is, except dotfiles other than <code>.well-known</code>.
-					Nothing is built.
+					The size is the app's disk quota and cannot be changed later from the panel. The data stays on the
+					server if the app is deleted.
 				</p>
 			{/if}
-		{/if}
-		{#if kind !== 'static_site'}
-			<label>
-				Port the app listens on <input type="number" bind:value={port} min="1" max="65535" required />
-			</label>
-		{/if}
-		<label>
-			Domains (comma separated) <input bind:value={domains} placeholder="app.example.com" required />
-		</label>
-		<label><input type="checkbox" bind:checked={limits} /> Custom resource limits</label>
-		{#if limits}
-			<label>CPU (millicores)<input required type="number" min="100" max="8000" bind:value={cpu} /></label>
-			<label>Memory (MiB)<input required type="number" min="64" max="16384" bind:value={memory} /></label>
-			<label>Processes<input required type="number" min="32" max="4096" bind:value={pids} /></label>
-		{/if}
-		<label><input type="checkbox" bind:checked={withVolume} /> Keep data in a volume</label>
-		{#if withVolume}
-			<label>Path inside the container <input bind:value={volumePath} placeholder="/data" required /></label>
-			<label>
-				Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required />
-			</label>
-			<p class="muted">
-				The size is the app's disk quota and cannot be changed later from the panel. The data stays on the
-				server if the app is deleted.
-			</p>
-		{/if}
-		{#if error}<p class="error">{error}</p>{/if}
-		<button type="submit">Create</button>
-	</form>
-</dialog>
+			{#if error}<p class="error" role="alert">{error}</p>{/if}
+			<div class="modal-actions">
+				<button type="button" onclick={close}>Cancel</button>
+				<button type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create'}</button>
+			</div>
+		</form>
+	</Modal>
+{/if}

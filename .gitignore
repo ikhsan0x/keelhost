@@ -6,6 +6,7 @@
 node_modules/
 apps/web/.svelte-kit/
 apps/web/build/
+apps/web/build-demo/
 
 # cargo-fuzz
 /fuzz/target/
