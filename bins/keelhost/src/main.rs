@@ -34,8 +34,8 @@ use kh_deploy::backup::Backups;
 use kh_deploy::backup::restic::{Restic, ResticConfig};
 use kh_deploy::source::{GitConfig, GitFetcher};
 use kh_deploy::{
-    CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe, Monitor, MonitorConfig,
-    WebhookNotifier,
+    AutoDeploy, CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe, Monitor,
+    MonitorConfig, Tasks, WebhookNotifier,
 };
 use kh_metrics::HostCollector;
 use kh_secrets::MasterKey;
@@ -126,6 +126,17 @@ async fn main() -> anyhow::Result<()> {
             .with_build_timeout(HELPER_BUILD_TIMEOUT),
     );
 
+    let fetcher = GitFetcher::new(GitConfig {
+        git: cfg.git.clone(),
+        work_dir: cfg.state_dir.join("checkouts"),
+        ..GitConfig::default()
+    });
+    let auto_deploy = AutoDeploy {
+        store: store.clone(),
+        fetcher: fetcher.clone(),
+        jobs: jobs.clone(),
+        clock: clock(),
+    };
     let deployer = Deployer {
         store: store.clone(),
         key: key.clone(),
@@ -136,11 +147,7 @@ async fn main() -> anyhow::Result<()> {
             api_base: kh_cloudflare::API_BASE.to_owned(),
         },
         probe: HttpProbe::default(),
-        fetcher: GitFetcher::new(GitConfig {
-            git: cfg.git.clone(),
-            work_dir: cfg.state_dir.join("checkouts"),
-            ..GitConfig::default()
-        }),
+        fetcher,
         config: DeployerConfig {
             build_dir: cfg.state_dir.join("builds"),
             ..DeployerConfig::default()
@@ -153,14 +160,25 @@ async fn main() -> anyhow::Result<()> {
         web_dir: cfg.web_dir.clone(),
         ..kh_api::ApiConfig::default()
     };
+    let notifier = Arc::new(WebhookNotifier {
+        store: store.clone(),
+        key: key.clone(),
+    });
+    let tasks = Tasks::new(
+        store.clone(),
+        key.clone(),
+        helper.clone(),
+        notifier.clone(),
+        clock(),
+    );
+    tasks
+        .recover()
+        .context("cleaning up after interrupted tasks")?;
     let monitor = Monitor::new(
         store.clone(),
         metrics.clone(),
         helper.clone(),
-        Arc::new(WebhookNotifier {
-            store: store.clone(),
-            key: key.clone(),
-        }),
+        notifier,
         clock(),
         monitor_config(),
         HostCollector::new("/proc", cfg.state_dir.clone()),
@@ -184,24 +202,19 @@ async fn main() -> anyhow::Result<()> {
     let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config)
         .with_backups(backups.clone())
         .with_logs(helper.clone())
+        .with_tasks(Arc::new(tasks.clone()))
         .with_files(helper, cfg.state_dir.join("uploads"))
         .context("preparing the upload directory")?;
 
     let (stop_tx, stop_rx) = watch::channel(false);
-    let mut monitor_stop = stop_rx.clone();
-    let monitor_task = tokio::spawn(monitor.run(async move {
-        while monitor_stop.changed().await.is_ok() && !*monitor_stop.borrow() {}
-    }));
-    let mut backup_stop = stop_rx.clone();
-    let backup_task = tokio::spawn(backups.run_schedule(async move {
-        while backup_stop.changed().await.is_ok() && !*backup_stop.borrow() {}
-    }));
+    let loops = [
+        tokio::spawn(monitor.run(stopped(stop_rx.clone()))),
+        tokio::spawn(backups.run_schedule(stopped(stop_rx.clone()))),
+        tokio::spawn(tasks.run_schedule(stopped(stop_rx.clone()))),
+        tokio::spawn(auto_deploy.run(stopped(stop_rx.clone()))),
+    ];
     let worker_task = tokio::spawn(async move {
-        let mut stop = stop_rx;
-        if let Err(e) = worker
-            .run(async move { while stop.changed().await.is_ok() && !*stop.borrow() {} })
-            .await
-        {
+        if let Err(e) = worker.run(stopped(stop_rx)).await {
             tracing::error!(error = %e, "job worker stopped");
         }
     });
@@ -216,9 +229,15 @@ async fn main() -> anyhow::Result<()> {
 
     let _ = stop_tx.send(true);
     let _ = worker_task.await;
-    let _ = monitor_task.await;
-    let _ = backup_task.await;
+    for l in loops {
+        let _ = l.await;
+    }
     Ok(())
+}
+
+/// Resolves when the panel shuts down.
+async fn stopped(mut stop: watch::Receiver<bool>) {
+    while stop.changed().await.is_ok() && !*stop.borrow() {}
 }
 
 /// Samples less often on hosts with about 1 GiB of RAM or less.

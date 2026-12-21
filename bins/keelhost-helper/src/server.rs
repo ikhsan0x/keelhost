@@ -6,7 +6,8 @@
 //! take a lock of their own, so one long build runs at a time without
 //! blocking route changes or the monitor's reads. File operations in
 //! volumes have a lock too: they touch neither Docker nor Caddy, so a slow
-//! image pull does not hold up a download, or the other way round.
+//! image pull does not hold up a download, or the other way round. A task
+//! can run for an hour: it takes the main lock only to start.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
@@ -16,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use kh_protocol::{
     AppName, ErrorCode, FRAME_HEADER_LEN, HexBytes, OkDetail, Operation, ProtocolError, Request,
-    Response, WriteFile, decode_len, decode_request, encode_frame,
+    Response, RunTask, WriteFile, decode_len, decode_request, encode_frame,
 };
 
 use crate::caddy::{CaddyAdmin, CaddyError};
@@ -26,6 +27,7 @@ use crate::docker::{DockerApi, DockerError};
 use crate::files::{FileError, VolumeFiles};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
+use crate::task::Running;
 use crate::volume::{VolumeError, Volumes};
 
 #[derive(Debug)]
@@ -40,6 +42,7 @@ pub struct Server {
     builds: Mutex<()>,
     /// Held while an operation on files in a volume runs.
     files: Mutex<()>,
+    tasks: Running,
     connections: AtomicUsize,
 }
 
@@ -64,6 +67,7 @@ impl Server {
             ops: Mutex::new(()),
             builds: Mutex::new(()),
             files: Mutex::new(()),
+            tasks: Running::default(),
             connections: AtomicUsize::new(0),
         }
     }
@@ -207,18 +211,19 @@ impl Server {
     /// Runs one validated request. Every path through here is logged.
     pub fn dispatch(&self, cred: &PeerCred, req: &Request) -> Response {
         let lock = match req.op {
-            Operation::DockerBuildImage(_) => &self.builds,
+            Operation::DockerRunTask(_) => None,
+            Operation::DockerBuildImage(_) => Some(&self.builds),
             Operation::VolumeListDir(_)
             | Operation::VolumeReadFile(_)
             | Operation::VolumeWriteFile(_)
             | Operation::VolumeMakeDir(_)
             | Operation::VolumeRename(_)
-            | Operation::VolumeRemove(_) => &self.files,
-            _ => &self.ops,
+            | Operation::VolumeRemove(_) => Some(&self.files),
+            _ => Some(&self.ops),
         };
         // A poisoned lock only means an earlier request panicked; the
         // guarded state is (), so carrying on is safe.
-        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = lock.map(|l| l.lock().unwrap_or_else(|e| e.into_inner()));
         let resp = match self.run(cred, &req.op) {
             Ok(detail) => Response::ok(req.id, detail),
             Err((code, message)) => Response::err(req.id, code, message),
@@ -267,18 +272,11 @@ impl Server {
             }
             Operation::DockerRunApp(args) => {
                 invariants::check_run_app(args, ports).map_err(violation)?;
-                // The bind source is derived from the app name, and only
-                // exists while that app's own image is mounted.
-                let source = match &args.volume {
-                    Some(_) => Some(self.volumes()?.bind_source(&args.app).map_err(volume_err)?),
-                    None => None,
-                };
-                let source = source.as_deref().and_then(std::path::Path::to_str);
-                if args.volume.is_some() && source.is_none() {
-                    return Err((ErrorCode::Internal, "volume path is not UTF-8".into()));
-                }
-                let (container, container_id) =
-                    self.docker.run_app(args, source).map_err(docker_err)?;
+                let source = self.volume_source(&args.app, args.volume.is_some())?;
+                let (container, container_id) = self
+                    .docker
+                    .run_app(args, source.as_deref())
+                    .map_err(docker_err)?;
                 Ok(OkDetail::AppStarted {
                     container,
                     container_id,
@@ -330,6 +328,10 @@ impl Server {
                     .app_logs(&args.app, args.deployment, args.lines)
                     .map_err(docker_err)?;
                 Ok(OkDetail::AppLogs { lines, truncated })
+            }
+            Operation::DockerRunTask(args) => {
+                invariants::check_run_task(args).map_err(violation)?;
+                self.run_task(args)
             }
             Operation::DockerStats => {
                 invariants::check_stats();
@@ -430,6 +432,60 @@ impl Server {
                 files.remove(&args.path, args.recursive).map_err(file_err)?;
                 Ok(OkDetail::PathChanged)
             }
+        }
+    }
+
+    /// The host directory of the app's volume, if the request mounts it. It
+    /// is derived from the app name, and only exists while that app's own
+    /// image is mounted.
+    fn volume_source(&self, app: &AppName, wanted: bool) -> Result<Option<String>, OpError> {
+        if !wanted {
+            return Ok(None);
+        }
+        let path = self.volumes()?.bind_source(app).map_err(volume_err)?;
+        path.into_os_string()
+            .into_string()
+            .map(Some)
+            .map_err(|_| (ErrorCode::Internal, "volume path is not UTF-8".into()))
+    }
+
+    /// Runs a task to its end. Only starting it changes anything other
+    /// operations could trip over, so only that part holds the lock.
+    fn run_task(&self, args: &RunTask) -> Result<OkDetail, OpError> {
+        let name = invariants::task_name(&args.app, args.schedule);
+        let slot = {
+            let _ops = self.ops.lock().unwrap_or_else(|e| e.into_inner());
+            // Before the claim: a leftover of this very schedule must go,
+            // and one that is still being waited for is claimed already.
+            self.sweep_tasks();
+            let slot = self.tasks.claim(&name).map_err(docker_err)?;
+            let source = self.volume_source(&args.app, args.volume.is_some())?;
+            self.docker
+                .start_task(&slot, args, source.as_deref())
+                .map_err(docker_err)?;
+            slot
+        };
+        let timeout = std::time::Duration::from_secs(u64::from(args.timeout_secs));
+        let end = self
+            .docker
+            .finish_task(&slot, timeout)
+            .map_err(docker_err)?;
+        Ok(OkDetail::TaskFinished {
+            exit_code: end.exit_code,
+            timed_out: end.timed_out,
+            oom_killed: end.oom_killed,
+            lines: end.lines,
+            truncated: end.truncated,
+        })
+    }
+
+    /// Removes task containers an earlier helper process left behind.
+    /// Called at startup and before each task.
+    pub fn sweep_tasks(&self) {
+        match self.docker.sweep_tasks(&self.tasks) {
+            Ok(0) => {}
+            Ok(n) => log(format_args!("removed {n} leftover task container(s)")),
+            Err(e) => log(format_args!("looking for leftover tasks: {e}")),
         }
     }
 

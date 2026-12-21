@@ -11,10 +11,12 @@ pub mod app_edit;
 pub mod apps;
 pub mod audit;
 pub mod auth;
+pub mod auto_deploy;
 pub mod backups;
 pub mod jobs;
 pub mod kv;
 pub mod metrics;
+pub mod schedules;
 
 pub use metrics::MetricsDb;
 
@@ -83,6 +85,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0008_stopped",
         include_str!("../../../migrations/state/0008_stopped.sql"),
+    ),
+    (
+        "0009_schedules",
+        include_str!("../../../migrations/state/0009_schedules.sql"),
     ),
 ];
 

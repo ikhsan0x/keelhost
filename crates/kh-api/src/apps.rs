@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 
 use crate::error::ErrorBody;
 use crate::jobs::{JobView, enqueue};
+use crate::schedules::{AutoDeployView, auto_deploy_view};
 use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
 
@@ -252,6 +253,8 @@ pub(crate) struct AppView {
     pub(crate) volume: Option<VolumeView>,
     /// The owner stopped the app; it stays down until started or deployed.
     pub(crate) stopped: bool,
+    /// Absent unless the app comes from a Git repository.
+    pub(crate) auto_deploy: Option<AutoDeployView>,
     pub(crate) live: Option<DeploymentView>,
 }
 
@@ -295,6 +298,7 @@ pub(crate) fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
         }
         None => None,
     };
+    let auto_deploy = auto_deploy_view(state, &row.slug, &source)?;
     Ok(AppView {
         slug: row.slug,
         source: SourceBody::from_source(source),
@@ -307,6 +311,7 @@ pub(crate) fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
         },
         volume,
         stopped: row.stopped,
+        auto_deploy,
         live,
     })
 }

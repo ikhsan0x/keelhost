@@ -25,6 +25,9 @@ use kh_protocol::{
 };
 use serde_json::json;
 
+#[path = "helper_docker/tasks.rs"]
+mod tasks;
+
 fn ok(h: &Harness, op: Operation) -> OkDetail {
     // Real builds pull base images; give them more than the usual 5 s.
     match h
@@ -658,8 +661,9 @@ static int copy_self(const char *to) {
     close(in); close(out);
     return 0;
 }
+TASK_C
 int main(int argc, char **argv) {
-    if (argc > 1) return 0;
+    if (argc > 1) return task(argc, argv);
     if (chdir("/data")) return 1;
     put("hello", "kept\n");
     static char block[1 << 20];
@@ -880,7 +884,8 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
         Operation::DockerEnsureNetwork(AppRef { app: name.clone() }),
     );
     let src = tempfile::tempdir().unwrap();
-    std::fs::write(src.path().join("probe.c"), VOLUME_PROBE_C).unwrap();
+    let probe = VOLUME_PROBE_C.replace("TASK_C\n", tasks::TASK_C);
+    std::fs::write(src.path().join("probe.c"), probe).unwrap();
     let bin = src.path().join("probe");
     let cc = std::process::Command::new("gcc")
         .args(["-static", "-O2", "-o"])
@@ -906,7 +911,7 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
     };
     let mut run = run_app(&app, image, 8080, 29873);
     run.volume = Some(MountPath::parse("/data").unwrap());
-    ok(&h, Operation::DockerRunApp(run));
+    ok(&h, Operation::DockerRunApp(run.clone()));
 
     let data = mount.join("data");
     let finished = wait_for(&data.join("done"), Duration::from_secs(60));
@@ -915,6 +920,7 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
     let listed = ok(&h, Operation::VolumeList);
 
     file_manager_shares_the_volume(&h, &name, &data);
+    tasks::tasks_run_beside_the_app(&h, &run, &data);
 
     let target = AppDeployment {
         app: name.clone(),

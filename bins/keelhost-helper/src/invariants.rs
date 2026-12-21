@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use kh_protocol::{
-    AppName, ApplyRoute, BuildImage, EnsureVolume, ImageRef, ListDir, MountPath, ReadLogs,
-    RenamePath, RunApp, Upstream, VolumePath, WriteFile,
+    AppName, ApplyRoute, BuildImage, EnsureVolume, EnvVar, ImageRef, Limits, ListDir, MountPath,
+    ReadLogs, RenamePath, RunApp, RunTask, Upstream, VolumePath, WriteFile,
 };
 
 /// App names that would be confusing or collide with Keelhost's own routes.
@@ -21,6 +21,9 @@ pub const ROUTE_ID_PREFIX: &str = "kh-route-";
 
 /// Prefix of every container the helper creates or removes.
 pub const CONTAINER_PREFIX: &str = "kh-app-";
+
+/// Prefix of every task container. It cannot begin an app container's name.
+pub const TASK_PREFIX: &str = "kh-task-";
 
 /// Prefix of every network the helper creates.
 pub const NETWORK_PREFIX: &str = "kh-net-";
@@ -210,15 +213,7 @@ pub fn check_read_logs(req: &ReadLogs) -> Result<(), Violation> {
 }
 
 pub fn check_run_app(req: &RunApp, app_ports: &RangeInclusive<u16>) -> Result<(), Violation> {
-    check_app(&req.app)?;
     check_deployment(req.deployment)?;
-    if !req.image.is_pinned() {
-        return violation("image must be pinned by digest (pull it first)");
-    }
-    // An app may run its own builds, never another app's.
-    if req.image.is_built() && req.image.repository() != ImageRef::built_repository(&req.app) {
-        return violation("an app can only run images built for it");
-    }
     if req.container_port == 0 {
         return violation("container port must be non-zero");
     }
@@ -230,7 +225,49 @@ pub fn check_run_app(req: &RunApp, app_ports: &RangeInclusive<u16>) -> Result<()
             app_ports.end()
         ));
     }
-    let l = req.limits;
+    check_container(
+        &req.app,
+        &req.image,
+        req.limits,
+        &req.env,
+        req.volume.as_ref(),
+    )
+}
+
+pub fn check_run_task(req: &RunTask) -> Result<(), Violation> {
+    check_deployment(req.schedule)?;
+    if !RunTask::TIMEOUT_SECS.contains(&req.timeout_secs) {
+        return violation(format!(
+            "a task may run for {} to {} seconds",
+            RunTask::TIMEOUT_SECS.start(),
+            RunTask::TIMEOUT_SECS.end()
+        ));
+    }
+    check_container(
+        &req.app,
+        &req.image,
+        req.limits,
+        &req.env,
+        req.volume.as_ref(),
+    )
+}
+
+/// What holds for every container the helper starts.
+fn check_container(
+    app: &AppName,
+    image: &ImageRef,
+    l: Limits,
+    env: &[EnvVar],
+    volume: Option<&MountPath>,
+) -> Result<(), Violation> {
+    check_app(app)?;
+    if !image.is_pinned() {
+        return violation("image must be pinned by digest (pull it first)");
+    }
+    // An app may run its own builds, never another app's.
+    if image.is_built() && image.repository() != ImageRef::built_repository(app) {
+        return violation("an app can only run images built for it");
+    }
     if !MEMORY_MIB.contains(&l.memory_mib) {
         return violation(format!("memory limit {} MiB is out of range", l.memory_mib));
     }
@@ -243,26 +280,25 @@ pub fn check_run_app(req: &RunApp, app_ports: &RangeInclusive<u16>) -> Result<()
     if !PIDS.contains(&l.pids) {
         return violation(format!("pids limit {} is out of range", l.pids));
     }
-    if req.env.len() > RunApp::MAX_ENV {
+    if env.len() > RunApp::MAX_ENV {
         return violation(format!(
             "{} environment variables exceeds the limit of {}",
-            req.env.len(),
+            env.len(),
             RunApp::MAX_ENV
         ));
     }
-    let names: BTreeSet<_> = req.env.iter().map(|e| e.name.as_str()).collect();
-    if names.len() != req.env.len() {
+    let names: BTreeSet<_> = env.iter().map(|e| e.name.as_str()).collect();
+    if names.len() != env.len() {
         return violation("duplicate environment variable name");
     }
-    let total: usize = req
-        .env
+    let total: usize = env
         .iter()
         .map(|e| e.name.as_str().len() + e.value.expose().len())
         .sum();
     if total > MAX_ENV_BYTES {
         return violation("environment is too large");
     }
-    if let Some(path) = &req.volume {
+    if let Some(path) = volume {
         check_mount_path(path)?;
     }
     Ok(())
@@ -277,6 +313,11 @@ pub fn route_id(app: &AppName) -> String {
 /// request, so the helper can only ever touch its own containers.
 pub fn container_name(app: &AppName, deployment: u64) -> String {
     format!("{CONTAINER_PREFIX}{}-d{deployment}", app.as_str())
+}
+
+/// Container name for the runs of one schedule: one name, one run at a time.
+pub fn task_name(app: &AppName, schedule: u64) -> String {
+    format!("{TASK_PREFIX}{}-s{schedule}", app.as_str())
 }
 
 /// The app's own bridge network.

@@ -45,6 +45,17 @@ fuzz_target!(|data: &[u8]| {
                 assert!(keelhost_helper::docker::verify_container(&cfg, args, source).is_ok());
             }
         }
+        Operation::DockerRunTask(args) => {
+            if invariants::check_run_task(args).is_ok() {
+                let source = args
+                    .volume
+                    .as_ref()
+                    .map(|_| "/var/lib/keelhost-volumes/mnt/app/data");
+                let cfg = keelhost_helper::task::container_config(args, source);
+                assert!(keelhost_helper::task::verify_container(&cfg, args, source).is_ok());
+                assert_eq!(cfg["HostConfig"]["PortBindings"], serde_json::json!({}));
+            }
+        }
         Operation::DockerPullImage(args) => {
             let _ = invariants::check_pull(&args.image);
         }

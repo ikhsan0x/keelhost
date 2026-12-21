@@ -58,6 +58,8 @@ pub enum AlertKind {
     OomKilled,
     CpuHigh,
     VolumeFull,
+    /// Raised by the task scheduler, not by the [`Evaluator`].
+    TaskFailed,
 }
 
 impl AlertKind {
@@ -70,6 +72,7 @@ impl AlertKind {
             AlertKind::OomKilled => "oom_killed",
             AlertKind::CpuHigh => "cpu_high",
             AlertKind::VolumeFull => "volume_full",
+            AlertKind::TaskFailed => "task_failed",
         }
     }
 
@@ -82,6 +85,7 @@ impl AlertKind {
             AlertKind::OomKilled,
             AlertKind::CpuHigh,
             AlertKind::VolumeFull,
+            AlertKind::TaskFailed,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)

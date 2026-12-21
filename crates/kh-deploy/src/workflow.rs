@@ -24,6 +24,8 @@ use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
 mod lifecycle;
 mod rollback;
 
+pub(crate) use rollback::recorded_image;
+
 /// Setting keys the workflow reads.
 pub mod settings {
     pub const PUBLIC_IPV4: &str = "server.public_ipv4";
@@ -105,6 +107,26 @@ fn fetch_fail(e: FetchError) -> Failure {
     }
 }
 
+/// An app's environment, opened for one helper request.
+pub(crate) fn app_env(store: &Store, key: &MasterKey, slug: &str) -> Result<Vec<EnvVar>, Failure> {
+    let scope = env_scope(slug);
+    let sealed = store.secrets(&scope).map_err(store_fail)?;
+    sealed
+        .into_iter()
+        .map(|(name, bytes)| {
+            let plain = key
+                .open(&scope, &name, &bytes)
+                .map_err(|e| Failure::permanent(format!("env {name}: {e}")))?;
+            let text = std::str::from_utf8(&plain)
+                .map_err(|_| Failure::permanent(format!("env {name} is not UTF-8")))?;
+            Ok(EnvVar {
+                name: EnvName::parse(&name).map_err(Failure::permanent)?,
+                value: EnvValue::parse(text).map_err(Failure::permanent)?,
+            })
+        })
+        .collect()
+}
+
 /// Where the image of a deploy comes from.
 enum Plan {
     Pull(ImageRef),
@@ -160,26 +182,6 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         };
         let name = app_name(slug).map_err(|e| Failure::permanent(e.to_string()))?;
         Ok(Target { row, name, plan })
-    }
-
-    fn env(&self, slug: &str) -> Result<Vec<EnvVar>, Failure> {
-        let scope = env_scope(slug);
-        let sealed = self.store.secrets(&scope).map_err(store_fail)?;
-        sealed
-            .into_iter()
-            .map(|(name, bytes)| {
-                let plain = self
-                    .key
-                    .open(&scope, &name, &bytes)
-                    .map_err(|e| Failure::permanent(format!("env {name}: {e}")))?;
-                let text = std::str::from_utf8(&plain)
-                    .map_err(|_| Failure::permanent(format!("env {name} is not UTF-8")))?;
-                Ok(EnvVar {
-                    name: EnvName::parse(&name).map_err(Failure::permanent)?,
-                    value: EnvValue::parse(text).map_err(Failure::permanent)?,
-                })
-            })
-            .collect()
     }
 
     async fn ensure_dns(&self, domains: &[String]) -> Result<(), Failure> {
@@ -316,7 +318,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             container_port,
             host_port: port,
             limits,
-            env: self.env(&t.row.slug)?,
+            env: app_env(&self.store, &self.key, &t.row.slug)?,
             volume,
         };
         self.helper

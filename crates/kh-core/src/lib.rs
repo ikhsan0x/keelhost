@@ -5,6 +5,7 @@
 
 mod app;
 pub mod backup;
+pub mod cron;
 mod error;
 mod job;
 pub mod net;
