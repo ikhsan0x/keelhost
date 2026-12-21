@@ -19,8 +19,9 @@ use std::time::{Duration, Instant};
 use keelhost_tests::{FAKE_DIGEST, Harness, current_uid};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, BuildImage, BuildLimits, ContainerState, ContextPath, EnvName,
-    EnvValue, EnvVar, ErrorCode, ImageDigest, ImageRef, Limits, LogStream, OkDetail, Operation,
-    Outcome, PullImage, ReadLogs, Request, RunApp,
+    EnvValue, EnvVar, ErrorCode, ImageDigest, ImageRef, Limits, ListDir, LogStream, OkDetail,
+    Operation, Outcome, PullImage, ReadFile, ReadLogs, Request, RunApp, VolumePath, WriteFile,
+    WriteMode,
 };
 use serde_json::json;
 
@@ -691,6 +692,72 @@ int main(int argc, char **argv) {
 }
 "#;
 
+/// The file manager sees what the app wrote, and what it writes looks to the
+/// app like its own files. A full volume is reported and leaves nothing.
+fn file_manager_shares_the_volume(h: &Harness, app: &AppName, data: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt;
+
+    let path = |p: &str| VolumePath::parse(p).unwrap();
+    let read = Operation::VolumeReadFile(ReadFile {
+        app: app.clone(),
+        path: path("hello"),
+        offset: 0,
+    });
+    let OkDetail::FileChunk { data: bytes, .. } = ok(h, read) else {
+        panic!("expected FileChunk");
+    };
+    assert_eq!(bytes.0, b"kept\n");
+
+    let write = |upload, to: &str| {
+        Operation::VolumeWriteFile(WriteFile {
+            app: app.clone(),
+            path: path(to),
+            upload,
+            write: WriteMode::Create,
+        })
+    };
+    h.write_upload(1, b"from the panel");
+    ok(h, write(1, "upload.txt"));
+    let stored = data.join("upload.txt");
+    assert_eq!(std::fs::read(&stored).unwrap(), b"from the panel");
+    // Same owner as the files the container's root makes.
+    let owner = |p: &std::path::Path| {
+        let m = std::fs::metadata(p).unwrap();
+        (m.uid(), m.gid())
+    };
+    assert_eq!(owner(&stored), owner(&data.join("hello")));
+
+    h.write_upload(2, &vec![1; 80 * 1024 * 1024]);
+    let full = h
+        .call_with_timeout(&Request::new(2, write(2, "big")), Duration::from_secs(60))
+        .unwrap();
+    let Outcome::Err { code, message } = full.outcome else {
+        panic!("80 MiB fit a 64 MiB volume");
+    };
+    assert_eq!(code, ErrorCode::Conflict);
+    assert_eq!(message, "the volume is full");
+
+    let list = Operation::VolumeListDir(ListDir {
+        app: app.clone(),
+        path: VolumePath::root(),
+        offset: 0,
+    });
+    let OkDetail::DirListed { entries, .. } = ok(h, list) else {
+        panic!("expected DirListed");
+    };
+    let mut names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    let expected = [
+        "done",
+        "exec.result",
+        "fill.result",
+        "hello",
+        "self",
+        "upload.txt",
+    ];
+    assert_eq!(names, expected);
+}
+
 /// Mounts volume images the way `keelhost-volumes.service` does, until told
 /// to stop.
 fn mount_unit(
@@ -846,6 +913,8 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
     let read = |f: &str| std::fs::read_to_string(data.join(f)).unwrap_or_default();
     let (fill, hello, exec) = (read("fill.result"), read("hello"), read("exec.result"));
     let listed = ok(&h, Operation::VolumeList);
+
+    file_manager_shares_the_volume(&h, &name, &data);
 
     let target = AppDeployment {
         app: name.clone(),

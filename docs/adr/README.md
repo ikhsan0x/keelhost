@@ -21,6 +21,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0014](0014-static-demo.md) | A static demo of the web UI on GitHub Pages | proposed |
 | [0015](0015-app-changes-and-rollback.md) | Changing an app and rolling back | proposed |
 | [0016](0016-runtime-logs-and-stopping-apps.md) | Runtime logs, and stopping an app | proposed |
+| [0017](0017-file-manager.md) | File manager for an app's volume | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.

@@ -8,6 +8,7 @@
 	import Controls from '#lib/components/app/Controls.svelte';
 	import Deployments from '#lib/components/app/Deployments.svelte';
 	import Environment from '#lib/components/app/Environment.svelte';
+	import Files from '#lib/components/app/Files.svelte';
 	import RuntimeLogs from '#lib/components/app/RuntimeLogs.svelte';
 	import Settings from '#lib/components/app/Settings.svelte';
 	import Storage from '#lib/components/app/Storage.svelte';
@@ -29,6 +30,7 @@
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import Braces from '@lucide/svelte/icons/braces';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
+	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import TimeRange from '#lib/components/TimeRange.svelte';
 	import Metric from '#lib/components/Metric.svelte';
@@ -42,6 +44,7 @@
 		{ id: 'deployments', name: 'Deployments', icon: Rocket },
 		{ id: 'logs', name: 'Logs', icon: Terminal },
 		{ id: 'environment', name: 'Environment', icon: Braces },
+		{ id: 'files', name: 'Files', icon: FolderOpen },
 		{ id: 'storage', name: 'Storage', icon: HardDrive },
 		{ id: 'settings', name: 'Settings', icon: Settings2 }
 	];
@@ -306,6 +309,8 @@
 		{/if}
 		{#if showBuild}<BuildLogs {slug} {builds} {logId} onselect={openLog} />
 		{:else}<RuntimeLogs {slug} live={!!app.live} stopped={app.stopped} />{/if}
+	{:else if tab === 'files'}
+		<Files {slug} volume={app.volume} folder={page.url.searchParams.get('path') ?? ''} />
 	{:else if tab === 'storage'}
 		<Storage {slug} volume={app.volume} onchange={load} />
 	{:else if tab === 'environment'}

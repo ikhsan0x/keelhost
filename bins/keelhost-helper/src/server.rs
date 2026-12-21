@@ -4,7 +4,9 @@
 //! operations themselves stay serialized: every operation except a build
 //! takes one lock, so Caddy and Docker changes never interleave. Builds
 //! take a lock of their own, so one long build runs at a time without
-//! blocking route changes or the monitor's reads.
+//! blocking route changes or the monitor's reads. File operations in
+//! volumes have a lock too: they touch neither Docker nor Caddy, so a slow
+//! image pull does not hold up a download, or the other way round.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
@@ -13,14 +15,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use kh_protocol::{
-    ErrorCode, FRAME_HEADER_LEN, OkDetail, Operation, ProtocolError, Request, Response, decode_len,
-    decode_request, encode_frame,
+    AppName, ErrorCode, FRAME_HEADER_LEN, HexBytes, OkDetail, Operation, ProtocolError, Request,
+    Response, WriteFile, decode_len, decode_request, encode_frame,
 };
 
 use crate::caddy::{CaddyAdmin, CaddyError};
 use crate::config::Config;
 use crate::context;
 use crate::docker::{DockerApi, DockerError};
+use crate::files::{FileError, VolumeFiles};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
 use crate::volume::{VolumeError, Volumes};
@@ -31,10 +34,12 @@ pub struct Server {
     caddy: CaddyAdmin,
     docker: DockerApi,
     volumes: Option<Volumes>,
-    /// Held while any operation other than a build runs.
+    /// Held while any operation without a lock of its own runs.
     ops: Mutex<()>,
     /// Held while a build runs.
     builds: Mutex<()>,
+    /// Held while an operation on files in a volume runs.
+    files: Mutex<()>,
     connections: AtomicUsize,
 }
 
@@ -58,6 +63,7 @@ impl Server {
             volumes,
             ops: Mutex::new(()),
             builds: Mutex::new(()),
+            files: Mutex::new(()),
             connections: AtomicUsize::new(0),
         }
     }
@@ -202,6 +208,12 @@ impl Server {
     pub fn dispatch(&self, cred: &PeerCred, req: &Request) -> Response {
         let lock = match req.op {
             Operation::DockerBuildImage(_) => &self.builds,
+            Operation::VolumeListDir(_)
+            | Operation::VolumeReadFile(_)
+            | Operation::VolumeWriteFile(_)
+            | Operation::VolumeMakeDir(_)
+            | Operation::VolumeRename(_)
+            | Operation::VolumeRemove(_) => &self.files,
             _ => &self.ops,
         };
         // A poisoned lock only means an earlier request panicked; the
@@ -361,7 +373,70 @@ impl Server {
                 let (volumes, truncated) = self.volumes()?.list().map_err(volume_err)?;
                 Ok(OkDetail::Volumes { volumes, truncated })
             }
+            Operation::VolumeListDir(args) => {
+                invariants::check_list_dir(args).map_err(violation)?;
+                let page = self
+                    .files_of(&args.app)?
+                    .list(&args.path, args.offset)
+                    .map_err(file_err)?;
+                Ok(OkDetail::DirListed {
+                    entries: page.entries,
+                    next: page.next,
+                    incomplete: page.incomplete,
+                })
+            }
+            Operation::VolumeReadFile(args) => {
+                invariants::check_file(&args.app, &args.path).map_err(violation)?;
+                let (data, size, version) = self
+                    .files_of(&args.app)?
+                    .read(&args.path, args.offset)
+                    .map_err(file_err)?;
+                Ok(OkDetail::FileChunk {
+                    data: HexBytes(data),
+                    size,
+                    version,
+                })
+            }
+            Operation::VolumeWriteFile(args) => {
+                invariants::check_write_file(args).map_err(violation)?;
+                let (mut upload, _) = context::open_upload(
+                    &self.config.upload_dir,
+                    args.upload,
+                    &[cred.uid],
+                    WriteFile::MAX_BYTES,
+                )
+                .map_err(|e| (ErrorCode::InvariantViolation, e.to_string()))?;
+                let version = self
+                    .files_of(&args.app)?
+                    .write(&args.path, &mut upload, &args.write)
+                    .map_err(file_err)?;
+                Ok(OkDetail::FileWritten { version })
+            }
+            Operation::VolumeMakeDir(args) => {
+                invariants::check_file(&args.app, &args.path).map_err(violation)?;
+                let files = self.files_of(&args.app)?;
+                files.make_dir(&args.path).map_err(file_err)?;
+                Ok(OkDetail::PathChanged)
+            }
+            Operation::VolumeRename(args) => {
+                invariants::check_rename(args).map_err(violation)?;
+                let files = self.files_of(&args.app)?;
+                files.rename(&args.from, &args.to).map_err(file_err)?;
+                Ok(OkDetail::PathChanged)
+            }
+            Operation::VolumeRemove(args) => {
+                invariants::check_file(&args.app, &args.path).map_err(violation)?;
+                let files = self.files_of(&args.app)?;
+                files.remove(&args.path, args.recursive).map_err(file_err)?;
+                Ok(OkDetail::PathChanged)
+            }
         }
+    }
+
+    /// The app's own files; fails unless its volume is mounted right now.
+    fn files_of(&self, app: &AppName) -> Result<VolumeFiles, OpError> {
+        let data = self.volumes()?.bind_source(app).map_err(volume_err)?;
+        VolumeFiles::open(&data).map_err(file_err)
     }
 
     fn volumes(&self) -> Result<&Volumes, OpError> {
@@ -396,6 +471,15 @@ fn volume_err(e: VolumeError) -> OpError {
         }
         VolumeError::NotMounted(_) | VolumeError::Mkfs(_) => ErrorCode::Upstream,
         VolumeError::Unsafe(_) | VolumeError::Io(_) => ErrorCode::Internal,
+    };
+    (code, e.to_string())
+}
+
+fn file_err(e: FileError) -> OpError {
+    let code = match e {
+        FileError::NotFound => ErrorCode::NotFound,
+        FileError::Refused(_) => ErrorCode::Conflict,
+        FileError::Io(_) => ErrorCode::Internal,
     };
     (code, e.to_string())
 }

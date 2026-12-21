@@ -7,6 +7,7 @@ mod apps;
 mod auth;
 mod backups;
 mod error;
+mod files;
 mod jobs;
 mod monitoring;
 mod runtime;
@@ -15,9 +16,11 @@ mod session;
 mod settings;
 mod state;
 mod throttle;
+mod uploads;
 
 use std::future::Future;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::HeaderValue;
 use axum::routing::any;
 use axum::{Json, Router, middleware};
@@ -51,6 +54,7 @@ async fn healthz() -> Json<Health> {
     tags(
         (name = "auth", description = "Setup, login and step-up"),
         (name = "apps", description = "Apps, deploys and environment"),
+        (name = "files", description = "Files in an app's volume"),
         (name = "jobs", description = "Background jobs"),
         (name = "settings", description = "Server settings and integrations"),
         (name = "monitoring", description = "Metrics, alerts and the audit log"),
@@ -87,6 +91,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(apps::put_env, apps::delete_env))
         .routes(routes!(apps::put_volume))
         .routes(routes!(apps::list_volumes))
+        .routes(routes!(files::list_files, files::remove_file))
+        .merge(file_bodies())
+        .routes(routes!(files::make_folder))
+        .routes(routes!(files::rename_file))
         .routes(routes!(jobs::list_jobs))
         .routes(routes!(jobs::get_job))
         .routes(routes!(settings::get_settings))
@@ -111,6 +119,22 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::put_backup_schedule))
         .routes(routes!(backups::run_backup))
         .routes(routes!(backups::list_snapshots))
+}
+
+/// File contents need other body limits than the usual 2 MiB: uploads are
+/// counted while they stream to disk, and text is checked after parsing.
+fn file_bodies() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(files::download_file, files::upload_file))
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(files::read_text, files::save_text))
+                .layer(DefaultBodyLimit::max(files::TEXT_BODY_LIMIT)),
+        )
 }
 
 /// The OpenAPI document, for `cargo xtask openapi` and the web client.
