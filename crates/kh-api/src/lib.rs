@@ -9,6 +9,7 @@ mod backups;
 mod error;
 mod jobs;
 mod monitoring;
+mod runtime;
 mod security;
 mod session;
 mod settings;
@@ -78,6 +79,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(apps::deploy_app))
         .routes(routes!(app_edit::put_domains))
         .routes(routes!(app_edit::roll_back))
+        .routes(routes!(runtime::runtime_logs))
+        .routes(routes!(runtime::stop_app))
+        .routes(routes!(runtime::start_app))
+        .routes(routes!(runtime::restart_app))
         .routes(routes!(apps::build_log))
         .routes(routes!(apps::put_env, apps::delete_env))
         .routes(routes!(apps::put_volume))

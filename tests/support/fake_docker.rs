@@ -38,6 +38,9 @@ pub struct DockerState {
     /// Built images lose their labels, simulating a Dockerfile that
     /// cleared them or a daemon that ignored the `labels` option.
     pub build_drops_labels: bool,
+    /// Container name -> its log as (stream number, entry). An entry is at
+    /// most 127 bytes, so the frame header stays valid UTF-8.
+    pub logs: BTreeMap<String, Vec<(u8, String)>>,
     /// How long a build takes.
     pub build_delay: Option<std::time::Duration>,
 }
@@ -168,15 +171,29 @@ impl FakeDocker {
                 let rest = &r["/containers/".len()..];
                 let (name, action) = rest.split_once('/').unwrap_or((rest, ""));
                 let tamper = st.tamper.clone();
+                let log = st.logs.get(name).cloned().unwrap_or_default();
                 let Some(entry) = st.containers.get_mut(name) else {
                     return (404, msg("No such container"));
                 };
                 match (m, action) {
                     ("GET", "json") => (200, inspect(entry, tamper)),
                     ("GET", "stats") => (200, fake_stats(&entry.0).to_string()),
-                    ("POST", "start") => {
-                        entry.1 = true;
-                        (204, String::new())
+                    ("GET", "logs") => {
+                        let skip = log
+                            .len()
+                            .saturating_sub(param(query, "tail").parse().unwrap());
+                        let frames = log[skip..].iter().map(|(stream, entry)| {
+                            let (s, len) = (char::from(*stream), char::from(entry.len() as u8));
+                            assert!(len.is_ascii());
+                            format!("{s}\0\0\0\0\0\0{len}{entry}")
+                        });
+                        (200, frames.collect())
+                    }
+                    ("POST", "start" | "stop") => {
+                        let run = action == "start";
+                        let status = if entry.1 == run { 304 } else { 204 };
+                        entry.1 = run;
+                        (status, String::new())
                     }
                     ("DELETE", "") => {
                         st.containers.remove(name);
@@ -257,7 +274,7 @@ fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>) -> String {
     };
     json!({
         "Image": id,
-        "Config": { "Labels": create["Labels"].clone(), "Image": create["Image"].clone() },
+        "Config": { "Labels": create["Labels"].clone(), "Image": create["Image"].clone(), "Env": create["Env"].clone() },
         "HostConfig": host_config,
         "State": { "Status": if *running { "running" } else { "created" }, "OOMKilled": false },
         "RestartCount": 0

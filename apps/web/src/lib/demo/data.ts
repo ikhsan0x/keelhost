@@ -72,6 +72,7 @@ function apps(t: number): App[] {
 			domains: ['blog.example.com', 'www.blog.example.com'],
 			limits: { cpu_millis: 1000, memory_mib: 1024, pids: 256 },
 			volume: { path: '/data', size_mib: 5120, used_bytes: 1.9 * GIB, mounted: true },
+			stopped: false,
 			env: ['DATABASE_URL', 'SESSION_SECRET', 'SMTP_HOST'],
 			deployments: [
 				finishedDeployment(48, t - 2 * HOUR, 74, true),
@@ -86,6 +87,7 @@ function apps(t: number): App[] {
 			domains: ['docs.example.com'],
 			limits: { cpu_millis: 500, memory_mib: 256, pids: 128 },
 			volume: null,
+			stopped: false,
 			env: [],
 			deployments: [finishedDeployment(47, t - 9 * HOUR, 12, true), replaced(finishedDeployment(39, t - 6 * DAY, 14, true))]
 		},
@@ -96,6 +98,7 @@ function apps(t: number): App[] {
 			domains: ['status.example.com'],
 			limits: { cpu_millis: 500, memory_mib: 512, pids: 256 },
 			volume: { path: '/app/data', size_mib: 1024, used_bytes: 946 * MIB, mounted: true },
+			stopped: false,
 			env: ['TZ'],
 			deployments: [finishedDeployment(44, t - 3 * DAY, 9, false)]
 		},
@@ -106,6 +109,7 @@ function apps(t: number): App[] {
 			domains: ['api.shop.example.com'],
 			limits: { cpu_millis: 1000, memory_mib: 512, pids: 256 },
 			volume: null,
+			stopped: false,
 			env: ['STRIPE_KEY', 'DATABASE_URL'],
 			deployments: [finishedDeployment(45, t - 2 * DAY, 18, false)]
 		}
@@ -224,4 +228,25 @@ export function buildLog(slug: string, d: Schemas['DeploymentView']): string {
 	if (d.error) return [...lines, '#6 9.871 Error: Cannot find module "./theme"', `ERROR: ${d.error}`].join('\n');
 	if (!d.finished_at) return lines.slice(0, 7).join('\n');
 	return [...lines, '#6 11.020 Build complete', `Built ${d.image_digest}`].join('\n');
+}
+
+/** The newest output of a running app: one line every few seconds. */
+export function runtimeLog(slug: string, port: number, count: number, since: number, until: number, down: boolean) {
+	const EVERY = 7;
+	const PATHS = ['/', '/about', '/assets/app.css', '/health', '/posts/42', '/favicon.ico'];
+	const last = Math.floor(until / EVERY);
+	const first = Math.max(Math.ceil(since / EVERY) + 1, last - count + 2);
+	const line = (at: number, text: string, stderr = false): Schemas['LogLineView'] => ({
+		at: new Date(at * 1000).toISOString(),
+		stderr,
+		text
+	});
+	const lines = [line(since, `${slug} listening on port ${port}`)];
+	for (let n = first; n <= last; n++) {
+		const r = parseInt(hex(n, 6), 16);
+		if (down) lines.push(line(n * EVERY, 'Error: cannot reach [DATABASE_URL]: connection refused', true));
+		else if (r % 23 === 0) lines.push(line(n * EVERY, 'warning: slow request (812 ms)', true));
+		else lines.push(line(n * EVERY, `GET ${PATHS[r % PATHS.length]} 200 ${(r % 40) + 3}ms`));
+	}
+	return lines.slice(-count);
 }

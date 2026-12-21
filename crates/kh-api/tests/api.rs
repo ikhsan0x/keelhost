@@ -36,6 +36,36 @@ struct Harness {
     _staging: Option<tempfile::TempDir>,
 }
 
+/// Answers `docker.app_logs` for deployment 1 and refuses the others.
+struct LogHelper;
+
+impl kh_deploy::Helper for LogHelper {
+    async fn call(
+        &self,
+        op: kh_protocol::Operation,
+    ) -> Result<kh_protocol::OkDetail, kh_deploy::HelperError> {
+        use kh_protocol::{ErrorCode, LogLine, LogStream, OkDetail, Operation};
+        let Operation::DockerAppLogs(req) = op else {
+            panic!("the API only reads logs, not {op:?}")
+        };
+        if req.deployment != 1 {
+            return Err(kh_deploy::HelperError::Refused {
+                op: "docker.app_logs",
+                code: ErrorCode::Conflict,
+                message: "the container is gone".into(),
+            });
+        }
+        Ok(OkDetail::AppLogs {
+            lines: vec![LogLine {
+                stream: LogStream::Stderr,
+                at: "2026-12-21T10:00:00Z".into(),
+                text: format!("{} asked for {}", req.app.as_str(), req.lines),
+            }],
+            truncated: true,
+        })
+    }
+}
+
 struct Reply {
     status: StatusCode,
     headers: axum::http::HeaderMap,
@@ -71,6 +101,7 @@ impl Harness {
             jobs.clone(),
             config,
         );
+        state = state.with_logs(Arc::new(LogHelper));
         let mut staging = None;
         if let Some(runner) = runner {
             let dir = tempfile::tempdir().unwrap();
@@ -524,6 +555,10 @@ async fn openapi_lists_every_route() {
         "/api/backups/run",
         "/api/apps/{slug}/volume",
         "/api/apps/{slug}/domains",
+        "/api/apps/{slug}/logs",
+        "/api/apps/{slug}/stop",
+        "/api/apps/{slug}/start",
+        "/api/apps/{slug}/restart",
         "/api/apps/{slug}/deployments/{id}/rollback",
         "/api/volumes",
     ] {
@@ -1306,4 +1341,81 @@ async fn only_a_replaced_version_can_be_rolled_back_to() {
     h.advance(10 * 60);
     let r = h.call("POST", &uri("blog", ids[0]), None).await;
     assert_eq!(r.body["error"], "step_up_required");
+}
+
+#[tokio::test]
+async fn runtime_logs_come_from_the_live_deployment() {
+    let mut h = two_apps().await;
+    let r = h.call("GET", "/api/apps/blog/logs", None).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "nothing is live");
+    go_live(&h, "blog");
+    let r = h.call("GET", "/api/apps/blog/logs", None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["deployment"], 1);
+    assert_eq!(r.body["truncated"], true);
+    assert_eq!(r.body["lines"][0]["text"], "blog asked for 200");
+    assert_eq!(r.body["lines"][0]["stderr"], true);
+    for (query, status) in [
+        ("?lines=500", StatusCode::OK),
+        ("?lines=0", StatusCode::BAD_REQUEST),
+        ("?lines=501", StatusCode::BAD_REQUEST),
+        ("?lines=x", StatusCode::BAD_REQUEST),
+    ] {
+        let r = h
+            .call("GET", &format!("/api/apps/blog/logs{query}"), None)
+            .await;
+        assert_eq!(r.status, status, "{query}");
+    }
+    go_live(&h, "blog");
+    let r = h.call("GET", "/api/apps/blog/logs", None).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.body["message"], "the container is gone");
+    h.cookie = None;
+    let r = h.call("GET", "/api/apps/blog/logs", None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+fn go_live(h: &Harness, app: &str) {
+    let place = kh_store::apps::Placement {
+        image: "ghcr.io/acme/blog@sha256:a",
+        digest: "sha256:a",
+        container_port: 8080,
+    };
+    let id = h.store.create_deployment(app, h.now()).unwrap();
+    h.store.assign_port(id, &place, &(20000..=20009)).unwrap();
+    h.store.promote_deployment(app, id, h.now()).unwrap();
+}
+
+#[tokio::test]
+async fn stop_start_and_restart_are_queued_for_a_live_app() {
+    let mut h = two_apps().await;
+    go_live(&h, "blog");
+    for action in ["stop", "start", "restart"] {
+        let r = h
+            .call("POST", &format!("/api/apps/blog/{action}"), None)
+            .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+        assert_eq!(r.body["kind"], action);
+        let r = h
+            .call("POST", &format!("/api/apps/other/{action}"), None)
+            .await;
+        assert_eq!(r.status, StatusCode::CONFLICT);
+        let r = h
+            .call("POST", &format!("/api/apps/none/{action}"), None)
+            .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND);
+    }
+    h.store.set_app_stopped("blog", true, h.now()).unwrap();
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(r.body["stopped"], true);
+    let r = h.call("GET", "/api/overview", None).await;
+    assert_eq!(r.body["apps"][0]["stopped"], true);
+    assert_eq!(r.body["apps"][1]["stopped"], false);
+    h.advance(10 * 60);
+    for action in ["stop", "start", "restart"] {
+        let r = h
+            .call("POST", &format!("/api/apps/blog/{action}"), None)
+            .await;
+        assert_eq!(r.body["error"], "step_up_required");
+    }
 }
