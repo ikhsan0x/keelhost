@@ -362,19 +362,23 @@ fn build_and_run_against_real_docker() {
     assert_eq!(image.repository(), ImageRef::built_repository(&name));
     assert!(!log.is_empty());
 
+    // Removing the container keeps the image, so a rollback can run the
+    // same build again as a new deployment (ADR-0015).
     let mut run = run_app(&app, image, 8080, 29872);
-    run.deployment = 2;
-    ok(&h, Operation::DockerRunApp(run));
-    let line = http_status(29872, Duration::from_secs(20));
-    ok(
-        &h,
-        Operation::DockerRemoveAppContainer(AppDeployment {
-            app: name,
-            deployment: 2,
-        }),
-    );
-    let line = line.expect("built app did not answer on 127.0.0.1:29872");
-    assert!(line.contains(" 200 "), "{line}");
+    for deployment in [2, 3] {
+        run.deployment = deployment;
+        ok(&h, Operation::DockerRunApp(run.clone()));
+        let line = http_status(29872, Duration::from_secs(20));
+        ok(
+            &h,
+            Operation::DockerRemoveAppContainer(AppDeployment {
+                app: name.clone(),
+                deployment,
+            }),
+        );
+        let line = line.expect("built app did not answer on 127.0.0.1:29872");
+        assert!(line.contains(" 200 "), "{deployment}: {line}");
+    }
 }
 
 /// Packs `files` the way the panel does after a clone, builds the context

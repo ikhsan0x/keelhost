@@ -7,9 +7,10 @@
 	import BuildLogs from '#lib/components/app/BuildLogs.svelte';
 	import Deployments from '#lib/components/app/Deployments.svelte';
 	import Environment from '#lib/components/app/Environment.svelte';
+	import Settings from '#lib/components/app/Settings.svelte';
 	import Storage from '#lib/components/app/Storage.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
-	import { bytes, duration, pct } from '#lib/format.ts';
+	import { bytes, deploymentState, duration, pct } from '#lib/format.ts';
 	import { api, server, message, when, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
 	import Cpu from '@lucide/svelte/icons/cpu';
@@ -25,6 +26,7 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import Braces from '@lucide/svelte/icons/braces';
+	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import TimeRange from '#lib/components/TimeRange.svelte';
 	import Metric from '#lib/components/Metric.svelte';
@@ -38,11 +40,12 @@
 		{ id: 'deployments', name: 'Deployments', icon: Rocket },
 		{ id: 'logs', name: 'Build logs', icon: Terminal },
 		{ id: 'environment', name: 'Environment', icon: Braces },
-		{ id: 'storage', name: 'Storage', icon: HardDrive }
+		{ id: 'storage', name: 'Storage', icon: HardDrive },
+		{ id: 'settings', name: 'Settings', icon: Settings2 }
 	];
 	const tab = $derived(tabs.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? 'overview');
 	const runtime = $derived(server.overview?.apps.find((a) => a.slug === slug));
-	const builds = $derived(app?.deployments.filter((d) => d.source_commit) ?? []);
+	const builds = $derived(app?.deployments.filter((d) => d.source_commit && !d.rollback_of) ?? []);
 	const logId = $derived(
 		builds.find((d) => String(d.id) === page.url.searchParams.get('deployment'))?.id ?? builds[0]?.id
 	);
@@ -252,7 +255,7 @@
 						<div class="flex-1">
 							<div class="flex gap-2 items-center flex-wrap">
 								<strong>#{d.id}</strong><StatusBadge
-									label={d.id === app.live?.id ? 'Live' : d.state}
+									label={d.id === app.live?.id ? 'Live' : deploymentState(d.state)}
 									ok={d.id === app.live?.id ? true : d.error ? false : null}
 								/>
 							</div>
@@ -260,7 +263,7 @@
 						</div>
 						<code class="hidden sm:block text-xs">{d.source_commit?.slice(0, 8)}</code>
 						<small>{duration(d)}</small>
-						{#if d.source_commit}<button class="plain" onclick={() => openLog(d.id)}>
+						{#if d.source_commit && !d.rollback_of}<button class="plain" onclick={() => openLog(d.id)}>
 								Logs <ChevronRight size={14} />
 							</button>{/if}
 					</div>
@@ -287,7 +290,9 @@
 		<Storage {slug} volume={app.volume} onchange={load} />
 	{:else if tab === 'environment'}
 		<Environment {slug} names={app.env} onchange={load} />
+	{:else if tab === 'settings'}
+		<Settings {app} onchange={load} />
 	{:else}
-		<Deployments {app} onlog={openLog} />
+		<Deployments {app} {running} onlog={openLog} onchange={load} />
 	{/if}
 {:else if !error}<div class="placeholder" role="status">Loading application…</div>{/if}

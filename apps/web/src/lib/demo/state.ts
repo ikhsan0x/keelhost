@@ -1,0 +1,123 @@
+// State of the static demo (ADR-0014) and what its handlers share.
+import type { Schemas } from '#lib/panel.svelte.ts';
+import { finishedDeployment, hex, initialState, MIB, now, replaced, type DemoState } from '#lib/demo/data.ts';
+
+export type Context = {
+	params: Record<string, string>;
+	query: URLSearchParams;
+	// Bodies come from the typed client, so handlers cast them to their schema.
+	body: unknown;
+};
+export type Handler = (c: Context) => Response;
+
+const QUEUED_SECS = 2;
+const DEPLOY_SECS = 8;
+const BACKUP_SECS = 5;
+
+export const state: DemoState = initialState();
+/** The app that starts out broken, so the demo shows a failing check. */
+export const broken: { app: string | null } = { app: 'shop-api' };
+
+export const ok = (body: unknown, status = 200) => Response.json(body, { status });
+export const done = () => new Response(null, { status: 204 });
+export function fail(status: number, error: string, message: string): Response {
+	return Response.json({ error, message } satisfies Schemas['ErrorBody'], { status });
+}
+export const notFound = () => fail(404, 'not_found', 'not found');
+
+export function record(action: string, target: string, detail = '', actor = state.me?.username ?? 'admin'): void {
+	state.audit.unshift({ seq: state.audit[0]!.seq + 1, at: now(), actor, action, target, detail });
+}
+
+export const findApp = (slug?: string) => state.apps.find((a) => a.slug === slug);
+export type App = NonNullable<ReturnType<typeof findApp>>;
+
+export function enqueue(kind: string, app: string): Schemas['JobView'] {
+	const at = now();
+	const id = state.jobs[0]!.id + 1;
+	const job = { id, kind, app, state: 'queued', attempts: 0, last_error: null, created_at: at, updated_at: at };
+	state.jobs.unshift(job);
+	record('job.enqueue', app, JSON.stringify({ kind, app }));
+	return job;
+}
+
+const isDeploy = (job: Schemas['JobView']) => job.kind === 'deploy' || job.kind === 'rollback';
+
+/** Moves background work forward by the clock; runs before every answer. */
+export function advance(): void {
+	const t = now();
+	for (const job of state.jobs) {
+		const age = t - job.created_at;
+		const deployment = findApp(job.app ?? '')?.deployments[0];
+		if (job.state === 'queued' && age >= QUEUED_SECS) {
+			Object.assign(job, { state: 'running', attempts: 1, updated_at: t });
+			if (isDeploy(job) && deployment) deployment.state = 'starting';
+		}
+		if (job.state === 'running' && age >= DEPLOY_SECS) {
+			Object.assign(job, { state: 'succeeded', updated_at: t });
+			if (isDeploy(job)) finishDeploy(job.app!, t);
+		}
+	}
+	const run = state.backups.runs[0];
+	if (run?.state === 'running' && t - run.started_at >= BACKUP_SECS) {
+		Object.assign(run, {
+			state: 'succeeded',
+			finished_at: t,
+			snapshot_id: hex(run.id + 900, 64),
+			bytes_added: 1.2 * MIB,
+			files: 214
+		});
+		state.backups.last_success_at = t;
+		record('backup.succeeded', 'backups', run.snapshot_id!.slice(0, 8), 'system');
+	}
+}
+
+function finishDeploy(slug: string, t: number): void {
+	const app = findApp(slug);
+	const d = app?.deployments[0];
+	if (!app || !d) return;
+	const { source_commit, rollback_of } = d;
+	app.deployments = app.deployments.map((x) => (x.state === 'live' ? replaced(x) : x));
+	const finished = finishedDeployment(d.id, d.created_at, t - d.created_at, source_commit != null);
+	// A rollback runs the image of the version it repeats.
+	const image_digest = app.deployments.find((x) => x.id === rollback_of)?.image_digest;
+	app.deployments[0] = {
+		...finished,
+		source_commit,
+		rollback_of,
+		image_digest: image_digest ?? finished.image_digest
+	};
+	if (app.volume) app.volume = { ...app.volume, mounted: true, used_bytes: app.volume.used_bytes ?? 4 * MIB };
+	if (broken.app !== slug) return;
+	broken.app = null;
+	for (const alert of state.alerts) {
+		if (alert.subject === slug && !alert.resolved_at) alert.resolved_at = t;
+	}
+	record('alert.resolve', slug, 'app_down', 'system');
+}
+
+export const live = (app: App) => app.deployments.find((d) => d.state === 'live') ?? null;
+
+export function view(app: App): Schemas['AppView'] {
+	const { deployments: _deployments, env: _env, ...rest } = app;
+	return { ...rest, live: live(app) };
+}
+
+export function detail(app: App): Schemas['AppDetail'] {
+	return { ...app, live: live(app), jobs: state.jobs.filter((j) => j.app === app.slug).slice(0, 10) };
+}
+
+/** Wraps a change that the panel allows only after a fresh second factor. */
+export function stepUp(handler: Handler): Handler {
+	return (c) =>
+		(state.me?.step_up_until ?? 0) > now()
+			? handler(c)
+			: fail(403, 'step_up_required', 'confirm with your authenticator code first');
+}
+
+export function withApp(handler: (app: App, c: Context) => Response): Handler {
+	return (c) => {
+		const app = findApp(c.params.slug);
+		return app ? handler(app, c) : notFound();
+	};
+}

@@ -7,6 +7,7 @@
 //! interleave. Calls are blocking; async callers use `spawn_blocking`.
 
 pub mod alerts;
+pub mod app_edit;
 pub mod apps;
 pub mod audit;
 pub mod auth;
@@ -74,6 +75,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0006_volumes",
         include_str!("../../../migrations/state/0006_volumes.sql"),
+    ),
+    (
+        "0007_rollback",
+        include_str!("../../../migrations/state/0007_rollback.sql"),
     ),
 ];
 

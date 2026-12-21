@@ -44,7 +44,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_app"];
-        put?: never;
+        put: operations["update_app"];
         post?: never;
         delete: operations["delete_app"];
         options?: never;
@@ -77,6 +77,38 @@ export interface paths {
         };
         get: operations["build_log"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{slug}/deployments/{id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["roll_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{slug}/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_domains"];
         post?: never;
         delete?: never;
         options?: never;
@@ -666,6 +698,8 @@ export interface components {
             volume?: components["schemas"]["VolumeBody"] | null;
         };
         DeploymentView: {
+            /** @description Whether this version was live before and can be run again. */
+            can_roll_back: boolean;
             /** Format: int64 */
             created_at: number;
             error?: string | null;
@@ -674,10 +708,22 @@ export interface components {
             /** Format: int64 */
             id: number;
             image_digest?: string | null;
+            /**
+             * Format: int64
+             * @description The deployment this one repeats, for a rollback.
+             */
+            rollback_of?: number | null;
             /** @description Git commit that was built, for Git sources. */
             source_commit?: string | null;
             /** @description pending, building, starting, live, failed or rolled_back. */
             state: string;
+        };
+        DomainsBody: {
+            /**
+             * @description The complete list, 1 to 16 hostnames. A domain left out stops being
+             *     served by this app.
+             */
+            domains: string[];
         };
         EnvValueBody: {
             value: string;
@@ -910,6 +956,17 @@ export interface components {
             /** @description Base32 secret for manual entry. */
             secret: string;
         };
+        /** @description Replaces an app's settings as a whole. */
+        UpdateApp: {
+            /**
+             * Format: int32
+             * @description Port the app listens on inside its container. Static sites always
+             *     use 8080, so this is ignored for them.
+             */
+            internal_port?: number | null;
+            limits: components["schemas"]["Limits"];
+            source: components["schemas"]["SourceBody"];
+        };
         /**
          * @description A persistent volume for the app (ADR-0012). Its size is fixed once the
          *     volume exists and is also the app's disk quota.
@@ -1099,6 +1156,58 @@ export interface operations {
             };
         };
     };
+    update_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateApp"];
+            };
+        };
+        responses: {
+            /** @description Saved; applies on the next deploy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     delete_app: {
         parameters: {
             query?: never;
@@ -1187,6 +1296,118 @@ export interface operations {
             };
             /** @description No such deployment, or it was not built here */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    roll_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+                /** @description Deployment to run again */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rollback queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description This deployment was never live, or is live now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_domains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsBody"];
+            };
+        };
+        responses: {
+            /** @description Saved; the job updates DNS and the route */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another app has one of the domains */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
