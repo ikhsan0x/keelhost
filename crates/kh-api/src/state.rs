@@ -3,11 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kh_deploy::LogReader;
 use kh_deploy::backup::Backups;
+use kh_deploy::{FileAccess, LogReader};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
+
+use crate::files::Files;
+use crate::uploads::Uploads;
 
 /// Seconds since the Unix epoch. Injected so tests can move time.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -43,6 +46,8 @@ pub struct Inner {
     pub(crate) backups: Option<Arc<Backups>>,
     /// Reads runtime logs through the helper; `None` when there is none.
     pub(crate) logs: Option<Arc<dyn LogReader>>,
+    /// Reads and changes files in volumes; `None` when there is no helper.
+    pub(crate) files: Option<Files>,
 }
 
 #[derive(Clone)]
@@ -87,6 +92,7 @@ impl AppState {
             config,
             backups: None,
             logs: None,
+            files: None,
         }))
     }
 
@@ -116,6 +122,27 @@ impl AppState {
             Err(shared) => {
                 tracing::error!("logs were added after the state was shared; they stay off");
                 Self(shared)
+            }
+        }
+    }
+
+    /// Adds the file manager. `upload_dir` must be the helper's
+    /// `--upload-dir`; it is created, and emptied of old uploads. Call right
+    /// after [`AppState::new`].
+    pub fn with_files(
+        self,
+        access: Arc<dyn FileAccess>,
+        upload_dir: PathBuf,
+    ) -> std::io::Result<Self> {
+        let uploads = Uploads::open(upload_dir)?;
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.files = Some(Files { access, uploads });
+                Ok(Self(Arc::new(inner)))
+            }
+            Err(shared) => {
+                tracing::error!("files were added after the state was shared; they stay off");
+                Ok(Self(shared))
             }
         }
     }

@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use kh_protocol::{
-    AppName, ApplyRoute, BuildImage, EnsureVolume, ImageRef, MountPath, ReadLogs, RunApp, Upstream,
+    AppName, ApplyRoute, BuildImage, EnsureVolume, ImageRef, ListDir, MountPath, ReadLogs,
+    RenamePath, RunApp, Upstream, VolumePath, WriteFile,
 };
 
 /// App names that would be confusing or collide with Keelhost's own routes.
@@ -160,6 +161,33 @@ pub fn check_volume_list() {}
 /// in `docker::parse_managed_list`: only containers whose labels and name
 /// both say they are Keelhost's are ever inspected.
 pub fn check_stats() {}
+
+/// The volume's own directory can be listed, but not read as a file,
+/// replaced, renamed or removed.
+pub fn check_file(app: &AppName, path: &VolumePath) -> Result<(), Violation> {
+    check_app(app)?;
+    if path.is_root() {
+        return violation("the path must name something inside the volume");
+    }
+    Ok(())
+}
+
+pub fn check_list_dir(req: &ListDir) -> Result<(), Violation> {
+    check_app(&req.app)
+}
+
+pub fn check_write_file(req: &WriteFile) -> Result<(), Violation> {
+    check_file(&req.app, &req.path)?;
+    if req.upload == 0 {
+        return violation("upload number must be non-zero");
+    }
+    Ok(())
+}
+
+pub fn check_rename(req: &RenamePath) -> Result<(), Violation> {
+    check_file(&req.app, &req.from)?;
+    check_file(&req.app, &req.to)
+}
 
 pub fn check_deployment(deployment: u64) -> Result<(), Violation> {
     if deployment == 0 || deployment > 999_999_999 {

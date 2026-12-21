@@ -2,6 +2,7 @@
 // (ADR-0014). `bun run check:demo` fails if an API path has no handler here.
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { appRoutes } from '#lib/demo/apps.ts';
+import { fileRoutes } from '#lib/demo/files.ts';
 import { hex, MIB, now } from '#lib/demo/data.ts';
 import { appPoint, appSeries, hostNow, hostSeries } from '#lib/demo/metrics.ts';
 import {
@@ -103,6 +104,7 @@ export const routes: Record<string, Handler> = {
 	'GET /api/audit/verify': () => ok({ intact: true } satisfies Schemas['AuditVerification']),
 
 	...appRoutes,
+	...fileRoutes,
 	'GET /api/jobs': () => ok(state.jobs.slice(0, 50)),
 	'GET /api/jobs/{id}': ({ params }) => {
 		const job = state.jobs.find((j) => String(j.id) === params.id);
@@ -177,6 +179,14 @@ const compiled = Object.entries(routes).map(([key, handler]) => {
 	return { method, names, handler, pattern: new RegExp(`^${path.replace(/\{\w+\}/g, '([^/]+)')}$`) };
 });
 
+/** Uploads arrive as bytes, everything else as JSON. */
+async function readBody(request: Request): Promise<unknown> {
+	const upload = request.headers.get('Content-Type') === 'application/octet-stream';
+	const bytes = new Uint8Array(await request.arrayBuffer());
+	if (upload || !bytes.length) return upload ? bytes : undefined;
+	return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 /** Answers one API request from memory. */
 export async function answer(request: Request): Promise<Response> {
 	const url = new URL(request.url);
@@ -185,8 +195,7 @@ export async function answer(request: Request): Promise<Response> {
 		const match = method === request.method ? pattern.exec(url.pathname) : null;
 		if (!match) continue;
 		const params = Object.fromEntries(names.map((n, i) => [n, decodeURIComponent(match[i + 1]!)]));
-		const text = await request.text();
-		return handler({ params, query: url.searchParams, body: text ? JSON.parse(text) : undefined });
+		return handler({ params, query: url.searchParams, body: await readBody(request) });
 	}
 	return notFound();
 }

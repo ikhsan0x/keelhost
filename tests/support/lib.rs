@@ -19,7 +19,9 @@ use kh_protocol::{FRAME_HEADER_LEN, Request, Response, decode_len, decode_respon
 use serde_json::{Value, json};
 
 mod fake_docker;
+mod volume_env;
 pub use fake_docker::{DockerState, FAKE_BUILD_ID, FAKE_DIGEST, FakeDocker, decode};
+pub use volume_env::VolumeEnv;
 
 /// One request the fake Caddy received.
 #[derive(Debug, Clone)]
@@ -207,8 +209,11 @@ impl Harness {
         let helper_socket = dir.path().join("helper.sock");
         let build_dir = dir.path().join("builds");
         std::fs::create_dir(&build_dir).unwrap();
+        let upload_dir = dir.path().join("uploads");
+        std::fs::create_dir(&upload_dir).unwrap();
         let mut config = Config {
             build_dir,
+            upload_dir,
             socket_path: helper_socket.clone(),
             allowed_uids: allowed_uids.unwrap_or_else(|| vec![current_uid()]),
             caddy_admin_socket: caddy.socket.clone(),
@@ -238,6 +243,17 @@ impl Harness {
         let dir = self.build_dir().join(app);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{build}.tar"));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// Leaves an upload for the helper the way the panel would.
+    pub fn write_upload(&self, upload: u64, bytes: &[u8]) -> PathBuf {
+        let path = self
+            .dir
+            .path()
+            .join("uploads")
+            .join(format!("{upload}.bin"));
         std::fs::write(&path, bytes).unwrap();
         path
     }

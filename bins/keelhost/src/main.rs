@@ -19,6 +19,8 @@
 //!
 //! Git builds write their contexts to `$KEELHOST_STATE_DIR/builds` (the
 //! helper's `--build-dir`) and check out into `$KEELHOST_STATE_DIR/checkouts`.
+//! Uploads for app volumes pass through `$KEELHOST_STATE_DIR/uploads` (the
+//! helper's `--upload-dir`).
 //! Backups stage in `$KEELHOST_STATE_DIR/backup-staging` and keep restic's
 //! cache in `$KEELHOST_STATE_DIR/restic-cache`.
 
@@ -181,7 +183,9 @@ async fn main() -> anyhow::Result<()> {
         .context("cleaning up after an interrupted backup")?;
     let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config)
         .with_backups(backups.clone())
-        .with_logs(helper);
+        .with_logs(helper.clone())
+        .with_files(helper, cfg.state_dir.join("uploads"))
+        .context("preparing the upload directory")?;
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut monitor_stop = stop_rx.clone();

@@ -146,3 +146,20 @@ A v5 peer gets `unsupported_version`. See ADR-0016 for the design.
 | `docker.app_logs` | `app`, `deployment`, `lines` (1 to 500) | Checks the container's labels, reads its newest log entries (10 MiB cap), removes control characters, replaces the container's own environment values with `[NAME]` and returns at most 48 KiB of lines. |
 | `docker.stop_app` | `app`, `deployment` | Checks the labels, then stops the container with 10 seconds of grace. Stopping a stopped container succeeds (`was_running: false`). |
 | `docker.start_app` | `app`, `deployment` | Checks the labels and that any bind mount is the app's own mounted volume, then starts the existing container. It creates and changes nothing else. |
+
+## Update: protocol v7 (file manager)
+
+A v6 peer gets `unsupported_version`. See ADR-0017 for the design. Every
+path is relative to the app's `data/` directory and opened without
+following links or leaving the volume.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `volume.list_dir` | `app`, `path`, `offset` | Returns up to 500 entries (48 KiB) with kind, size and time, folders first. |
+| `volume.read_file` | `app`, `path`, `offset` | Returns up to 28 KiB of a regular file as hex, with its size and version. |
+| `volume.write_file` | `app`, `path`, `upload` (number), `write` (`create`, `replace` or `update` with a version) | Opens `<upload dir>/<upload>.bin` like a build context, copies at most 100 MiB to a temporary file and renames it into place. |
+| `volume.make_dir` | `app`, `path` | Creates one directory. |
+| `volume.rename` | `app`, `from`, `to` | Moves within the volume; never replaces anything. |
+| `volume.remove` | `app`, `path`, `recursive` | Removes a file or an empty directory, or a tree when `recursive` is set. |
+
+A path that does not exist gives the new error code `not_found`.

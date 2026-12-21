@@ -11,11 +11,16 @@
 //! crate only turns bytes into messages and back.
 
 mod error;
+mod files;
 mod frame;
 mod message;
 mod types;
 
 pub use error::ProtocolError;
+pub use files::{
+    FileEntry, FileKind, FileVersion, HexBytes, ListDir, MakeDir, ReadFile, RemovePath, RenamePath,
+    VolumePath, WriteFile, WriteMode,
+};
 pub use frame::{FRAME_HEADER_LEN, MAX_FRAME_LEN, decode_len, encode_frame};
 pub use message::{
     AppDeployment, AppRef, ApplyRoute, BuildImage, ContainerSample, ContainerState, EnsureVolume,

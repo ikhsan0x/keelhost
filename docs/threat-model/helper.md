@@ -49,6 +49,12 @@ app container ──(no access to /run/keelhost, not mounted)
 | App output carries secrets to the panel or the browser through `docker.app_logs` | The helper replaces the container's own environment values (6 bytes or more, each line of multi-line values, passwords in URLs) before cutting lines; logs are not stored and never sent to the AI | Done + tests (fake and real Docker, fuzz target). Residual: short, encoded or non-environment secrets |
 | App output attacks the terminal, the panel or the answer frame | Escapes and control characters removed, 2000 characters per line, 48 KiB per answer, 10 MiB read cap; the UI renders text only | Done + tests, fuzz target |
 | Compromised panel stops, starts or reads another container on the host | Name derived by the helper, `keelhost.managed` and `keelhost.app` labels checked first; start refuses a bind mount other than the app's own mounted volume | Done + tests |
+| Compromised panel reads or writes host files through the file manager | `VolumePath` cannot express `..` or an absolute path; every open starts at the app's own `data/`, only while its image is mounted, with `openat2` beneath, no links, no other mounts; the upload is named by a number | Done + tests, fuzz target |
+| An app plants a link, device or pipe to trick the root helper | Links are never followed; only regular files are read or replaced; opens do not block on pipes; the listed kind comes from the entry itself | Done + tests |
+| The file manager creates set-uid or root-owned files | New files are 0644 and belong to the owner of their folder; replaced files keep owner and mode without set-id bits; the volume is `nosuid,noexec` | Done + tests |
+| Uploads or huge folders exhaust the panel or helper | 100 MiB per file, two uploads at once, spool emptied at start and after each upload; listing, removal depth and time are capped; file operations have their own lock | Done + tests |
+| A file from an app runs as script in the panel's origin | Downloads are `application/octet-stream` attachments with `nosniff`; the editor shows plain text | Done + tests |
+| Compromised panel reads or changes app data | Not prevented: that is what the file manager does. The audit log is written by the panel itself | Residual risk (ADR-0017) |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Host SSH (`keel ssh`, ADR-0013)
