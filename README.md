@@ -16,6 +16,10 @@ built to stay small on a 1 GB server.
 > release builds yet; you build the bundle yourself. If you try it, use a
 > fresh, disposable VPS, and please report what happened.
 
+[View all nine panel screenshots](screenshots/README.md) · Sample data
+
+[![Keelhost dashboard showing server metrics, alerts and app health](screenshots/dashboard.png)](screenshots/README.md)
+
 ## Contents
 
 - [What it does](#what-it-does)
