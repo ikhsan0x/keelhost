@@ -1,8 +1,8 @@
 // Demo answers for apps, their settings, deployments and volumes.
 import type { Schemas } from '#lib/panel.svelte.ts';
-import { buildLog, hex, MIB, now } from '#lib/demo/data.ts';
+import { buildLog, hex, MIB, now, runtimeLog } from '#lib/demo/data.ts';
 import {
-	detail, done, enqueue, fail, findApp, notFound, ok, record, state, stepUp, view, withApp,
+	broken, detail, done, enqueue, fail, findApp, live, notFound, ok, record, state, stepUp, view, withApp,
 	type App, type Context, type Handler
 } from '#lib/demo/state.ts';
 
@@ -19,6 +19,7 @@ function createApp({ body }: Context): Response {
 		domains: b.domains,
 		limits: b.limits ?? { cpu_millis: 1000, memory_mib: 512, pids: 256 },
 		volume: b.volume ?? null,
+		stopped: false,
 		env: [],
 		deployments: []
 	};
@@ -55,6 +56,25 @@ function deploy(app: App): Response {
 		can_roll_back: false
 	});
 	return ok(job, 202);
+}
+
+const noLive = () => fail(409, 'conflict', 'the app has no live deployment');
+const control = (kind: 'stop' | 'start' | 'restart') =>
+	stepUp(withApp((app) => (live(app) ? ok(enqueue(kind, app.slug), 202) : noLive())));
+
+function logs(app: App, { query }: Context): Response {
+	const current = live(app);
+	if (!current) return noLive();
+	const lines = Number(query.get('lines') ?? 200);
+	if (!Number.isInteger(lines) || lines < 1 || lines > 500) return fail(400, 'bad_request', 'lines must be 1 to 500');
+	const job = state.jobs.find((j) => j.app === app.slug && j.kind === 'stop' && j.state === 'succeeded');
+	const until = app.stopped && job ? job.updated_at : now();
+	const started = current.finished_at ?? current.created_at;
+	return ok({
+		deployment: current.id,
+		lines: runtimeLog(app.slug, app.internal_port, lines, started, until, broken.app === app.slug),
+		truncated: false
+	} satisfies Schemas['RuntimeLogs']);
 }
 
 function rollBack(app: App, { params }: Context): Response {
@@ -131,6 +151,10 @@ export const appRoutes: Record<string, Handler> = {
 		const d = app.deployments.find((x) => String(x.id) === params.id);
 		return d ? ok({ log: buildLog(app.slug, d) } satisfies Schemas['BuildLog']) : notFound();
 	}),
+	'GET /api/apps/{slug}/logs': withApp(logs),
+	'POST /api/apps/{slug}/stop': control('stop'),
+	'POST /api/apps/{slug}/start': control('start'),
+	'POST /api/apps/{slug}/restart': control('restart'),
 	'PUT /api/apps/{slug}/env/{name}': stepUp(
 		withApp((app, { params }) => {
 			const name = params.name!;

@@ -19,8 +19,8 @@ pub use error::ProtocolError;
 pub use frame::{FRAME_HEADER_LEN, MAX_FRAME_LEN, decode_len, encode_frame};
 pub use message::{
     AppDeployment, AppRef, ApplyRoute, BuildImage, ContainerSample, ContainerState, EnsureVolume,
-    ErrorCode, OkDetail, Operation, Outcome, PROTOCOL_VERSION, PullImage, Request, Response,
-    RouteChange, RunApp, VolumeInfo, decode_request, decode_response,
+    ErrorCode, LogLine, LogStream, OkDetail, Operation, Outcome, PROTOCOL_VERSION, PullImage,
+    ReadLogs, Request, Response, RouteChange, RunApp, VolumeInfo, decode_request, decode_response,
 };
 pub use types::{
     AppName, BUILT_IMAGE_REGISTRY, BuildLimits, ContextPath, EnvName, EnvValue, EnvVar, Hostname,

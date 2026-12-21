@@ -27,6 +27,10 @@ small on a 1 GB VPS. Charts average samples into about 120 points per range
 | `restart_loop` | 3 or more restarts within the last 10 minutes | fewer than 3 in the last 10 minutes |
 | `oom_killed` | Docker reports the container was killed for memory | Docker no longer reports it (after a restart) |
 
+An app the owner stopped is not checked: its open alerts are resolved and no
+new ones appear, except `volume_full`. Checks resume when it is started or
+deployed.
+
 Alerts live in `state.db` (`alerts` table). Opening and resolving each one
 is written to the audit log as `alert.open` and `alert.resolve` by the actor
 `system`. An alert for an app that was deleted resolves on the next sample.

@@ -44,6 +44,8 @@ pub struct AppRow {
     pub limits: AppLimits,
     pub domains: Vec<String>,
     pub volume: Option<AppVolume>,
+    /// The owner stopped the app on purpose.
+    pub stopped: bool,
     pub created_at: i64,
 }
 
@@ -175,7 +177,7 @@ impl Store {
         let conn = self.conn();
         let row = conn
             .query_row(
-                "SELECT slug, source_json, internal_port, limits_json, created_at, volume_json
+                "SELECT slug, source_json, internal_port, limits_json, created_at, volume_json, stopped
                  FROM apps WHERE slug = ?1",
                 [slug],
                 |r| {
@@ -186,11 +188,13 @@ impl Store {
                         r.get::<_, String>(3)?,
                         r.get::<_, i64>(4)?,
                         r.get::<_, Option<String>>(5)?,
+                        r.get::<_, bool>(6)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((slug, source_json, internal_port, limits_json, created_at, volume_json)) = row
+        let Some((slug, source_json, internal_port, limits_json, created_at, volume_json, stopped)) =
+            row
         else {
             return Ok(None);
         };
@@ -209,6 +213,7 @@ impl Store {
                 .as_deref()
                 .map(serde_json::from_str)
                 .transpose()?,
+            stopped,
             created_at,
         }))
     }
@@ -334,6 +339,8 @@ impl Store {
             "UPDATE deployments SET state = ?2, finished_at = ?3 WHERE id = ?1",
             (id, state::LIVE, now),
         )?;
+        // A new version runs, so the app is no longer stopped.
+        tx.execute("UPDATE apps SET stopped = 0 WHERE slug = ?1", [app])?;
         tx.commit()?;
         Ok(previous)
     }

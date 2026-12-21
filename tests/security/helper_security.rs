@@ -11,7 +11,7 @@ use keelhost_tests::{FAKE_BUILD_ID, Harness, current_gid, current_uid, decode};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
     EnvName, EnvValue, EnvVar, ErrorCode, Hostname, ImageRef, Limits, MountPath, OkDetail,
-    Operation, Outcome, PullImage, Request, RunApp, Upstream,
+    Operation, Outcome, PullImage, ReadLogs, Request, RunApp, Upstream,
 };
 use serde_json::json;
 
@@ -142,7 +142,7 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":5,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":6,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
@@ -161,20 +161,20 @@ fn malformed_and_foreign_requests_are_rejected() {
         // docker.stats takes no arguments: no filter, no container name.
         (
             frame(
-                r#"{"version":5,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
+                r#"{"version":6,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":5,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+                r#"{"version":6,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":5,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
+                r#"{"version":6,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -182,19 +182,19 @@ fn malformed_and_foreign_requests_are_rejected() {
         // number and a Dockerfile path inside the context.
         (
             frame(
-                r#"{"version":5,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
+                r#"{"version":6,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":5,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
+                r#"{"version":6,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":5,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
+                r#"{"version":6,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -207,6 +207,14 @@ fn malformed_and_foreign_requests_are_rejected() {
     }
     assert!(h.caddy.requests().is_empty());
     assert!(h.docker.requests().is_empty());
+}
+
+fn read_logs(app: &str, deployment: u64, lines: u16) -> ReadLogs {
+    ReadLogs {
+        app: AppName::parse(app).unwrap(),
+        deployment,
+        lines,
+    }
 }
 
 fn run_app(image: &str, host_port: u16) -> RunApp {
@@ -297,6 +305,9 @@ fn foreign_containers_cannot_be_removed_or_inspected() {
     };
     for op in [
         Operation::DockerRemoveAppContainer(target.clone()),
+        Operation::DockerStopApp(target.clone()),
+        Operation::DockerStartApp(target.clone()),
+        Operation::DockerAppLogs(read_logs("blog", 1, 10)),
         Operation::DockerAppStatus(target),
     ] {
         let resp = h.call(&Request::new(5, op)).unwrap();
@@ -310,6 +321,15 @@ fn foreign_containers_cannot_be_removed_or_inspected() {
             .containers
             .contains_key("kh-app-blog-d1")
     );
+    // Looked at to read its labels, then left alone.
+    for r in h.docker.requests() {
+        assert!(
+            r.path.ends_with("/json"),
+            "unexpected {} {}",
+            r.method,
+            r.path
+        );
+    }
 }
 
 #[test]
@@ -799,4 +819,104 @@ fn volume_list_reports_only_valid_app_images() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+fn blog(deployment: u64) -> AppDeployment {
+    AppDeployment {
+        app: AppName::parse("blog").unwrap(),
+        deployment,
+    }
+}
+
+#[test]
+fn stop_start_and_logs_check_their_arguments_first() {
+    let h = Harness::start(None, vec![]);
+    let reserved = AppDeployment {
+        app: AppName::parse("keelhost").unwrap(),
+        deployment: 1,
+    };
+    for op in [
+        Operation::DockerStopApp(blog(0)),
+        Operation::DockerStartApp(blog(0)),
+        Operation::DockerStopApp(reserved.clone()),
+        Operation::DockerStartApp(reserved),
+        Operation::DockerAppLogs(read_logs("keelhost", 1, 10)),
+        Operation::DockerAppLogs(read_logs("blog", 0, 10)),
+        Operation::DockerAppLogs(read_logs("blog", 1, 0)),
+        Operation::DockerAppLogs(read_logs("blog", 1, 501)),
+    ] {
+        let resp = h.call(&Request::new(3, op.clone())).unwrap();
+        assert_eq!(err_code(&resp), ErrorCode::InvariantViolation, "{op:?}");
+    }
+    assert!(h.docker.requests().is_empty());
+    // No such container: a clear refusal, and nothing is created.
+    let resp = h
+        .call(&Request::new(3, Operation::DockerStartApp(blog(1))))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Conflict);
+}
+
+#[test]
+fn logs_never_carry_environment_values() {
+    let h = Harness::start(None, vec![]);
+    let mut run = run_app(PINNED, 20001);
+    run.env = vec![EnvVar {
+        name: EnvName::parse("DATABASE_URL").unwrap(),
+        value: EnvValue::parse("postgres://app:hunter22@db/app").unwrap(),
+    }];
+    h.call(&Request::new(1, Operation::DockerRunApp(run)))
+        .unwrap();
+    let at = "2026-12-21T10:00:00.000000000Z";
+    h.docker.state.lock().unwrap().logs.insert(
+        "kh-app-blog-d1".into(),
+        vec![
+            (1, format!("{at} using postgres://app:hunter22@db/app\n")),
+            (
+                2,
+                format!("{at} \u{1b}[31mbad password hunter22\u{1b}[0m\n"),
+            ),
+            // One long line that Docker split in the middle of the value.
+            (1, format!("{at} url=postgres://app:hun")),
+            (1, format!("{at} ter22@db/app\n")),
+        ],
+    );
+    let resp = h
+        .call(&Request::new(
+            2,
+            Operation::DockerAppLogs(read_logs("blog", 1, 100)),
+        ))
+        .unwrap();
+    let Outcome::Ok(OkDetail::AppLogs { lines, truncated }) = resp.outcome else {
+        panic!("expected AppLogs, got {resp:?}");
+    };
+    assert!(!truncated);
+    let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "using [DATABASE_URL]",
+            "bad password [DATABASE_URL]",
+            "url=[DATABASE_URL]"
+        ]
+    );
+}
+
+#[test]
+fn a_container_with_a_foreign_mount_is_not_started() {
+    let h = Harness::start(None, vec![]);
+    let labels = json!({"keelhost.managed": "true", "keelhost.app": "blog"});
+    for host_config in [
+        json!({"Mounts": [{"Type": "bind", "Source": "/etc", "Target": "/data"}]}),
+        json!({"Binds": ["/:/host"]}),
+    ] {
+        h.docker.state.lock().unwrap().containers.insert(
+            "kh-app-blog-d1".into(),
+            (json!({"Labels": labels, "HostConfig": host_config}), false),
+        );
+        let resp = h
+            .call(&Request::new(1, Operation::DockerStartApp(blog(1))))
+            .unwrap();
+        assert!(matches!(resp.outcome, Outcome::Err { .. }), "{resp:?}");
+    }
+    assert!(!h.docker.requests().iter().any(|r| r.method == "POST"));
 }

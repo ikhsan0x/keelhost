@@ -260,6 +260,23 @@ impl Evaluator {
         .collect()
     }
 
+    /// The owner stopped the app: resolves what only a running app can
+    /// raise and forgets its counts. A full volume stays full.
+    pub fn stopped(&mut self, app: &str) -> Vec<Signal> {
+        self.probe_fails.remove(app);
+        self.restarts.remove(app);
+        self.cpu_since.remove(app);
+        [
+            AlertKind::AppDown,
+            AlertKind::RestartLoop,
+            AlertKind::OomKilled,
+            AlertKind::CpuHigh,
+        ]
+        .into_iter()
+        .filter_map(|kind| self.set(kind, Some(app), false, || format!("{app} was stopped")))
+        .collect()
+    }
+
     /// Volume usage for every app volume the helper reported. A volume
     /// that is not mounted keeps its alert as it was: its usage is unknown.
     pub fn volumes(&mut self, usage: &[VolumeUsage]) -> Vec<Signal> {
@@ -400,6 +417,24 @@ mod tests {
         assert!(e.host(&host(400, 95, 0)).is_empty());
         assert!(e.host(&host(500, 50, 0)).is_empty());
         assert!(e.host(&host(650, 95, 0)).is_empty());
+    }
+
+    #[test]
+    fn stopping_an_app_resolves_its_runtime_alerts_only() {
+        let mut e = Evaluator::new(Thresholds::default(), Vec::new());
+        for _ in 0..3 {
+            e.probe("blog", false, "refused");
+        }
+        e.volumes(&[VolumeUsage {
+            app: "blog".into(),
+            size_bytes: 100,
+            mounted: true,
+            used_bytes: Some(99),
+        }]);
+        assert_eq!(keys(&e.stopped("blog")), [("app_down:blog".into(), false)]);
+        assert!(e.stopped("blog").is_empty());
+        // Counting starts over once it runs again.
+        assert!(e.probe("blog", false, "refused").is_empty());
     }
 
     #[test]

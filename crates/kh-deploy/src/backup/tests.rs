@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicI64;
 
 use kh_core::backup::TargetFields;
-use tokio::sync::Notify;
+use tokio::sync::Semaphore;
 
 use super::restore::{fetch, install, select, snapshot_dir, verify};
 use super::*;
@@ -45,7 +45,9 @@ struct FakeRestic {
     uploaded: tempfile::TempDir,
     /// Modes seen at upload time: (dir, master key file).
     modes: Mutex<Option<(u32, u32)>>,
-    gate: Option<Arc<Notify>>,
+    /// Each gated restic call takes one permit. Permits add up, so one
+    /// given before the call waits for it is not lost.
+    gate: Option<Arc<Semaphore>>,
 }
 
 impl FakeRestic {
@@ -110,7 +112,7 @@ impl ResticRunner for FakeRestic {
             assert_eq!(repo.password.as_str(), PASSWORD);
             self.calls.lock().unwrap().push(cmd.clone());
             if let Some(gate) = &self.gate {
-                gate.notified().await;
+                gate.acquire().await.unwrap().forget();
             }
             if let ResticCommand::Backup { dir } = cmd {
                 self.copy_staged(dir);
@@ -273,39 +275,38 @@ async fn a_failed_backup_is_recorded_and_alerts() {
 
 #[tokio::test]
 async fn one_run_at_a_time() {
-    let gate = Arc::new(Notify::new());
+    let gate = Arc::new(Semaphore::new(0));
     let mut restic = FakeRestic::ok();
     restic.gate = Some(gate.clone());
     let e = env(restic);
     // Configure through the gate too.
     let b = e.backups.clone();
     let cfg = tokio::spawn(async move { b.configure(target(), SECRET, PASSWORD).await });
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    while !e.backups.is_running() {
+        tokio::task::yield_now().await;
+    }
     assert!(matches!(
         e.backups.start(BackupTrigger::Manual),
         Err(BackupError::Busy)
     ));
-    gate.notify_one();
+    gate.add_permits(1);
     cfg.await.unwrap().unwrap();
 
     let id = e.backups.start(BackupTrigger::Manual).unwrap();
-    tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(e.backups.is_running());
     assert!(matches!(
         e.backups.start(BackupTrigger::Manual),
         Err(BackupError::Busy)
     ));
     assert!(matches!(e.backups.remove_target(), Err(BackupError::Busy)));
-    gate.notify_one(); // backup
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    gate.notify_one(); // forget
-    for _ in 0..50 {
-        if !e.backups.is_running() {
-            break;
+    gate.add_permits(2); // backup and forget
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while e.backups.is_running() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(!e.backups.is_running());
+    })
+    .await
+    .expect("the backup did not finish");
     assert_eq!(e.store.last_backup_run().unwrap().unwrap().id, id);
 }
 

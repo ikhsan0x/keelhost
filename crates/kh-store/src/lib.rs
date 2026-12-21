@@ -80,6 +80,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         "0007_rollback",
         include_str!("../../../migrations/state/0007_rollback.sql"),
     ),
+    (
+        "0008_stopped",
+        include_str!("../../../migrations/state/0008_stopped.sql"),
+    ),
 ];
 
 /// Versioned migrations for `metrics.db`, applied in order.
