@@ -120,3 +120,7 @@ jobs:
       # The CSP allows one inline style by hash (kh-api security.rs).
       - run: bun run check:csp
         working-directory: apps/web
+      # The GitHub Pages demo must cover the whole API and stay out of the
+      # panel's own build.
+      - run: bun run build:demo && bun run check:demo
+        working-directory: apps/web
