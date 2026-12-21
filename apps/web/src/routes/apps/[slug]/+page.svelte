@@ -1,10 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
-	import { bytes, pct, share } from '#lib/format.ts';
-	import { api, server, guarded, message, when, type Schemas } from '#lib/panel.svelte.ts';
+	import BuildLogs from '#lib/components/app/BuildLogs.svelte';
+	import Deployments from '#lib/components/app/Deployments.svelte';
+	import Environment from '#lib/components/app/Environment.svelte';
+	import Storage from '#lib/components/app/Storage.svelte';
+	import { confirmAction } from '#lib/confirm.svelte.ts';
+	import { bytes, duration, pct } from '#lib/format.ts';
+	import { api, server, message, when, type Schemas } from '#lib/panel.svelte.ts';
+	import { perform } from '#lib/perform.ts';
 	import Cpu from '@lucide/svelte/icons/cpu';
 	import MemoryStick from '@lucide/svelte/icons/memory-stick';
 	import Timer from '@lucide/svelte/icons/timer';
@@ -26,11 +33,6 @@
 	const slug = $derived(page.params.slug ?? '');
 	let app = $state<Schemas['AppDetail'] | null>(null);
 	let error = $state('');
-	let envName = $state('');
-	let envValue = $state('');
-	let buildLog = $state<{ id: number; text: string } | null>(null);
-	let volumePath = $state('/data');
-	let volumeMib = $state(1024);
 	const tabs = [
 		{ id: 'overview', name: 'Overview', icon: LayoutGrid },
 		{ id: 'deployments', name: 'Deployments', icon: Rocket },
@@ -46,19 +48,9 @@
 	);
 	const ms = (n?: number | null) => (n == null ? '–' : Number(n.toFixed(1)) + ' ms');
 	const percent = (n: number) => pct(n, 1);
-	const duration = (d: Schemas['DeploymentView']) =>
-		d.finished_at == null ? '–' : d.finished_at - d.created_at + 's';
 	let range = $state<Range>('24h');
 	let metricError = $state('');
-	let logError = $state('');
 	let busy = $state(false);
-	let saved = $state('');
-	$effect(() => {
-		if (saved) {
-			const timeout = setTimeout(() => (saved = ''), 3500);
-			return () => clearTimeout(timeout);
-		}
-	});
 	let loading = $state(true);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -69,7 +61,7 @@
 		const { data, error: err } = await api.GET('/api/apps/{slug}', { params: { path: { slug } } });
 		if (!active || request !== generation) return;
 		app = data ?? null;
-		if (!data) error = message(err);
+		error = data ? '' : message(err);
 		clearTimeout(timer);
 		// Keep polling while a job for this app is queued or running.
 		if (data?.jobs.some((j) => j.state === 'queued' || j.state === 'running')) {
@@ -85,8 +77,6 @@
 			generation++;
 			clearTimeout(timer);
 			app = null;
-			envValue = '';
-			envName = '';
 			error = '';
 		};
 	});
@@ -122,73 +112,27 @@
 		return probed.reduce((sum, p) => sum + (p.uptime_pct ?? 0), 0) / probed.length;
 	});
 
-	async function act(run: () => Promise<{ data?: unknown; error?: unknown }>) {
-		const { data, error: err } = await guarded(run);
-		error = data !== undefined ? '' : message(err);
-		if (active) await load();
-		return data !== undefined;
-	}
-
-	const path = () => ({ params: { path: { slug } } });
+	const params = () => ({ params: { path: { slug } } });
 
 	async function deploy() {
-		if (!confirm('Deploy ' + slug + ' using the current configuration?')) return;
+		const ok = await confirmAction({
+			title: `Deploy ${slug}?`,
+			body: 'A new version starts with the current configuration. It replaces the running version.',
+			action: app?.live ? 'Redeploy' : 'Deploy'
+		});
+		if (!ok) return;
 		busy = true;
-		try {
-			await act(() => api.POST('/api/apps/{slug}/deploy', path()));
-		} finally {
-			busy = false;
-		}
+		const started = await perform(
+			() => api.POST('/api/apps/{slug}/deploy', params()),
+			`Deployment of ${slug} started.`
+		);
+		if (started && active) await load();
+		busy = false;
 	}
-
-	async function setEnv(e: SubmitEvent) {
-		e.preventDefault();
-		const params = { path: { slug, name: envName } };
-		if (await act(() => api.PUT('/api/apps/{slug}/env/{name}', { params, body: { value: envValue } }))) {
-			saved = 'Variable saved. Deploy to apply changes.';
-			envName = '';
-			envValue = '';
-		}
-	}
-
-	async function removeEnv(name: string) {
-		if (!confirm('Remove ' + name + ' from ' + slug + '?')) return;
-		await act(() => api.DELETE('/api/apps/{slug}/env/{name}', { params: { path: { slug, name } } }));
-	}
-
-	async function saveVolume(e: SubmitEvent) {
-		e.preventDefault();
-		const size_mib = app?.volume?.size_mib ?? volumeMib;
-		if (
-			await act(() => api.PUT('/api/apps/{slug}/volume', { ...path(), body: { path: volumePath, size_mib } }))
-		)
-			saved = 'Volume saved. Deploy to apply changes.';
-	}
-
-	$effect(() => {
-		volumePath = app?.volume?.path ?? '/data';
-	});
 
 	function openLog(id: number) {
 		void goto('?tab=logs&deployment=' + id);
 	}
-	$effect(() => {
-		const id = logId;
-		buildLog = null;
-		logError = '';
-		if (tab !== 'logs' || id == null) return;
-		let cancelled = false;
-		void api
-			.GET('/api/apps/{slug}/deployments/{id}/build-log', { params: { path: { slug, id } } })
-			.then(({ data, error: err }) => {
-				if (cancelled) return;
-				if (data) buildLog = { id, text: data.log };
-				else logError = message(err);
-			});
-		return () => {
-			cancelled = true;
-		};
-	});
 	function sourceText(s: Schemas['SourceBody']): string {
 		switch (s.kind) {
 			case 'oci_image':
@@ -202,19 +146,24 @@
 
 	async function remove() {
 		const kept = app?.volume ? ' Its volume and the data in it stay on the server.' : '';
-		if (!confirm(`Delete ${slug}? Its containers and settings are removed.${kept}`)) return;
-		if (await act(() => api.DELETE('/api/apps/{slug}', path()))) await goto('/');
+		const ok = await confirmAction({
+			title: `Delete ${slug}?`,
+			body: `Its containers, domains and settings are removed. This cannot be undone.${kept}`,
+			action: 'Delete app',
+			danger: true,
+			typeToConfirm: slug
+		});
+		if (!ok) return;
+		const removed = await perform(
+			() => api.DELETE('/api/apps/{slug}', params()),
+			`Deleting ${slug}. It leaves the list in a moment.`
+		);
+		if (removed) await goto(resolve('/'));
 	}
 </script>
 
 <svelte:head><title>{slug} · Keelhost</title></svelte:head>
 
-{#if saved}<div
-		role="status"
-		class="fixed bottom-6 right-6 ml-6 rounded-xl bg-forest text-white p-4 shadow-lg"
-	>
-		{saved}
-	</div>{/if}
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if app}
 	{@const running = app.jobs.some((j) => j.state === 'queued' || j.state === 'running')}
@@ -333,121 +282,12 @@
 			<button class="danger" onclick={remove}>Delete app</button>
 		</div>
 	{:else if tab === 'logs'}
-		<section class="card bg-forest text-white">
-			<div class="row">
-				<h2>Build logs</h2>
-				{#if builds.length}<label>
-						Deployment<select
-							class="text-ink"
-							value={logId}
-							onchange={(e) => openLog(Number(e.currentTarget.value))}
-						>
-							{#each builds as d}<option value={d.id}>#{d.id} · {when(d.created_at)}</option>{/each}
-						</select>
-					</label>{/if}
-			</div>
-			{#if !builds.length}No build logs available for this source.
-			{:else if logError}<p class="error">{logError}</p>
-			{:else}<pre class="bg-black/20">{buildLog?.id === logId
-						? buildLog?.text || 'Empty log'
-						: 'Loading log…'}</pre>{/if}
-		</section>
-	{:else if tab === 'storage'}<section class="card max-w-xl">
-			<h2>Volume</h2>
-			{#if app.volume}
-				<p>
-					<code>{app.volume.path}</code>, {bytes(app.volume.size_mib * 1024 * 1024)}
-					{#if app.volume.used_bytes !== null && app.volume.used_bytes !== undefined}
-						· {bytes(app.volume.used_bytes)} used ({pct(
-							share(app.volume.used_bytes, app.volume.size_mib * 1024 * 1024)
-						)})
-					{:else if app.volume.mounted === false}
-						· <StatusBadge label="not mounted" ok={false} />
-					{:else}
-						· created on the next deploy
-					{/if}
-				</p>
-			{:else}
-				<p class="muted">
-					No volume: everything the app writes is lost when it is redeployed. A volume keeps one directory
-					across deploys.
-				</p>
-			{/if}
-			<form class="card" onsubmit={saveVolume}>
-				<label>Path inside the container <input bind:value={volumePath} required /></label>
-				{#if !app.volume}
-					<label>
-						Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required />
-					</label>
-				{/if}
-				<p class="muted">
-					Applies on the next deploy. The size is the disk quota and cannot be changed later from the panel.
-				</p>
-				<button type="submit">{app.volume ? 'Change path' : 'Add volume'}</button>
-			</form>
-		</section>{:else if tab === 'environment'}<section class="card max-w-xl">
-			<h2>Environment</h2>
-			<p class="muted">
-				Values are stored encrypted and never shown again. Changes apply on the next deploy.
-			</p>
-			<ul>
-				{#each app.env as name (name)}
-					<li class="row py-2 border-b border-line">
-						<code>{name}</code> <button onclick={() => removeEnv(name)}>Remove</button>
-					</li>
-				{/each}
-			</ul>
-			<form class="card" onsubmit={setEnv}>
-				<label>Name <input bind:value={envName} required /></label>
-				<label>Value <input type="password" bind:value={envValue} autocomplete="off" required /></label>
-				<button type="submit">Save</button>
-			</form>
-		</section>{:else}<h2>Jobs</h2>
-		{#if !app.jobs.length}<p class="muted">No jobs yet.</p>{:else}
-			<div class="sheet">
-				<table class="responsive">
-					<thead><tr><th>Job</th><th>State</th><th>Updated</th><th>Error</th></tr></thead>
-					<tbody>
-						{#each app.jobs as job (job.id)}
-							<tr>
-								<td data-label="Job">{job.kind}</td><td data-label="State">{job.state}</td><td
-									data-label="Updated"
-								>
-									{when(job.updated_at)}
-								</td><td data-label="Error">{job.last_error ?? ''}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		{/if}
-		<h2>Deployments</h2>
-		{#if !app.deployments.length}<p class="muted">No deployments yet.</p>{:else}
-			<div class="sheet">
-				<table class="responsive">
-					<thead>
-						<tr>
-							<th>#</th><th>State</th><th>Commit</th><th>Image</th><th>Started</th><th>Duration</th><th>
-								Error
-							</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each app.deployments as d (d.id)}
-							<tr>
-								<td data-label="#">{d.id}</td><td data-label="State">{d.state}</td>
-								<td data-label="Commit">
-									{#if d.source_commit}
-										<code title={d.source_commit}>{d.source_commit.slice(0, 12)}</code>
-										<button onclick={() => openLog(d.id)}>Build log</button>
-									{/if}
-								</td>
-								<td data-label="Image"><code>{d.image_digest ?? ''}</code></td><td data-label="Started">
-									{when(d.created_at)}
-								</td><td data-label="Duration">{duration(d)}</td><td data-label="Error">{d.error ?? ''}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		{/if}{/if}{:else if !error}<div class="placeholder" role="status">Loading application…</div>{/if}
+		<BuildLogs {slug} {builds} {logId} onselect={openLog} />
+	{:else if tab === 'storage'}
+		<Storage {slug} volume={app.volume} onchange={load} />
+	{:else if tab === 'environment'}
+		<Environment {slug} names={app.env} onchange={load} />
+	{:else}
+		<Deployments {app} onlog={openLog} />
+	{/if}
+{:else if !error}<div class="placeholder" role="status">Loading application…</div>{/if}

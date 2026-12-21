@@ -1,11 +1,15 @@
 <script lang="ts">
-	import { api, guarded, message, when, type Schemas } from '#lib/panel.svelte.ts';
+	import { confirmAction } from '#lib/confirm.svelte.ts';
+	import { api, message, when, type Schemas } from '#lib/panel.svelte.ts';
+	import { perform } from '#lib/perform.ts';
+	import { toasts } from '#lib/toast.svelte.ts';
 	import { bytes } from '#lib/format.ts';
 
 	let overview = $state<Schemas['BackupOverview'] | null>(null);
 	let snapshots = $state<Schemas['SnapshotView'][] | null>(null);
-	let note = $state('');
 	let error = $state('');
+	let formError = $state('');
+	let busy = $state(false);
 
 	let endpoint = $state('');
 	let bucket = $state('');
@@ -21,14 +25,16 @@
 	let weekly = $state(4);
 	let monthly = $state(6);
 
-	async function load() {
+	async function load(withSchedule = true) {
 		const { data, error: err } = await api.GET('/api/backups');
 		if (!data) {
 			error = message(err);
 			return;
 		}
-		overview = data ?? null;
-		if (data) {
+		error = '';
+		overview = data;
+		// Polling must not overwrite a schedule that is being edited.
+		if (withSchedule) {
 			enabled = data.schedule.enabled;
 			daily = data.schedule.keep_daily;
 			weekly = data.schedule.keep_weekly;
@@ -40,31 +46,38 @@
 		void load();
 	});
 
-	// Refresh while a backup runs.
+	// Refresh while a backup runs, then report how it ended.
+	let wasRunning = false;
 	$effect(() => {
-		if (!overview?.running) return;
-		const t = setInterval(() => void load(), 3000);
+		const last = overview?.runs[0];
+		if (wasRunning && overview && !overview.running && last) {
+			if (last.state === 'failed') toasts.error(`Backup failed: ${last.error ?? 'see the runs below'}`);
+			else toasts.success('Backup finished.');
+		}
+		wasRunning = running;
+	});
+	const running = $derived(overview?.running ?? false);
+	$effect(() => {
+		if (!running) return;
+		const t = setInterval(() => void load(false), 3000);
 		return () => clearInterval(t);
 	});
 
-	async function act(
-		run: () => Promise<{ data?: unknown; error?: unknown; response?: Response }>,
-		ok: string
-	) {
-		const r = await guarded(run);
-		const failed = r.error !== undefined;
-		error = failed ? message(r.error) : '';
-		note = failed ? '' : ok;
-		await load();
-		return failed ? null : r;
+	async function act<T>(run: Parameters<typeof perform<T>>[0], done?: Parameters<typeof perform<T>>[1]) {
+		busy = true;
+		const result = await perform(run, done);
+		if (result) await load();
+		busy = false;
+		return result;
 	}
 
 	async function saveTarget(e: SubmitEvent) {
 		e.preventDefault();
 		if (password !== password2) {
-			error = 'The two passwords differ.';
+			formError = 'The two passwords differ.';
 			return;
 		}
+		formError = '';
 		const body = {
 			endpoint,
 			bucket,
@@ -74,13 +87,14 @@
 			secret_access_key: secret,
 			password
 		};
-		const r = await act(() => api.PUT('/api/backups/target', { body }), 'Backup target saved.');
-		if (r) {
-			const state = (r.data as Schemas['TargetSaved'] | undefined)?.repository;
-			note =
-				state === 'existing'
+		const saved = await act(
+			() => api.PUT('/api/backups/target', { body }),
+			(data) =>
+				data?.repository === 'existing'
 					? 'Opened the existing backup repository with that password.'
-					: 'Created a new encrypted backup repository. Store the password somewhere safe outside this server.';
+					: 'Created a new encrypted backup repository. Store the password somewhere safe outside this server.'
+		);
+		if (saved) {
 			secret = '';
 			password = '';
 			password2 = '';
@@ -98,20 +112,28 @@
 	}
 
 	async function removeTarget() {
+		const ok = await confirmAction({
+			title: 'Remove the backup target?',
+			body: 'Backups stop until you set a target again. The bucket and its snapshots are not touched, but the stored key and password are forgotten.',
+			action: 'Remove target',
+			danger: true
+		});
+		if (!ok) return;
 		await act(() => api.DELETE('/api/backups/target'), 'Backup target removed. The bucket was not touched.');
 	}
 
 	async function loadSnapshots() {
-		const r = await act(() => api.GET('/api/backups/snapshots'), '');
-		snapshots = r ? ((r.data as Schemas['SnapshotView'][] | undefined) ?? []) : null;
+		busy = true;
+		const result = await perform(() => api.GET('/api/backups/snapshots'));
+		busy = false;
+		snapshots = result?.data ?? null;
 	}
 </script>
 
 <svelte:head><title>Backups · Keelhost</title></svelte:head>
 
 <h1>Backups</h1>
-{#if note}<p role="status" class="rounded-xl bg-emerald-50 text-brand px-4 py-3">{note}</p>{/if}
-{#if error}<p class="error">{error}</p>{/if}
+{#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <p class="muted">
 	Keelhost backs up its own state (apps, settings, users, the audit log and the encrypted secrets) to an
@@ -130,11 +152,11 @@
 						: ''}
 				</code>
 				· key <code>{overview.target.access_key_id}</code>
-				<button onclick={removeTarget}>Remove</button>
+				<button class="danger" onclick={removeTarget} disabled={busy}>Remove</button>
 			</p>
 			<p>
 				Last successful backup: {overview.last_success_at ? when(overview.last_success_at) : 'never'}
-				<button class="primary" onclick={runNow} disabled={overview.running}>
+				<button class="primary" onclick={runNow} disabled={busy || overview.running}>
 					{overview.running ? 'Backing up…' : 'Back up now'}
 				</button>
 			</p>
@@ -146,7 +168,7 @@
 				<label>Keep daily <input type="number" min="0" max="400" bind:value={daily} /></label>
 				<label>Keep weekly <input type="number" min="0" max="400" bind:value={weekly} /></label>
 				<label>Keep monthly <input type="number" min="0" max="400" bind:value={monthly} /></label>
-				<button type="submit">Save schedule</button>
+				<button type="submit" disabled={busy}>Save schedule</button>
 			</form>
 		</section>
 	</div>
@@ -171,7 +193,7 @@
 	</div>
 
 	<h2>Snapshots in the bucket</h2>
-	<button class="justify-self-start" onclick={loadSnapshots}>List snapshots</button>
+	<button class="justify-self-start" onclick={loadSnapshots} disabled={busy}>List snapshots</button>
 	{#if snapshots}
 		{#if snapshots.length === 0}<p class="muted">None yet.</p>{/if}
 		<ul>
@@ -216,6 +238,7 @@
 				required
 			/>
 		</label>
-		<button type="submit">Save target</button>
+		{#if formError}<p class="error" role="alert">{formError}</p>{/if}
+		<button type="submit" disabled={busy}>Save target</button>
 	</form>
 </section>

@@ -91,7 +91,7 @@
 		@apply bg-emerald-50/50;
 	}
 	dialog {
-		@apply m-auto w-[min(94vw,32rem)] max-h-[90dvh] rounded-2xl p-6 text-ink;
+		@apply m-auto w-[min(94vw,32rem)] max-h-[90dvh] rounded-2xl text-ink;
 	}
 	dialog::backdrop {
 		background: #071e1966;
@@ -187,11 +187,82 @@
 	.danger {
 		@apply text-red-700 border-red-200 hover:bg-red-50;
 	}
+	button.destructive {
+		@apply bg-red-700 text-white hover:bg-red-800;
+	}
+	.modal {
+		@apply shadow-2xl;
+	}
+	.modal-actions {
+		@apply flex justify-end gap-2 pt-1 max-sm:flex-col-reverse;
+	}
+	.toaster {
+		@apply fixed inset-auto top-4 right-4 m-0 w-[min(calc(100vw-2rem),24rem)] overflow-visible border-0 bg-transparent p-0;
+	}
+	.toast {
+		@apply flex items-start gap-3 mb-2 rounded-xl border border-line bg-white p-3.5 text-[13px] text-ink shadow-lg;
+	}
+	.toast > p {
+		@apply flex-1 min-w-0;
+	}
+	.toast .plain {
+		@apply p-0.5 text-muted;
+	}
+	.toast.success > svg {
+		@apply text-emerald-600;
+	}
+	.toast.error > svg {
+		@apply text-red-600;
+	}
+	.toast.info > svg {
+		@apply text-blue-600;
+	}
+	meter {
+		@apply block w-full h-1.5 appearance-none overflow-hidden rounded-full border-0 bg-[#edf2ef];
+	}
+	meter::-webkit-meter-bar {
+		@apply h-1.5 rounded-full border-0;
+		background: #edf2ef;
+	}
+	meter::-webkit-meter-optimum-value {
+		background: var(--color-emerald-600);
+	}
+	meter::-webkit-meter-suboptimum-value {
+		background: var(--color-red-600);
+	}
+	meter::-moz-meter-bar {
+		background: var(--color-emerald-600);
+	}
+	meter:-moz-meter-sub-optimum::-moz-meter-bar {
+		background: var(--color-red-600);
+	}
 	.split {
 		@apply grid gap-4 xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)];
 	}
 	.placeholder {
 		@apply bg-slate-200 rounded-xl h-32 motion-safe:animate-pulse;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	.modal,
+	.modal::backdrop,
+	.toast {
+		transition:
+			opacity 0.18s ease-out,
+			transform 0.18s ease-out;
+	}
+	@starting-style {
+		.modal[open] {
+			opacity: 0;
+			transform: translateY(12px) scale(0.98);
+		}
+		.modal[open]::backdrop {
+			opacity: 0;
+		}
+		.toast {
+			opacity: 0;
+			transform: translateX(24px);
+		}
 	}
 }
 @media (max-width: 767px) {

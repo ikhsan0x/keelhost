@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { bytes, pct, rate, share, type Range } from '#lib/format.ts';
@@ -60,7 +61,7 @@
 
 <div class="row">
 	<h1>Dashboard</h1>
-	<a href="/?new=1" class="button primary"><Plus size={17} />New app</a>
+	<a href={resolve('/?new=1')} class="button primary"><Plus size={17} />New app</a>
 </div>
 <p class="muted -mt-2">Server health and application performance.</p>
 {#if host}
@@ -116,7 +117,7 @@
 	<div class="card">
 		<div class="row mb-1">
 			<h2>Recent activity</h2>
-			<a href="/audit" class="flex gap-1 text-xs">View all <ArrowUpRight size={15} /></a>
+			<a href={resolve('/audit')} class="flex gap-1 text-xs">View all <ArrowUpRight size={15} /></a>
 		</div>
 		{#each events as e}
 			<div class="flex items-center gap-3 py-3 border-b border-line last:border-none last:pb-0">
@@ -132,7 +133,7 @@
 <div class="sheet">
 	<div class="row p-5">
 		<h2>Applications</h2>
-		<a class="text-xs" href="/">View all apps →</a>
+		<a class="text-xs" href={resolve('/')}>View all apps →</a>
 	</div>
 	{#if overview?.apps.length}
 		<table class="responsive">
@@ -144,7 +145,7 @@
 					{@const h = health(a)}
 					<tr>
 						<td data-label="App">
-							<a href={`/apps/${a.slug}`} class="flex gap-2 items-center">
+							<a href={resolve('/apps/[slug]', { slug: a.slug })} class="flex gap-2 items-center">
 								<span class="chip"><Box size={17} /></span>{a.slug}
 							</a>
 						</td>
@@ -175,7 +176,7 @@
 				</li>
 			{/each}
 		</ul>
-		<a href="/alerts">All alerts</a>
+		<a href={resolve('/alerts')}>All alerts</a>
 	</section>
 {/if}
 
