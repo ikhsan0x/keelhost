@@ -79,6 +79,8 @@ impl Helper for FakeHelper {
                 change: RouteChange::Created,
             },
             Operation::CaddyRemoveRoute(_) => OkDetail::RouteRemoved { existed: true },
+            Operation::DockerStopApp(_) => OkDetail::ContainerStopped { was_running: true },
+            Operation::DockerStartApp(_) => OkDetail::ContainerStarted { was_running: false },
             Operation::DockerRemoveAppContainer(_) => OkDetail::AppRemoved { existed: true },
             Operation::VolumeEnsure(v) => OkDetail::VolumeReady {
                 created: true,
@@ -625,4 +627,71 @@ async fn new_domains_are_routed_to_the_live_port_or_wait_for_a_deploy() {
     };
     assert_eq!(route.hosts[0].as_str(), "new.example.com");
     assert_eq!(route.upstream, Upstream::Loopback { port: 20000 });
+}
+
+fn blog() -> AppSlug {
+    AppSlug::parse("blog").unwrap()
+}
+
+#[tokio::test]
+async fn stop_start_and_restart_act_on_the_live_container() {
+    let (d, store, helper) = setup(true);
+    let stopped = || store.app("blog").unwrap().unwrap().stopped;
+    let [stop, start, restart] = [
+        job(&JobKind::Stop { app: blog() }),
+        job(&JobKind::Start { app: blog() }),
+        job(&JobKind::Restart { app: blog() }),
+    ];
+    for j in [&stop, &start, &restart] {
+        assert!(!d.run(j).await.unwrap_err().retryable, "nothing is live");
+    }
+    assert!(!stopped());
+    d.run(&deploy()).await.unwrap();
+    helper.ops.lock().unwrap().clear();
+
+    d.run(&stop).await.unwrap();
+    assert!(stopped());
+    d.run(&start).await.unwrap();
+    assert!(!stopped());
+    d.run(&stop).await.unwrap();
+    d.run(&restart).await.unwrap();
+    assert!(!stopped(), "a restart brings a stopped app back");
+    assert_eq!(
+        helper.names(),
+        [
+            "docker.stop_app",
+            "docker.start_app",
+            "docker.stop_app",
+            "docker.stop_app",
+            "docker.start_app"
+        ]
+    );
+
+    // Deploying a stopped app brings it back too.
+    d.run(&stop).await.unwrap();
+    d.run(&deploy()).await.unwrap();
+    assert!(!stopped());
+}
+
+#[tokio::test]
+async fn an_app_that_could_not_be_stopped_is_not_marked_stopped() {
+    let (d, store, helper) = setup(true);
+    d.run(&deploy()).await.unwrap();
+    *helper.refuse.lock().unwrap() = Some("docker.stop_app");
+    assert!(d.run(&job(&JobKind::Stop { app: blog() })).await.is_err());
+    assert!(!store.app("blog").unwrap().unwrap().stopped);
+}
+
+#[tokio::test]
+async fn an_app_that_does_not_answer_after_a_start_is_still_wanted() {
+    let (mut d, store, _) = setup(true);
+    d.run(&deploy()).await.unwrap();
+    d.run(&job(&JobKind::Stop { app: blog() })).await.unwrap();
+    d.probe = FixedProbe(false);
+    let err = d
+        .run(&job(&JobKind::Start { app: blog() }))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("did not answer"));
+    assert!(!store.app("blog").unwrap().unwrap().stopped);
 }

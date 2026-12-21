@@ -230,27 +230,46 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
             .sample(at, containers.into_iter().map(reading).collect());
         self.metrics.insert_containers(at, &samples)?;
         let mut limits = HashMap::new();
+        let mut stopped = BTreeSet::new();
         for slug in self.store.app_slugs()? {
             if let Some(app) = self.store.app(&slug)? {
+                if app.stopped {
+                    stopped.insert(slug.clone());
+                }
                 limits.insert(slug, f64::from(app.limits.cpu_millis) / 1000.0);
             }
         }
-        let mut signals = self.eval.containers(at, &samples, &limits);
+        // A stopped container still reports how it ended; that is no alert.
+        let running: Vec<_> = samples
+            .into_iter()
+            .filter(|s| !stopped.contains(&s.app))
+            .collect();
+        let mut signals = self.eval.containers(at, &running, &limits);
         signals.extend(self.eval.retain_apps(&limits.keys().cloned().collect()));
         self.apply(signals).await
     }
 
-    /// Probes the live deployment of every app over its loopback port.
+    /// Probes the live deployment of every app over its loopback port,
+    /// except the ones their owner stopped.
     pub async fn probes_tick(&mut self) -> Result<(), MonitorError> {
         let mut results = Vec::new();
+        let mut signals = Vec::new();
         let mut apps = BTreeSet::new();
         for slug in self.store.app_slugs()? {
             apps.insert(slug.clone());
+            if self.store.app(&slug)?.is_some_and(|a| a.stopped) {
+                signals.extend(self.eval.stopped(&slug));
+                continue;
+            }
             let Some(port) = self.store.live_deployment(&slug)?.and_then(|d| d.host_port) else {
                 continue;
             };
             let started = Instant::now();
             let (status, outcome) = check_once(port).await;
+            // Stopped while the check was under way: its failure says nothing.
+            if self.store.app(&slug)?.is_none_or(|a| a.stopped) {
+                continue;
+            }
             let latency_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
             results.push(ProbeResult {
                 app: slug,
@@ -261,7 +280,6 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
             });
         }
         self.metrics.insert_probes((self.clock)(), &results)?;
-        let mut signals = Vec::new();
         for r in &results {
             signals.extend(
                 self.eval

@@ -92,7 +92,10 @@
 							{when(app.live?.created_at) || '–'}
 						</td>
 						<td data-label="Status">
-							<StatusBadge label={app.live ? 'live' : 'not deployed'} ok={app.live ? true : null} />
+							<StatusBadge
+								label={app.stopped ? 'stopped' : app.live ? 'live' : 'not deployed'}
+								ok={app.live && !app.stopped ? true : null}
+							/>
 						</td>
 					</tr>
 				{/each}

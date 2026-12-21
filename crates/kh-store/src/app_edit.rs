@@ -58,6 +58,14 @@ impl Store {
         Ok(true)
     }
 
+    /// Records whether the owner wants the app to be down.
+    pub fn set_app_stopped(&self, slug: &str, stopped: bool, now: i64) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE apps SET stopped = ?2, updated_at = ?3 WHERE slug = ?1",
+            (slug, stopped, now),
+        )? == 1)
+    }
+
     /// Starts a deployment that repeats `from`, keeping its commit.
     pub fn create_rollback(&self, app: &str, from: i64, now: i64) -> Result<i64> {
         let conn = self.conn();
@@ -162,6 +170,20 @@ mod tests {
         let row = s.deployment(d3).unwrap().unwrap();
         assert_eq!(row.rollback_of, Some(d1));
         assert_eq!(row.source_commit.as_deref(), Some("c0ffee"));
+    }
+
+    #[test]
+    fn a_new_version_ends_a_stop() {
+        let s = store();
+        assert!(s.set_app_stopped("blog", true, 2).unwrap());
+        assert!(!s.set_app_stopped("none", true, 2).unwrap());
+        assert!(s.app("blog").unwrap().unwrap().stopped);
+        assert!(!s.app("shop").unwrap().unwrap().stopped);
+        let id = s.create_deployment("blog", 3).unwrap();
+        s.fail_deployment(id, "no", 4).unwrap();
+        assert!(s.app("blog").unwrap().unwrap().stopped);
+        s.promote_deployment("blog", id, 5).unwrap();
+        assert!(!s.app("blog").unwrap().unwrap().stopped);
     }
 
     #[test]

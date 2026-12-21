@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use kh_protocol::{
-    AppName, ApplyRoute, BuildImage, EnsureVolume, ImageRef, MountPath, RunApp, Upstream,
+    AppName, ApplyRoute, BuildImage, EnsureVolume, ImageRef, MountPath, ReadLogs, RunApp, Upstream,
 };
 
 /// App names that would be confusing or collide with Keelhost's own routes.
@@ -164,6 +164,19 @@ pub fn check_stats() {}
 pub fn check_deployment(deployment: u64) -> Result<(), Violation> {
     if deployment == 0 || deployment > 999_999_999 {
         return violation("deployment number must be between 1 and 999999999");
+    }
+    Ok(())
+}
+
+pub fn check_read_logs(req: &ReadLogs) -> Result<(), Violation> {
+    check_app(&req.app)?;
+    check_deployment(req.deployment)?;
+    if !ReadLogs::LINES.contains(&req.lines) {
+        return violation(format!(
+            "log lines must be {} to {}",
+            ReadLogs::LINES.start(),
+            ReadLogs::LINES.end()
+        ));
     }
     Ok(())
 }

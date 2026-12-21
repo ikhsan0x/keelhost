@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Bumped on any incompatible change. Both sides must match exactly.
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// Panel -> helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +57,16 @@ pub enum Operation {
     /// Read one deployment container's state.
     #[serde(rename = "docker.app_status")]
     DockerAppStatus(AppDeployment),
+    /// Stop one deployment's container and keep it.
+    #[serde(rename = "docker.stop_app")]
+    DockerStopApp(AppDeployment),
+    /// Start one deployment's stopped container again, unchanged.
+    #[serde(rename = "docker.start_app")]
+    DockerStartApp(AppDeployment),
+    /// Read the last log lines of one deployment's container. Values from
+    /// its environment are replaced by the helper.
+    #[serde(rename = "docker.app_logs")]
+    DockerAppLogs(ReadLogs),
     /// Resource counters of every Keelhost-managed container. Read-only.
     #[serde(rename = "docker.stats")]
     DockerStats,
@@ -84,6 +94,9 @@ impl Operation {
             Operation::DockerRunApp(_) => "docker.run_app",
             Operation::DockerRemoveAppContainer(_) => "docker.remove_app_container",
             Operation::DockerAppStatus(_) => "docker.app_status",
+            Operation::DockerStopApp(_) => "docker.stop_app",
+            Operation::DockerStartApp(_) => "docker.start_app",
+            Operation::DockerAppLogs(_) => "docker.app_logs",
             Operation::DockerStats => "docker.stats",
             Operation::DockerBuildImage(_) => "docker.build_image",
             Operation::VolumeEnsure(_) => "volume.ensure",
@@ -117,6 +130,44 @@ pub struct AppDeployment {
     pub app: AppName,
     /// Deployment number, unique per app and never reused.
     pub deployment: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadLogs {
+    pub app: AppName,
+    pub deployment: u64,
+    /// How many of the newest entries to read.
+    pub lines: u16,
+}
+
+impl ReadLogs {
+    pub const LINES: std::ops::RangeInclusive<u16> = 1..=500;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogStream {
+    Stdout,
+    Stderr,
+}
+
+/// One line a container wrote, without control characters and without the
+/// values of its environment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogLine {
+    pub stream: LogStream,
+    /// RFC 3339 time from Docker; empty if it gave none.
+    pub at: String,
+    pub text: String,
+}
+
+impl LogLine {
+    /// Bytes of a timestamp.
+    pub const MAX_AT: usize = 35;
+    /// Characters kept per line.
+    pub const MAX_TEXT: usize = 2000;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +358,20 @@ pub enum OkDetail {
         restart_count: u32,
         oom_killed: bool,
     },
+    ContainerStopped {
+        /// False when it was not running in the first place.
+        was_running: bool,
+    },
+    ContainerStarted {
+        /// True when it was running already.
+        was_running: bool,
+    },
+    AppLogs {
+        /// Oldest first.
+        lines: Vec<LogLine>,
+        /// True when some of the requested lines did not fit one answer.
+        truncated: bool,
+    },
     ContainerStats {
         containers: Vec<ContainerSample>,
         /// True when more managed containers exist than fit one answer.
@@ -425,18 +490,18 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":5,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
+            r#"{"version":6,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
         );
     }
 
     #[test]
     fn rejects_other_versions_before_parsing_the_rest() {
-        let body = br#"{"version":6,"id":1,"op":{"name":"future.op"}}"#;
+        let body = br#"{"version":7,"id":1,"op":{"name":"future.op"}}"#;
         assert!(matches!(
             decode_request(body),
             Err(ProtocolError::UnsupportedVersion {
-                got: 6,
-                supported: 5
+                got: 7,
+                supported: 6
             })
         ));
     }
@@ -444,11 +509,11 @@ mod tests {
     #[test]
     fn rejects_unknown_operations_and_fields() {
         for body in [
-            r#"{"version":5,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
-            r#"{"version":5,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
-            r#"{"version":5,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
-            r#"{"version":5,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
-            r#"{"version":5,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":6,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
+            r#"{"version":6,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
+            r#"{"version":6,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
+            r#"{"version":6,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":6,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
         ] {
             assert!(decode_request(body.as_bytes()).is_err(), "{body}");
         }
@@ -458,7 +523,7 @@ mod tests {
     fn run_app_rejects_unsafe_extras() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":5,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":6,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = wrap(&format!("{base}}}"));
         assert!(decode_request(ok.as_bytes()).is_ok(), "{ok}");
@@ -481,7 +546,7 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_env_values() {
-        let body = r#"{"version":5,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
+        let body = r#"{"version":6,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
         let req = decode_request(body.as_bytes()).unwrap();
         assert!(!format!("{req:?}").contains("canary-7f3a"));
     }
@@ -516,9 +581,9 @@ mod tests {
 
     #[test]
     fn stats_takes_no_arguments() {
-        let ok = br#"{"version":5,"id":1,"op":{"name":"docker.stats"}}"#;
+        let ok = br#"{"version":6,"id":1,"op":{"name":"docker.stats"}}"#;
         assert_eq!(decode_request(ok).unwrap().op, Operation::DockerStats);
-        let extra = br#"{"version":5,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
+        let extra = br#"{"version":6,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
         assert!(decode_request(extra).is_err());
     }
 
@@ -526,7 +591,7 @@ mod tests {
     fn build_image_takes_no_path_or_options() {
         let base = r#"{"app":"blog","build":12,"dockerfile":"Dockerfile","limits":{"memory_mib":1024,"cpu_millis":1000}"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":5,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
+            format!(r#"{{"version":6,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
         };
         assert!(decode_request(wrap(&format!("{base}}}")).as_bytes()).is_ok());
         for extra in [
@@ -568,7 +633,7 @@ mod tests {
     fn run_app_volume_is_only_a_container_path() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":5,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":6,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = decode_request(wrap(&format!(r#"{base},"volume":"/data"}}"#)).as_bytes()).unwrap();
         let Operation::DockerRunApp(run) = ok.op else {
@@ -589,7 +654,7 @@ mod tests {
 
     #[test]
     fn volume_ops_take_no_paths() {
-        let wrap = |op: &str| format!(r#"{{"version":5,"id":1,"op":{op}}}"#);
+        let wrap = |op: &str| format!(r#"{{"version":6,"id":1,"op":{op}}}"#);
         let ok = wrap(r#"{"name":"volume.ensure","args":{"app":"blog","size_mib":1024}}"#);
         assert!(decode_request(ok.as_bytes()).is_ok());
         let list = wrap(r#"{"name":"volume.list"}"#);

@@ -46,6 +46,9 @@ app container ──(no access to /run/keelhost, not mounted)
 | Files planted in the volume directory get mounted (symlinks, foreign images) | `/var/lib/keelhost-volumes` root-owned 0711, images 0600 in a 0700 directory; `mount-volumes` mounts only regular, root-owned files named after a valid app; symlinks and group/other-writable directories refused | Done + tests |
 | The helper gains mount rights | The helper never mounts: a separate oneshot unit with only `CAP_SYS_ADMIN` runs `mount-volumes`, which takes no input from the panel | Unit written, not tested on a host yet |
 | An image's `VOLUME` lines write outside the quota | Not prevented: Docker's anonymous volumes are tolerated and unlimited | Residual risk (ADR-0012) |
+| App output carries secrets to the panel or the browser through `docker.app_logs` | The helper replaces the container's own environment values (6 bytes or more, each line of multi-line values, passwords in URLs) before cutting lines; logs are not stored and never sent to the AI | Done + tests (fake and real Docker, fuzz target). Residual: short, encoded or non-environment secrets |
+| App output attacks the terminal, the panel or the answer frame | Escapes and control characters removed, 2000 characters per line, 48 KiB per answer, 10 MiB read cap; the UI renders text only | Done + tests, fuzz target |
+| Compromised panel stops, starts or reads another container on the host | Name derived by the helper, `keelhost.managed` and `keelhost.app` labels checked first; start refuses a bind mount other than the app's own mounted volume | Done + tests |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Host SSH (`keel ssh`, ADR-0013)

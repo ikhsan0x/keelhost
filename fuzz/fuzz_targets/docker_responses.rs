@@ -1,6 +1,6 @@
 //! The helper reads JSON from the Docker daemon: the pull progress stream,
 //! image and container inspect output, the managed container list,
-//! stats and the build output stream. A broken or hostile daemon answer
+//! stats, the build output stream and container logs. A broken or hostile daemon answer
 //! must never make it panic or pass a weakened container as verified.
 #![no_main]
 
@@ -8,7 +8,9 @@ use keelhost_helper::docker::{
     built_image_id, parse_build_stream, parse_managed_list, parse_stats, parse_status,
     pull_stream_error, resolve_digest,
 };
-use kh_protocol::{AppName, ImageRef, OkDetail};
+use keelhost_helper::lifecycle::bind_sources;
+use keelhost_helper::logs::{MAX_ANSWER_BYTES, Redactor, answer, parse_log_stream};
+use kh_protocol::{AppName, ImageRef, LogLine, OkDetail};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -21,9 +23,21 @@ fuzz_target!(|data: &[u8]| {
         assert!(line.chars().count() <= OkDetail::MAX_LOG_LINE);
         assert!(!line.chars().any(char::is_control));
     }
+    // Log lines are app output: bounded, clean, and without the secret.
+    let env = serde_json::json!({"Config": {"Env": ["TOKEN=hunter22"]}});
+    let (lines, _) = answer(&parse_log_stream(data), &Redactor::from_inspect(&env));
+    assert!(serde_json::to_string(&lines).unwrap().len() <= MAX_ANSWER_BYTES + 2);
+    for line in &lines {
+        assert!(line.at.len() <= LogLine::MAX_AT);
+        assert!(line.text.chars().count() <= LogLine::MAX_TEXT);
+        assert!(!line.text.contains("hunter22"));
+        assert!(!line.text.chars().any(|c| c.is_control() && c != '\t'));
+    }
     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) {
         let _ = parse_status(&value);
         let _ = parse_stats(&value);
+        let _ = bind_sources(&value);
+        let _ = Redactor::from_inspect(&value);
         let _ = parse_managed_list(&value);
         if let Ok(image) = ImageRef::parse("nginx:1.27") {
             let _ = resolve_digest(&value, &image);
