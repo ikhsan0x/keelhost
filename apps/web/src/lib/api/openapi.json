@@ -177,6 +177,73 @@
           }
         }
       },
+      "put": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "update_app",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; applies on the next deploy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "apps"
@@ -297,6 +364,155 @@
           },
           "404": {
             "description": "No such deployment, or it was not built here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/deployments/{id}/rollback": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "roll_back",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Deployment to run again",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Rollback queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This deployment was never live, or is live now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/domains": {
+      "put": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "put_domains",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Saved; the job updates DNS and the route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another app has one of the domains",
             "content": {
               "application/json": {
                 "schema": {
@@ -1966,9 +2182,14 @@
         "required": [
           "id",
           "state",
+          "can_roll_back",
           "created_at"
         ],
         "properties": {
+          "can_roll_back": {
+            "type": "boolean",
+            "description": "Whether this version was live before and can be run again."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
@@ -1996,6 +2217,14 @@
               "null"
             ]
           },
+          "rollback_of": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The deployment this one repeats, for a rollback."
+          },
           "source_commit": {
             "type": [
               "string",
@@ -2008,6 +2237,22 @@
             "description": "pending, building, starting, live, failed or rolled_back."
           }
         }
+      },
+      "DomainsBody": {
+        "type": "object",
+        "required": [
+          "domains"
+        ],
+        "properties": {
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The complete list, 1 to 16 hostnames. A domain left out stops being\nserved by this app."
+          }
+        },
+        "additionalProperties": false
       },
       "EnvValueBody": {
         "type": "object",
@@ -2740,6 +2985,32 @@
             "description": "Base32 secret for manual entry."
           }
         }
+      },
+      "UpdateApp": {
+        "type": "object",
+        "description": "Replaces an app's settings as a whole.",
+        "required": [
+          "source",
+          "limits"
+        ],
+        "properties": {
+          "internal_port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Port the app listens on inside its container. Static sites always\nuse 8080, so this is ignored for them.",
+            "minimum": 0
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceBody"
+          }
+        },
+        "additionalProperties": false
       },
       "VolumeBody": {
         "type": "object",

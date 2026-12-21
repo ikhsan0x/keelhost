@@ -468,3 +468,161 @@ async fn a_volume_that_cannot_be_made_stops_the_deploy_before_run() {
     assert!(!helper.names().contains(&"docker.run_app"));
     assert!(store.live_deployment("blog").unwrap().is_none());
 }
+
+fn rollback(to: i64) -> JobRow {
+    job(&JobKind::Rollback {
+        app: AppSlug::parse("blog").unwrap(),
+        to: kh_core::DeploymentId(u64::try_from(to).unwrap()),
+    })
+}
+
+fn last_run(helper: &FakeHelper) -> RunApp {
+    let ops = helper.ops.lock().unwrap();
+    ops.iter()
+        .rev()
+        .find_map(|op| match op {
+            Operation::DockerRunApp(run) => Some(run.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Deploys twice, with another image, port and limit the second time.
+async fn two_versions(d: &TestDeployer, store: &Store) -> (i64, i64) {
+    d.run(&deploy()).await.unwrap();
+    let first = store.live_deployment("blog").unwrap().unwrap().id;
+    let new = kh_store::app_edit::AppSettings {
+        source_json: r#"{"kind":"oci_image","reference":"ghcr.io/acme/other:2"}"#,
+        internal_port: 9000,
+        limits: AppLimits {
+            memory_mib: 512,
+            ..AppLimits::default()
+        },
+    };
+    store.update_app("blog", &new, 2).unwrap();
+    d.run(&deploy()).await.unwrap();
+    let second = store.live_deployment("blog").unwrap().unwrap().id;
+    (first, second)
+}
+
+#[tokio::test]
+async fn rollback_runs_the_old_image_and_port_with_current_settings() {
+    let (d, store, helper) = setup(true);
+    let (first, second) = two_versions(&d, &store).await;
+    assert_eq!(last_run(&helper).container_port, 9000);
+    helper.ops.lock().unwrap().clear();
+
+    d.run(&rollback(first)).await.unwrap();
+    assert_eq!(
+        helper.names(),
+        [
+            "docker.ensure_network",
+            "docker.pull_image",
+            "docker.run_app",
+            "caddy.apply_route",
+            "docker.remove_app_container"
+        ]
+    );
+    let run = last_run(&helper);
+    assert_eq!(
+        run.image.as_str(),
+        format!("nginxinc/nginx-unprivileged@{DIGEST}")
+    );
+    assert_eq!(run.container_port, 8080);
+    assert_eq!(run.limits.memory_mib, 512);
+    assert_eq!(run.env[0].value.expose(), "hello");
+    let live = store.live_deployment("blog").unwrap().unwrap();
+    assert_eq!(live.rollback_of, Some(first));
+    assert_eq!(live.container_port, Some(8080));
+    assert!(store.deployment(second).unwrap().unwrap().can_roll_back());
+}
+
+#[tokio::test]
+async fn a_failed_rollback_keeps_the_live_version() {
+    let (mut d, store, helper) = setup(true);
+    let (first, second) = two_versions(&d, &store).await;
+    helper.ops.lock().unwrap().clear();
+    d.probe = FixedProbe(false);
+    assert!(d.run(&rollback(first)).await.is_err());
+    assert!(!helper.names().contains(&"caddy.apply_route"));
+    assert_eq!(store.live_deployment("blog").unwrap().unwrap().id, second);
+}
+
+#[tokio::test]
+async fn rollback_uses_the_local_image_when_the_registry_refuses() {
+    let (d, store, helper) = setup(true);
+    let (first, _) = two_versions(&d, &store).await;
+    *helper.refuse.lock().unwrap() = Some("docker.pull_image");
+    d.run(&rollback(first)).await.unwrap();
+}
+
+#[tokio::test]
+async fn rollback_never_pulls_or_builds_a_local_build() {
+    let (d, store, helper, fetcher, _dir) = setup_with(
+        true,
+        r#"{"kind":"static_site","url":"https://github.com/acme/site","branch":"main"}"#,
+    );
+    d.run(&deploy()).await.unwrap();
+    let first = store.live_deployment("blog").unwrap().unwrap().id;
+    d.run(&deploy()).await.unwrap();
+    helper.ops.lock().unwrap().clear();
+    fetcher.requests.lock().unwrap().clear();
+    d.run(&rollback(first)).await.unwrap();
+    assert!(fetcher.requests.lock().unwrap().is_empty());
+    let names = helper.names();
+    assert!(!names.contains(&"docker.pull_image") && !names.contains(&"docker.build_image"));
+    assert_eq!(
+        last_run(&helper).image.as_str(),
+        format!("keelhost.invalid/blog@{BUILT}")
+    );
+}
+
+#[tokio::test]
+async fn rollback_refuses_what_never_worked_or_is_not_the_apps() {
+    let (d, store, helper) = setup(true);
+    let (_, live) = two_versions(&d, &store).await;
+    let failed = store.create_deployment("blog", 5).unwrap();
+    store.fail_deployment(failed, "no", 6).unwrap();
+    store
+        .create_app(
+            &NewApp {
+                slug: "shop",
+                source_json: r#"{"kind":"oci_image","reference":"nginx:1"}"#,
+                internal_port: 80,
+                limits: AppLimits::default(),
+                domains: &[],
+                volume: None,
+            },
+            1,
+        )
+        .unwrap();
+    let other = store.create_deployment("shop", 7).unwrap();
+    helper.ops.lock().unwrap().clear();
+    for id in [live, failed, other, 999] {
+        let err = d.run(&rollback(id)).await.unwrap_err();
+        assert!(!err.retryable, "{id}: {}", err.message);
+    }
+    assert!(helper.names().is_empty());
+}
+
+#[tokio::test]
+async fn new_domains_are_routed_to_the_live_port_or_wait_for_a_deploy() {
+    let (d, store, helper) = setup(true);
+    let apply = job(&JobKind::ApplyRoute {
+        app: AppSlug::parse("blog").unwrap(),
+    });
+    d.run(&apply).await.unwrap();
+    assert!(helper.names().is_empty(), "nothing is live yet");
+
+    d.run(&deploy()).await.unwrap();
+    helper.ops.lock().unwrap().clear();
+    let new = ["new.example.com".to_owned()];
+    store.set_app_domains("blog", &new, 3).unwrap();
+    d.run(&apply).await.unwrap();
+    let ops = helper.ops.lock().unwrap();
+    let [Operation::CaddyApplyRoute(route)] = ops.as_slice() else {
+        panic!("expected only apply_route")
+    };
+    assert_eq!(route.hosts[0].as_str(), "new.example.com");
+    assert_eq!(route.upstream, Upstream::Loopback { port: 20000 });
+}

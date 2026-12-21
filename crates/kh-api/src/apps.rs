@@ -40,7 +40,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    fn validate(self) -> ApiResult<AppLimits> {
+    pub(crate) fn validate(self) -> ApiResult<AppLimits> {
         let ok = (64..=16384).contains(&self.memory_mib)
             && (100..=8000).contains(&self.cpu_millis)
             && (32..=4096).contains(&self.pids);
@@ -126,7 +126,7 @@ fn default_dockerfile() -> String {
 
 impl SourceBody {
     /// Checks the fields and turns them into the stored form.
-    fn into_source(self) -> ApiResult<Source> {
+    pub(crate) fn into_source(self) -> ApiResult<Source> {
         let source = match self {
             SourceBody::OciImage { image } => {
                 let image = ImageRef::parse(image.trim()).map_err(ApiError::BadRequest)?;
@@ -174,12 +174,21 @@ impl SourceBody {
     }
 
     /// Short text for the audit log.
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             SourceBody::OciImage { image } => image.clone(),
             SourceBody::GitDockerfile { url, branch, .. }
             | SourceBody::StaticSite { url, branch } => format!("{url}#{branch}"),
         }
+    }
+}
+
+/// The port the app listens on; static sites have a fixed one.
+pub(crate) fn container_port(source: &Source, asked: Option<u16>) -> ApiResult<u16> {
+    match (source, asked) {
+        (Source::StaticSite { .. }, _) => Ok(Source::STATIC_SITE_PORT),
+        (_, Some(p)) if p != 0 => Ok(p),
+        _ => Err(ApiError::bad("internal_port must be 1-65535")),
     }
 }
 
@@ -208,6 +217,10 @@ pub(crate) struct DeploymentView {
     pub(crate) image_digest: Option<String>,
     /// Git commit that was built, for Git sources.
     pub(crate) source_commit: Option<String>,
+    /// The deployment this one repeats, for a rollback.
+    pub(crate) rollback_of: Option<i64>,
+    /// Whether this version was live before and can be run again.
+    pub(crate) can_roll_back: bool,
     pub(crate) error: Option<String>,
     pub(crate) created_at: i64,
     pub(crate) finished_at: Option<i64>,
@@ -216,6 +229,8 @@ pub(crate) struct DeploymentView {
 impl From<DeploymentRow> for DeploymentView {
     fn from(d: DeploymentRow) -> Self {
         Self {
+            can_roll_back: d.can_roll_back(),
+            rollback_of: d.rollback_of,
             id: d.id,
             state: d.state,
             image_digest: d.image_digest,
@@ -260,7 +275,7 @@ pub(crate) fn slug(raw: &str) -> ApiResult<AppSlug> {
     AppSlug::parse(raw).map_err(|e| ApiError::bad(e.to_string()))
 }
 
-fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
+pub(crate) fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
     let source = serde_json::from_str::<Source>(&row.source_json)
         .map_err(|e| ApiError::Internal(format!("stored source of {}: {e}", row.slug)))?;
     let live = state.store.live_deployment(&row.slug)?.map(Into::into);
@@ -316,12 +331,12 @@ fn latest_volumes(state: &AppState) -> ApiResult<Vec<kh_metrics::VolumeUsage>> {
         .unwrap_or_default())
 }
 
-fn load(state: &AppState, raw: &str) -> ApiResult<AppRow> {
+pub(crate) fn load(state: &AppState, raw: &str) -> ApiResult<AppRow> {
     let s = slug(raw)?;
     state.store.app(s.as_str())?.ok_or(ApiError::NotFound)
 }
 
-fn validate_domains(domains: &[String]) -> ApiResult<Vec<String>> {
+pub(crate) fn validate_domains(domains: &[String]) -> ApiResult<Vec<String>> {
     if domains.is_empty() || domains.len() > MAX_DOMAINS {
         return Err(ApiError::bad(format!("give 1 to {MAX_DOMAINS} domains")));
     }
@@ -367,13 +382,7 @@ pub(crate) async fn create_app(
     kh_deploy::app_name(&s).map_err(|e| ApiError::bad(e.to_string()))?;
     let described = req.source.describe();
     let source = req.source.into_source()?;
-    let internal_port = match source {
-        Source::StaticSite { .. } => Source::STATIC_SITE_PORT,
-        _ => match req.internal_port {
-            Some(p) if p != 0 => p,
-            _ => return Err(ApiError::bad("internal_port must be 1-65535")),
-        },
-    };
+    let internal_port = container_port(&source, req.internal_port)?;
     let domains = validate_domains(&req.domains)?;
     let limits = req.limits.unwrap_or_default().validate()?;
     let volume = req.volume.as_ref().map(VolumeBody::validate).transpose()?;

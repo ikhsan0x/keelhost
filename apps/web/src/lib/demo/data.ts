@@ -50,9 +50,18 @@ export function finishedDeployment(
 		finished_at: createdAt + seconds,
 		source_commit: git ? hex(id, 40) : null,
 		image_digest: error ? null : `sha256:${hex(id + 1000, 64)}`,
-		error: error ?? null
+		error: error ?? null,
+		rollback_of: null,
+		can_roll_back: false
 	};
 }
+
+/** A version that was live until a later deployment replaced it. */
+export const replaced = (d: Schemas['DeploymentView']): Schemas['DeploymentView'] => ({
+	...d,
+	state: 'rolled_back',
+	can_roll_back: true
+});
 
 function apps(t: number): App[] {
 	return [
@@ -67,7 +76,7 @@ function apps(t: number): App[] {
 			deployments: [
 				finishedDeployment(48, t - 2 * HOUR, 74, true),
 				finishedDeployment(46, t - 26 * HOUR, 31, true, 'build failed: npm run build exited with status 1'),
-				finishedDeployment(41, t - 4 * DAY, 81, true)
+				replaced(finishedDeployment(41, t - 4 * DAY, 81, true))
 			]
 		},
 		{
@@ -78,7 +87,7 @@ function apps(t: number): App[] {
 			limits: { cpu_millis: 500, memory_mib: 256, pids: 128 },
 			volume: null,
 			env: [],
-			deployments: [finishedDeployment(47, t - 9 * HOUR, 12, true), finishedDeployment(39, t - 6 * DAY, 14, true)]
+			deployments: [finishedDeployment(47, t - 9 * HOUR, 12, true), replaced(finishedDeployment(39, t - 6 * DAY, 14, true))]
 		},
 		{
 			slug: 'status',
