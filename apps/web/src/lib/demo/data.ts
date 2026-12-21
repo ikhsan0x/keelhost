@@ -1,0 +1,218 @@
+// Starting data for the static demo. All names, addresses and ids are made up.
+import type { Schemas } from '#lib/panel.svelte.ts';
+
+export const MIB = 1024 * 1024;
+export const GIB = 1024 * MIB;
+export const HOUR = 3600;
+export const DAY = 24 * HOUR;
+
+export const now = () => Math.floor(Date.now() / 1000);
+
+type App = Omit<Schemas['AppDetail'], 'live' | 'jobs'>;
+
+/** What the demo server keeps in memory; a page reload starts over. */
+export type DemoState = {
+	me: Schemas['Me'] | null;
+	apps: App[];
+	jobs: Schemas['JobView'][];
+	alerts: Schemas['AlertView'][];
+	audit: Schemas['AuditEventView'][];
+	settings: Schemas['Settings'];
+	backups: Omit<Schemas['BackupOverview'], 'running'>;
+	/** Volumes whose app was deleted. */
+	leftovers: { app: string; size_bytes: number; used_bytes: number }[];
+};
+
+/** Stable pseudo-random hex, so ids look real but never change. */
+export function hex(seed: number, length: number): string {
+	let x = (seed * 2654435761) >>> 0 || 1;
+	let out = '';
+	while (out.length < length) {
+		x ^= x << 13;
+		x ^= x >>> 17;
+		x ^= x << 5;
+		out += (x >>> 0).toString(16).padStart(8, '0');
+	}
+	return out.slice(0, length);
+}
+
+export function finishedDeployment(
+	id: number,
+	createdAt: number,
+	seconds: number,
+	git: boolean,
+	error?: string
+): Schemas['DeploymentView'] {
+	return {
+		id,
+		state: error ? 'failed' : 'live',
+		created_at: createdAt,
+		finished_at: createdAt + seconds,
+		source_commit: git ? hex(id, 40) : null,
+		image_digest: error ? null : `sha256:${hex(id + 1000, 64)}`,
+		error: error ?? null
+	};
+}
+
+function apps(t: number): App[] {
+	return [
+		{
+			slug: 'blog',
+			source: { kind: 'git_dockerfile', url: 'https://github.com/acme/blog.git', branch: 'main', dockerfile: 'Dockerfile' },
+			internal_port: 3000,
+			domains: ['blog.example.com', 'www.blog.example.com'],
+			limits: { cpu_millis: 1000, memory_mib: 1024, pids: 256 },
+			volume: { path: '/data', size_mib: 5120, used_bytes: 1.9 * GIB, mounted: true },
+			env: ['DATABASE_URL', 'SESSION_SECRET', 'SMTP_HOST'],
+			deployments: [
+				finishedDeployment(48, t - 2 * HOUR, 74, true),
+				finishedDeployment(46, t - 26 * HOUR, 31, true, 'build failed: npm run build exited with status 1'),
+				finishedDeployment(41, t - 4 * DAY, 81, true)
+			]
+		},
+		{
+			slug: 'docs',
+			source: { kind: 'static_site', url: 'https://github.com/acme/docs.git', branch: 'main' },
+			internal_port: 8080,
+			domains: ['docs.example.com'],
+			limits: { cpu_millis: 500, memory_mib: 256, pids: 128 },
+			volume: null,
+			env: [],
+			deployments: [finishedDeployment(47, t - 9 * HOUR, 12, true), finishedDeployment(39, t - 6 * DAY, 14, true)]
+		},
+		{
+			slug: 'status',
+			source: { kind: 'oci_image', image: 'ghcr.io/acme/status:2.4.1' },
+			internal_port: 8080,
+			domains: ['status.example.com'],
+			limits: { cpu_millis: 500, memory_mib: 512, pids: 256 },
+			volume: { path: '/app/data', size_mib: 1024, used_bytes: 946 * MIB, mounted: true },
+			env: ['TZ'],
+			deployments: [finishedDeployment(44, t - 3 * DAY, 9, false)]
+		},
+		{
+			slug: 'shop-api',
+			source: { kind: 'oci_image', image: 'ghcr.io/acme/shop-api:0.9.0' },
+			internal_port: 4000,
+			domains: ['api.shop.example.com'],
+			limits: { cpu_millis: 1000, memory_mib: 512, pids: 256 },
+			volume: null,
+			env: ['STRIPE_KEY', 'DATABASE_URL'],
+			deployments: [finishedDeployment(45, t - 2 * DAY, 18, false)]
+		}
+	];
+}
+
+function audit(t: number): Schemas['AuditEventView'][] {
+	const recent: [number, string, string, string, string][] = [
+		[600, 'system', 'alert.open', 'shop-api', 'app_down: no answer on port 4000'],
+		[1500, 'admin', 'auth.login', 'admin', ''],
+		[2 * HOUR, 'admin', 'job.enqueue', 'blog', '{"kind":"deploy","app":"blog"}'],
+		[2 * HOUR, 'admin', 'app.deploy', 'blog', ''],
+		[3 * HOUR, 'admin', 'app.env.set', 'blog', 'SMTP_HOST'],
+		[7 * HOUR, 'system', 'backup.succeeded', 'backups', hex(901, 8)],
+		[9 * HOUR, 'admin', 'app.deploy', 'docs', ''],
+		[26 * HOUR, 'admin', 'app.deploy', 'blog', ''],
+		[30 * HOUR, 'system', 'alert.resolve', 'host', 'memory_high'],
+		[2 * DAY, 'admin', 'app.create', 'shop-api', ''],
+		[3 * DAY, 'admin', 'app.volume.set', 'status', '/app/data (1024 MiB)'],
+		[5 * DAY, 'admin', 'backup.schedule', 'backups', 'daily, keep 7/4/6'],
+		[5 * DAY, 'admin', 'backup.target.set', 'backups', 'acme-backups'],
+		[6 * DAY, 'admin', 'settings.cloudflare.set', 'cloudflare', '']
+	];
+	const events = recent.map(([ago, actor, action, target, detail]) => ({ at: t - ago, actor, action, target, detail }));
+	// Enough daily entries for a second page.
+	for (let day = 7; day < 62; day++) {
+		events.push({ at: t - day * DAY, actor: 'admin', action: 'auth.login', target: 'admin', detail: '' });
+	}
+	events.push({ at: t - 62 * DAY, actor: 'admin', action: 'setup.complete', target: 'admin', detail: '' });
+	return events.map((e, i) => ({ seq: events.length - i, ...e }));
+}
+
+function backups(t: number): DemoState['backups'] {
+	const runs = [7, 31, 55, 79, 103].map((hours, i) => {
+		const started_at = t - hours * HOUR;
+		const failed = i === 3;
+		return {
+			id: 30 - i,
+			trigger: i === 2 ? 'manual' : 'schedule',
+			state: failed ? 'failed' : 'succeeded',
+			started_at,
+			finished_at: started_at + 14,
+			snapshot_id: failed ? null : hex(901 + i, 64),
+			bytes_added: failed ? null : (1.4 + i * 0.3) * MIB,
+			files: failed ? null : 212 + i,
+			error: failed ? 'the bucket did not answer in time' : null
+		};
+	});
+	return {
+		target: {
+			endpoint: 'https://s3.eu-central-1.amazonaws.com',
+			bucket: 'acme-backups',
+			prefix: 'vps-1',
+			region: 'eu-central-1',
+			access_key_id: 'EXAMPLE-KEY-ID'
+		},
+		schedule: { enabled: true, keep_daily: 7, keep_weekly: 4, keep_monthly: 6 },
+		last_success_at: runs[0]!.started_at,
+		runs
+	};
+}
+
+export function initialState(): DemoState {
+	const t = now();
+	const job = (id: number, kind: string, app: string, ago: number, last_error: string | null = null) => ({
+		id,
+		kind,
+		app,
+		state: last_error ? 'failed' : 'succeeded',
+		attempts: last_error ? 3 : 1,
+		last_error,
+		created_at: t - ago,
+		updated_at: t - ago + 60
+	});
+	return {
+		me: { username: 'admin', step_up_until: null, recovery_codes_left: 8 },
+		apps: apps(t),
+		jobs: [
+			job(112, 'deploy', 'blog', 2 * HOUR),
+			job(111, 'deploy', 'docs', 9 * HOUR),
+			job(110, 'deploy', 'blog', 26 * HOUR, 'build failed: npm run build exited with status 1'),
+			job(109, 'deploy', 'shop-api', 2 * DAY),
+			job(108, 'deploy', 'status', 3 * DAY),
+			job(107, 'remove_app', 'old-wiki', 5 * DAY)
+		],
+		alerts: [
+			{ id: 9, kind: 'app_down', subject: 'shop-api', message: 'No answer on port 4000 (HTTP 502).', opened_at: t - 600, resolved_at: null },
+			{ id: 8, kind: 'volume_full', subject: 'status', message: 'The volume is 92% full.', opened_at: t - 5 * HOUR, resolved_at: null },
+			{ id: 7, kind: 'memory_high', subject: 'host', message: 'Memory stayed above 90%.', opened_at: t - 31 * HOUR, resolved_at: t - 30 * HOUR },
+			{ id: 6, kind: 'backup_failed', subject: 'backups', message: 'The bucket did not answer in time.', opened_at: t - 79 * HOUR, resolved_at: t - 55 * HOUR }
+		],
+		audit: audit(t),
+		settings: {
+			public_ipv4: '203.0.113.10',
+			public_ipv6: '2001:db8::10',
+			cloudflare_configured: true,
+			alerts_webhook_configured: true
+		},
+		backups: backups(t),
+		leftovers: [{ app: 'old-wiki', size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
+	};
+}
+
+export function buildLog(slug: string, d: Schemas['DeploymentView']): string {
+	const lines = [
+		`Cloning https://github.com/acme/${slug}.git (main)`,
+		`Checked out ${d.source_commit}`,
+		'#1 [internal] load build definition from Dockerfile',
+		'#2 [1/5] FROM docker.io/library/node:24-alpine',
+		'#3 [2/5] WORKDIR /app',
+		'#4 [3/5] COPY package.json package-lock.json ./',
+		'#5 [4/5] RUN npm ci',
+		'#5 6.214 added 214 packages in 6s',
+		'#6 [5/5] RUN npm run build'
+	];
+	if (d.error) return [...lines, '#6 9.871 Error: Cannot find module "./theme"', `ERROR: ${d.error}`].join('\n');
+	if (!d.finished_at) return lines.slice(0, 7).join('\n');
+	return [...lines, '#6 11.020 Build complete', `Built ${d.image_digest}`].join('\n');
+}

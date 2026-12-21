@@ -190,6 +190,8 @@ await step('login page', async () => {
 const pages = [
 	['/', 'apps'],
 	['/dashboard', 'dashboard'],
+	['/volumes', 'volumes'],
+	['/jobs', 'jobs'],
 	['/alerts', 'alerts'],
 	['/audit', 'audit'],
 	['/backups', 'backups'],

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { api, message, session, type Schemas } from '#lib/panel.svelte.ts';
 
 	let token = $state('');
@@ -33,7 +34,7 @@
 			error = message(null);
 			return;
 		}
-		await goto('/');
+		await goto(resolve('/'));
 	}
 </script>
 
@@ -54,7 +55,7 @@
 		<h2>Save your recovery codes</h2>
 		<p>Each code signs you in once if you lose your phone. They are shown only now.</p>
 		<pre>{recovery.join('\n')}</pre>
-		{#if error}<p class="error">{error}</p>{/if}<button onclick={done}>I saved them</button>
+		{#if error}<p class="error" role="alert">{error}</p>{/if}<button onclick={done}>I saved them</button>
 	</section>
 {:else if enrollment}
 	<form class="card" onsubmit={complete}>
@@ -69,7 +70,7 @@
 			Code from the app
 			<input bind:value={code} inputmode="numeric" autocomplete="one-time-code" required />
 		</label>
-		{#if error}<p class="error">{error}</p>{/if}
+		{#if error}<p class="error" role="alert">{error}</p>{/if}
 		<button type="submit">Create account</button>
 	</form>
 {:else}
@@ -77,7 +78,7 @@
 		<p>On the server, run <code>sudo -u keelhost keel bootstrap-token</code> and paste the token here.</p>
 		<label>Setup token <input bind:value={token} required autocomplete="off" /></label>
 		<label>Username <input bind:value={username} required autocomplete="username" /></label>
-		{#if error}<p class="error">{error}</p>{/if}
+		{#if error}<p class="error" role="alert">{error}</p>{/if}
 		<button type="submit">Continue</button>
 	</form>
 {/if}
