@@ -25,6 +25,20 @@ Files on a volume can be read and written by any user in the container, but
 cannot be run as programs (`noexec`), and device files and set-uid bits on
 it do nothing.
 
+## Change files on a volume
+
+The **Files** tab of an app shows its volume: upload (up to 100 MiB per
+file), download, edit text files up to 1 MiB, rename, move and delete. The
+app sees a change at once, but may need a restart to read a configuration
+file again. Links are shown but not followed.
+
+New files belong to the owner of the folder they are in. If the app runs as
+another user and must change an uploaded file, put it in a folder that the
+app made itself, or change the owner on the server.
+
+"The volume is not mounted": deploy once if the volume is new, otherwise
+see below.
+
 ## Check a volume
 
 - In the panel: the **Volumes** page lists every volume with its usage, and the **Alerts** page shows

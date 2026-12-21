@@ -5,8 +5,17 @@
 
 use keelhost_helper::config::DEFAULT_APP_PORT_RANGE as PORTS;
 use keelhost_helper::invariants;
-use kh_protocol::{FRAME_HEADER_LEN, Operation, decode_len, decode_request, encode_frame};
+use kh_protocol::{
+    FRAME_HEADER_LEN, Operation, VolumePath, decode_len, decode_request, encode_frame,
+};
 use libfuzzer_sys::fuzz_target;
+
+/// A path that may be changed names something strictly below `data/`.
+fn assert_stays_inside(path: &VolumePath) {
+    let mut parts = std::path::Path::new(path.as_str()).components();
+    assert!(parts.clone().next().is_some());
+    assert!(parts.all(|c| matches!(c, std::path::Component::Normal(_))));
+}
 
 fuzz_target!(|data: &[u8]| {
     // Length prefix handling.
@@ -62,6 +71,31 @@ fuzz_target!(|data: &[u8]| {
         }
         Operation::VolumeEnsure(args) => {
             let _ = invariants::check_ensure_volume(args);
+        }
+        Operation::VolumeListDir(args) => {
+            let _ = invariants::check_list_dir(args);
+        }
+        Operation::VolumeReadFile(args) => {
+            let _ = invariants::check_file(&args.app, &args.path);
+        }
+        Operation::VolumeWriteFile(args) => {
+            if invariants::check_write_file(args).is_ok() {
+                assert_stays_inside(&args.path);
+            }
+        }
+        Operation::VolumeMakeDir(args) => {
+            let _ = invariants::check_file(&args.app, &args.path);
+        }
+        Operation::VolumeRename(args) => {
+            if invariants::check_rename(args).is_ok() {
+                assert_stays_inside(&args.from);
+                assert_stays_inside(&args.to);
+            }
+        }
+        Operation::VolumeRemove(args) => {
+            if invariants::check_file(&args.app, &args.path).is_ok() {
+                assert_stays_inside(&args.path);
+            }
         }
         Operation::Ping | Operation::DockerStats | Operation::VolumeList => {}
     }

@@ -6,6 +6,7 @@
 //!                   [--caddy-admin <path>] [--caddy-server <name>]
 //!                   [--docker-socket <path>] [--app-ports <first>-<last>]
 //!                   [--build-dir <path>] [--build-timeout-secs <n>]
+//!                   [--upload-dir <path>]
 //!                   [--volume-dir <path>] [--volume-owner remap|<uid>:<gid>]
 //!   keelhost-helper mount-volumes --volume-dir <path>
 //!
@@ -35,6 +36,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
             "--docker-socket" => config.docker_socket = PathBuf::from(value()?),
             "--app-ports" => config.app_port_range = parse_port_range(&value()?)?,
             "--build-dir" => config.build_dir = PathBuf::from(value()?),
+            "--upload-dir" => config.upload_dir = absolute(&value()?)?,
             "--build-timeout-secs" => {
                 let secs: u64 = value()?.parse().context("--build-timeout-secs")?;
                 if !(60..=7200).contains(&secs) {

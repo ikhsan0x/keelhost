@@ -15,6 +15,7 @@ ExecStart=/usr/lib/keelhost/keelhost-helper \
   --docker-socket /run/docker.sock \
   --app-ports 20000-29999 \
   --build-dir /var/lib/keelhost/builds \
+  --upload-dir /var/lib/keelhost/uploads \
   --volume-dir /var/lib/keelhost-volumes
 # Root keeps full privileges; the group makes /run/keelhost root:keelhost 0750
 # so the panel user can reach helper.sock and nobody else can.

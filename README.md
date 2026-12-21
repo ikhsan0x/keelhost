@@ -54,7 +54,8 @@ Working now (alpha):
   and restart from the app page.
 - **HTTPS** through Caddy. With a Cloudflare API token, deploys also create
   the DNS records for each domain.
-- **Volumes**: one persistent directory per app, with a fixed size limit.
+- **Volumes**: one persistent directory per app, with a fixed size limit,
+  and a file manager for what is in it.
 - **Backups** of the panel's database and master key to an S3-compatible
   bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, MinIO) with restic,
   on a daily schedule, and restore onto a new server with `keel restore`.
