@@ -19,10 +19,18 @@
 			error = message(err);
 		}
 	}
+	let prompt = $state<HTMLDialogElement>();
+	$effect(() => {
+		if (session.stepUpOpen) prompt?.showModal();
+		else {
+			code = '';
+			error = '';
+		}
+	});
 </script>
 
 {#if session.stepUpOpen}
-	<div class="backdrop">
+	<dialog bind:this={prompt} aria-label="Confirm identity" oncancel={() => session.finishStepUp(false)}>
 		<form class="card" onsubmit={submit}>
 			<h2>Confirm it's you</h2>
 			<p>This action needs a fresh code from your authenticator app.</p>
@@ -36,20 +44,5 @@
 				<button type="submit" disabled={busy}>Confirm</button>
 			</div>
 		</form>
-	</div>
+	</dialog>
 {/if}
-
-<style>
-	.backdrop {
-		position: fixed;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		background: rgb(0 0 0 / 0.4);
-	}
-	.row {
-		display: flex;
-		gap: 0.5rem;
-		justify-content: flex-end;
-	}
-</style>

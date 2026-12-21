@@ -37,6 +37,8 @@ pub struct AppPoint {
     pub mem_bytes: u64,
     /// Share of successful probes in the bucket, if any probe ran.
     pub uptime_pct: Option<f64>,
+    /// Mean probe duration for HTTP responses, excluding connection failures and timeouts.
+    pub latency_ms: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -236,12 +238,14 @@ impl MetricsDb {
                 GROUP BY t
              ), p AS (
                 SELECT (s.at / ?3) * ?3 AS t,
-                       avg(json_extract(j.value, '$.ok')) * 100.0 AS up
+                       avg(json_extract(j.value, '$.ok')) * 100.0 AS up,
+                       avg(json_extract(j.value, '$.latency_ms'))
+                           FILTER (WHERE json_extract(j.value, '$.status') IS NOT NULL) AS latency
                 FROM probe_samples s, json_each(s.results_json) j
                 WHERE s.at >= ?2 AND json_extract(j.value, '$.app') = ?1
                 GROUP BY t
              ), ts AS (SELECT t FROM c UNION SELECT t FROM p)
-             SELECT ts.t, coalesce(c.cpu, 0.0), coalesce(c.mem, 0.0), p.up
+             SELECT ts.t, coalesce(c.cpu, 0.0), coalesce(c.mem, 0.0), p.up, p.latency
              FROM ts LEFT JOIN c ON c.t = ts.t LEFT JOIN p ON p.t = ts.t
              ORDER BY ts.t",
         )?;
@@ -251,6 +255,7 @@ impl MetricsDb {
                 cpu_pct: r.get(1)?,
                 mem_bytes: r.get::<_, f64>(2)?.max(0.0) as u64,
                 uptime_pct: r.get(3)?,
+                latency_ms: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -358,6 +363,24 @@ mod tests {
         assert!((s[1].net_rx_bps - 100.0).abs() < 1e-9);
         assert_eq!(db.latest_host().unwrap().unwrap().at, 115);
         assert_eq!(db.host_series(100, 60).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn latency_counts_http_errors_but_excludes_timeouts() {
+        let db = MetricsDb::open_in_memory().unwrap();
+        let mut failed = probe("blog", false);
+        failed.status = Some(502);
+        failed.latency_ms = 12;
+        db.insert_probes(0, &[probe("blog", true)]).unwrap();
+        db.insert_probes(10, &[failed]).unwrap();
+        db.insert_probes(20, &[probe("blog", false)]).unwrap();
+        db.insert_probes(60, &[probe("blog", false)]).unwrap();
+        db.insert_containers(120, &[container("blog", 10.0, 100)])
+            .unwrap();
+        let s = db.app_series("blog", 0, 60).unwrap();
+        assert_eq!(s[0].latency_ms, Some(8.5));
+        assert_eq!(s[1].latency_ms, None);
+        assert_eq!(s[2].latency_ms, None);
     }
 
     #[test]

@@ -15,13 +15,17 @@
     "check:csp": "bun scripts/check-csp-styles.ts"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@lucide/svelte": "1.94.0",
     "@sveltejs/adapter-static": "4.0.1",
     "@sveltejs/kit": "3.5.3",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@tailwindcss/vite": "4.3.5",
     "openapi-fetch": "0.17.0",
     "openapi-typescript": "7.13.0",
     "svelte": "5.61.1",
     "svelte-check": "4.8.1",
+    "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
     "vite": "8.4.4"
   }

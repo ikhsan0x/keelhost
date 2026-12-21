@@ -1,33 +1,49 @@
 <script lang="ts">
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
-	import { RANGES, bytes, pct, rate, share, type Range } from '#lib/format.ts';
-	import { api, when, type Schemas } from '#lib/panel.svelte.ts';
+	import { bytes, pct, rate, share, type Range } from '#lib/format.ts';
+	import { api, server, when, type Schemas } from '#lib/panel.svelte.ts';
+	import Cpu from '@lucide/svelte/icons/cpu';
+	import MemoryStick from '@lucide/svelte/icons/memory-stick';
+	import HardDrive from '@lucide/svelte/icons/hard-drive';
+	import Layers from '@lucide/svelte/icons/layers';
+	import History from '@lucide/svelte/icons/history';
+	import Plus from '@lucide/svelte/icons/plus';
+	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+	import Box from '@lucide/svelte/icons/box';
+	import TimeRange from '#lib/components/TimeRange.svelte';
+	import Metric from '#lib/components/Metric.svelte';
 
-	let overview = $state<Schemas['Overview'] | null>(null);
+	let range = $state<Range>('24h');
+	const overview = $derived(server.overview);
 	let series = $state<Schemas['HostPointView'][]>([]);
-	let range = $state<Range>('1h');
+	const times = $derived(series.map((p) => p.at));
+	let events = $state<Schemas['AuditEventView'][]>([]);
 	let error = $state('');
-	let timer: ReturnType<typeof setTimeout> | undefined;
-
-	async function load() {
-		const [o, s] = await Promise.all([
-			api.GET('/api/overview'),
-			api.GET('/api/metrics/host', { params: { query: { range } } })
-		]);
-		overview = o.data ?? null;
-		series = s.data ?? [];
-		error = o.data ? '' : 'Could not load the overview.';
-		clearTimeout(timer);
-		timer = setTimeout(load, 10_000);
-	}
-
+	let auditError = $state('');
 	$effect(() => {
-		void range;
+		const query = { range };
+		let stopped = false,
+			timer: ReturnType<typeof setTimeout>;
+		series = [];
+		async function load() {
+			const [metrics, audit] = await Promise.all([
+				api.GET('/api/metrics/host', { params: { query } }),
+				api.GET('/api/audit', { params: { query: { limit: 4 } } })
+			]);
+			if (stopped) return;
+			series = metrics.data ?? [];
+			events = audit.data?.events ?? [];
+			error = metrics.data ? '' : 'Metrics unavailable';
+			auditError = audit.data ? '' : 'Activity unavailable';
+			timer = setTimeout(load, 10000);
+		}
 		void load();
-		return () => clearTimeout(timer);
+		return () => {
+			stopped = true;
+			clearTimeout(timer);
+		};
 	});
-
 	const host = $derived(overview?.host ?? null);
 	const memPct = $derived(host ? share(host.mem_used, host.mem_total) : null);
 	const diskPct = $derived(host ? share(host.disk_used, host.disk_total) : null);
@@ -42,123 +58,135 @@
 
 <svelte:head><title>Dashboard · Keelhost</title></svelte:head>
 
-<h1>Dashboard</h1>
-{#if error}<p class="error">{error}</p>{/if}
-
+<div class="row">
+	<h1>Dashboard</h1>
+	<a href="/?new=1" class="button primary"><Plus size={17} />New app</a>
+</div>
+<p class="muted -mt-2">Server health and application performance.</p>
+{#if host}
+	<div class="tiles">
+		<Metric label="CPU usage" icon={Cpu} value={pct(host.cpu_pct, 1)}>Load {host.load1.toFixed(2)}</Metric>
+		<Metric label="Memory" icon={MemoryStick} value={bytes(host.mem_used)}>
+			{pct(memPct)} of {bytes(host.mem_total)}
+		</Metric>
+		<Metric label="Disk usage" icon={HardDrive} value={bytes(host.disk_used)}>
+			{pct(diskPct)} of {bytes(host.disk_total)}
+		</Metric>
+		<Metric
+			label="Running apps"
+			icon={Layers}
+			value={overview?.apps.filter((a) => a.state === 'running').length ?? 0}
+		>
+			{overview?.apps.length} apps total
+		</Metric>
+	</div>
+{:else if !overview && !server.failed}<div class="placeholder" role="status">Loading server…</div>
+{:else}<p class="muted">No server samples available.</p>{/if}
+<div class="split">
+	<div class="card">
+		<div class="row">
+			<h2>Resource usage</h2>
+			<TimeRange bind:range />
+		</div>
+		<div class="flex gap-5 my-4 text-xs">
+			<span class="text-brand">● CPU</span><span class="text-violet-700">● Memory</span>
+		</div>
+		{#if series.length}
+			<div class="flex gap-2 text-emerald-600">
+				<div class="flex flex-col justify-between text-xs text-muted">
+					{#each [100, 75, 50, 25, 0] as n}<span>{n}%</span>{/each}
+				</div>
+				<div class="min-w-0 flex-1">
+					<Sparkline
+						label="CPU"
+						{times}
+						max={100}
+						height={174}
+						values={series.map((p) => p.cpu_pct)}
+						second={series.map((p) => share(p.mem_used, p.mem_total))}
+						format={(n) => pct(n, 1)}
+					/>
+				</div>
+			</div>
+			<div class="row ml-10 text-[11px] text-muted mt-2">
+				<span>{when(times[0])}</span><span>{when(times.at(-1))}</span>
+			</div>
+		{:else}<p class="muted">{error || 'Waiting for metrics…'}</p>{/if}
+	</div>
+	<div class="card">
+		<div class="row mb-1">
+			<h2>Recent activity</h2>
+			<a href="/audit" class="flex gap-1 text-xs">View all <ArrowUpRight size={15} /></a>
+		</div>
+		{#each events as e}
+			<div class="flex items-center gap-3 py-3 border-b border-line last:border-none last:pb-0">
+				<span class="chip rounded-full"><History size={16} /></span>
+				<div class="text-[13px] min-w-0">
+					<strong>{e.action}</strong>
+					<p class="text-muted text-xs mt-1">{e.target || e.actor} · {when(e.at)}</p>
+				</div>
+			</div>
+		{:else}<p class="muted">{auditError || 'No activity yet.'}</p>{/each}
+	</div>
+</div>
+<div class="sheet">
+	<div class="row p-5">
+		<h2>Applications</h2>
+		<a class="text-xs" href="/">View all apps →</a>
+	</div>
+	{#if overview?.apps.length}
+		<table class="responsive">
+			<thead>
+				<tr><th>App</th><th>Health</th><th>CPU</th><th>Memory</th><th>Restarts</th><th>Response</th></tr>
+			</thead>
+			<tbody>
+				{#each overview.apps as a (a.slug)}
+					{@const h = health(a)}
+					<tr>
+						<td data-label="App">
+							<a href={`/apps/${a.slug}`} class="flex gap-2 items-center">
+								<span class="chip"><Box size={17} /></span>{a.slug}
+							</a>
+						</td>
+						<td data-label="Health"><StatusBadge label={h.label} ok={h.ok} /></td>
+						<td data-label="CPU">{pct(a.cpu_pct, 1)}</td>
+						<td data-label="Memory">
+							{bytes(a.mem_bytes)}{a.mem_limit_bytes ? ` / ${bytes(a.mem_limit_bytes)}` : ''}
+						</td>
+						<td data-label="Restarts">{a.restart_count ?? '–'}</td>
+						<td data-label="Response">
+							{a.latency_ms !== null && a.latency_ms !== undefined ? `${a.latency_ms} ms` : '–'}
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	{:else}
+		<p class="muted p-4">No apps yet.</p>
+	{/if}
+</div>
 {#if overview?.open_alerts.length}
-	<section class="alerts">
+	<section class="card border-amber-200 bg-amber-50">
 		<h2>Open alerts</h2>
 		<ul>
 			{#each overview.open_alerts as a (a.id)}
-				<li><strong>{a.subject}</strong>: {a.message} <span class="muted">since {when(a.opened_at)}</span></li>
+				<li>
+					<strong>{a.subject}</strong>: {a.message} <span class="muted">since {when(a.opened_at)}</span>
+				</li>
 			{/each}
 		</ul>
 		<a href="/alerts">All alerts</a>
 	</section>
 {/if}
 
-<h2>Server</h2>
-{#if host}
-	<div class="tiles">
-		<div class="tile"><span class="muted">CPU</span><strong>{pct(host.cpu_pct)}</strong><span class="muted">load {host.load1.toFixed(2)}</span></div>
-		<div class="tile"><span class="muted">Memory</span><strong>{pct(memPct)}</strong><span class="muted">{bytes(host.mem_used)} of {bytes(host.mem_total)}</span></div>
-		<div class="tile"><span class="muted">Disk</span><strong>{pct(diskPct)}</strong><span class="muted">{bytes(host.disk_used)} of {bytes(host.disk_total)}</span></div>
-		<div class="tile"><span class="muted">Swap</span><strong>{bytes(host.swap_used)}</strong><span class="muted">updated {when(host.at)}</span></div>
-	</div>
-{:else}
-	<p class="muted">No samples yet. The first ones arrive a few seconds after the panel starts.</p>
-{/if}
-
-<div class="range" role="group" aria-label="Time range">
-	{#each RANGES as r (r)}
-		<button class:active={range === r} onclick={() => (range = r)}>{r}</button>
-	{/each}
-</div>
-<div class="charts">
-	<figure><figcaption>CPU %</figcaption><Sparkline label="CPU percent" max={100} values={series.map((p) => p.cpu_pct)} /></figure>
-	<figure>
-		<figcaption>Memory %</figcaption>
-		<Sparkline label="Memory percent" max={100} values={series.map((p) => share(p.mem_used, p.mem_total))} />
-	</figure>
+{#if host}<p class="muted">Swap {bytes(host.swap_used)} · Updated {when(host.at)}</p>{/if}
+<div class="grid sm:grid-cols-2 card gap-5 text-brand">
 	<figure>
 		<figcaption>Network in · last {rate(series.at(-1)?.net_rx_bps)}</figcaption>
-		<Sparkline label="Network received" values={series.map((p) => p.net_rx_bps)} />
+		<Sparkline {times} format={rate} label="Network received" values={series.map((p) => p.net_rx_bps)} />
 	</figure>
 	<figure>
 		<figcaption>Network out · last {rate(series.at(-1)?.net_tx_bps)}</figcaption>
-		<Sparkline label="Network sent" values={series.map((p) => p.net_tx_bps)} />
+		<Sparkline {times} format={rate} label="Network sent" values={series.map((p) => p.net_tx_bps)} />
 	</figure>
 </div>
-
-<h2>Apps</h2>
-{#if overview?.apps.length}
-	<table>
-		<thead><tr><th>App</th><th>Health</th><th>CPU</th><th>Memory</th><th>Restarts</th><th>Response</th></tr></thead>
-		<tbody>
-			{#each overview.apps as a (a.slug)}
-				{@const h = health(a)}
-				<tr>
-					<td><a href={`/apps/${a.slug}`}>{a.slug}</a></td>
-					<td><StatusBadge label={h.label} ok={h.ok} /></td>
-					<td>{pct(a.cpu_pct, 1)}</td>
-					<td>{bytes(a.mem_bytes)}{a.mem_limit_bytes ? ` / ${bytes(a.mem_limit_bytes)}` : ''}</td>
-					<td>{a.restart_count ?? '–'}</td>
-					<td>{a.latency_ms !== null && a.latency_ms !== undefined ? `${a.latency_ms} ms` : '–'}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-{:else}
-	<p class="muted">No apps yet.</p>
-{/if}
-
-<style>
-	.tiles {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-		gap: 0.75rem;
-	}
-	.tile {
-		display: grid;
-		gap: 0.2rem;
-		padding: 0.9rem;
-		border: 1px solid var(--line);
-		border-radius: 0.5rem;
-	}
-	.tile strong {
-		font-size: 1.5rem;
-	}
-	.range {
-		display: flex;
-		gap: 0.4rem;
-		margin: 1.25rem 0 0.5rem;
-	}
-	.range .active {
-		font-weight: 600;
-		outline: 2px solid #2563eb;
-	}
-	.charts {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-		gap: 0.75rem;
-	}
-	figure {
-		margin: 0;
-		padding: 0.75rem;
-		border: 1px solid var(--line);
-		border-radius: 0.5rem;
-	}
-	figcaption {
-		font-size: 0.85rem;
-		color: var(--muted);
-	}
-	.alerts {
-		padding: 0.75rem 1rem;
-		border: 1px solid var(--bad);
-		border-radius: 0.5rem;
-		margin-bottom: 1rem;
-	}
-	.alerts h2 {
-		margin-top: 0;
-	}
-</style>

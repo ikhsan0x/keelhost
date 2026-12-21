@@ -11,10 +11,14 @@ built to stay small on a 1 GB server.
 > against the real tools (Caddy 2.11.9, Docker 29.10.1, restic 0.16.4 with a
 > local S3 server, OpenSSH 9.6). But nobody has run the whole installer on a
 > real VPS yet, and these have not been tried for real: Cloudflare DNS and
-> Let's Encrypt certificates, Cloudflare R2 or AWS S3, the web UI in a
-> browser, the systemd units on a real host, and Debian 12. There are no
+> Let's Encrypt certificates, Cloudflare R2 or AWS S3, the web UI against a
+> live VPS, the systemd units on a real host, and Debian 12. There are no
 > release builds yet; you build the bundle yourself. If you try it, use a
 > fresh, disposable VPS, and please report what happened.
+
+[Browse all nine pages on desktop and mobile](screenshots/README.md)
+
+[![Keelhost dashboard showing server usage, recent activity and application health](screenshots/dashboard.png)](screenshots/README.md)
 
 ## Contents
 

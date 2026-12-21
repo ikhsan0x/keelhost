@@ -3,20 +3,28 @@
 	import { api, when, type Schemas } from '#lib/panel.svelte.ts';
 
 	let alerts = $state<Schemas['AlertView'][]>([]);
-	let openOnly = $state(false);
+	let filter = $state('All');
+	let error = $state(false);
 	let loaded = $state(false);
 
 	async function load() {
-		const { data } = await api.GET('/api/alerts', { params: { query: { open: openOnly, limit: 200 } } });
+		const selected = filter;
+		const { data } = await api.GET('/api/alerts', {
+			params: { query: { open: selected === 'Open', limit: 200 } }
+		});
+		if (filter !== selected) return;
 		alerts = data ?? [];
 		loaded = true;
+		error = !data;
 	}
 
 	$effect(() => {
-		void openOnly;
 		void load();
 	});
 
+	const visible = $derived(
+		alerts.filter((a) => filter === 'All' || (filter === 'Open' ? !a.resolved_at : !!a.resolved_at))
+	);
 	const KINDS: Record<string, string> = {
 		disk_full: 'Disk almost full',
 		memory_high: 'Memory high',
@@ -36,33 +44,38 @@
 	Keelhost checks disk, memory, app health and restarts in the background. Add a webhook in
 	<a href="/settings">Settings</a> to get alerts in Slack, Discord or any HTTPS endpoint.
 </p>
-<label class="inline"><input type="checkbox" bind:checked={openOnly} /> Open only</label>
+<div class="range justify-self-start">
+	{#each ['All', 'Open', 'Resolved'] as f}<button
+			class:active={filter === f}
+			aria-pressed={filter === f}
+			onclick={() => (filter = f)}
+		>
+			{f}
+		</button>{/each}
+</div>
 
-{#if alerts.length}
-	<table>
-		<thead><tr><th>Status</th><th>What</th><th>Where</th><th>Message</th><th>Opened</th><th>Resolved</th></tr></thead>
-		<tbody>
-			{#each alerts as a (a.id)}
-				<tr>
-					<td><StatusBadge label={a.resolved_at ? 'resolved' : 'open'} ok={a.resolved_at ? true : false} /></td>
-					<td>{KINDS[a.kind] ?? a.kind}</td>
-					<td>{a.subject}</td>
-					<td>{a.message}</td>
-					<td>{when(a.opened_at)}</td>
-					<td>{when(a.resolved_at)}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+{#if visible.length}
+	<div class="sheet">
+		<table class="responsive">
+			<thead>
+				<tr><th>Status</th><th>What</th><th>Where</th><th>Message</th><th>Opened</th><th>Resolved</th></tr>
+			</thead>
+			<tbody>
+				{#each visible as a (a.id)}
+					<tr>
+						<td data-label="Status">
+							<StatusBadge label={a.resolved_at ? 'resolved' : 'open'} ok={a.resolved_at ? true : false} />
+						</td>
+						<td data-label="What">{KINDS[a.kind] ?? a.kind}</td>
+						<td data-label="Where">{a.subject}</td>
+						<td data-label="Message">{a.message}</td>
+						<td data-label="Opened">{when(a.opened_at)}</td>
+						<td data-label="Resolved">{when(a.resolved_at)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {:else if loaded}
-	<p class="muted">No alerts{openOnly ? ' are open' : ' so far'}.</p>
+	<p class="muted">{error ? 'Could not load alerts.' : 'No matching alerts.'}</p>
 {/if}
-
-<style>
-	.inline {
-		display: flex;
-		gap: 0.4rem;
-		align-items: center;
-		margin-bottom: 0.75rem;
-	}
-</style>

@@ -27,31 +27,46 @@
 	}
 
 	async function done() {
-		await session.refresh();
+		try {
+			await session.refresh();
+		} catch {
+			error = message(null);
+			return;
+		}
 		await goto('/');
 	}
 </script>
 
 <svelte:head><title>Set up Keelhost</title></svelte:head>
 
-<h1>Set up Keelhost</h1>
+<h1 class="text-white">Set up Keelhost</h1>
+<ol class="flex gap-2 text-white text-xs">
+	{#each ['Account', 'Authenticator', 'Recovery'] as step, i}<li
+			class="flex-1 border-t-2 pt-2"
+			class:text-lime-active={i <= (recovery.length ? 2 : enrollment ? 1 : 0)}
+		>
+			{i + 1}. {step}
+		</li>{/each}
+</ol>
 
 {#if recovery.length}
 	<section class="card">
 		<h2>Save your recovery codes</h2>
 		<p>Each code signs you in once if you lose your phone. They are shown only now.</p>
 		<pre>{recovery.join('\n')}</pre>
-		<button onclick={done}>I saved them</button>
+		{#if error}<p class="error">{error}</p>{/if}<button onclick={done}>I saved them</button>
 	</section>
 {:else if enrollment}
 	<form class="card" onsubmit={complete}>
 		<p>Add this account to your authenticator app, then enter the code it shows.</p>
 		<p>Secret: <code>{enrollment.secret}</code></p>
 		<p class="muted">Or open: <code>{enrollment.otpauth_uri}</code></p>
-		<label>Password (at least 12 characters)
+		<label>
+			Password (at least 12 characters)
 			<input type="password" bind:value={password} autocomplete="new-password" required minlength="12" />
 		</label>
-		<label>Code from the app
+		<label>
+			Code from the app
 			<input bind:value={code} inputmode="numeric" autocomplete="one-time-code" required />
 		</label>
 		{#if error}<p class="error">{error}</p>{/if}

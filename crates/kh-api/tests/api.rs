@@ -649,9 +649,13 @@ async fn dashboard_reads_metrics_alerts_and_audit() {
     assert!(!r.body.as_array().unwrap().is_empty());
     let r = h.call("GET", "/api/metrics/host?range=2y", None).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    let r = h.call("GET", "/api/metrics/apps/blog?range=6h", None).await;
-    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-    assert_eq!(r.body[0]["uptime_pct"], 0.0);
+    for range in ["1h", "6h", "24h", "7d"] {
+        let path = format!("/api/metrics/apps/blog?range={range}");
+        let r = h.call("GET", &path, None).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        assert_eq!(r.body[0]["uptime_pct"], 0.0);
+        assert_eq!(r.body[0]["latency_ms"], 12.0);
+    }
     let r = h.call("GET", "/api/metrics/apps/nope", None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 
