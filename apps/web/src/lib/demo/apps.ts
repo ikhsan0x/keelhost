@@ -1,0 +1,155 @@
+// Demo answers for apps, their settings, deployments and volumes.
+import type { Schemas } from '#lib/panel.svelte.ts';
+import { buildLog, hex, MIB, now } from '#lib/demo/data.ts';
+import {
+	detail, done, enqueue, fail, findApp, notFound, ok, record, state, stepUp, view, withApp,
+	type App, type Context, type Handler
+} from '#lib/demo/state.ts';
+
+function createApp({ body }: Context): Response {
+	const b = body as Schemas['CreateApp'];
+	if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(b.slug)) {
+		return fail(400, 'bad_request', 'name must be lowercase letters, digits and dashes');
+	}
+	if (findApp(b.slug)) return fail(409, 'conflict', `an app named ${b.slug} already exists`);
+	const app: App = {
+		slug: b.slug,
+		source: b.source,
+		internal_port: b.internal_port ?? 8080,
+		domains: b.domains,
+		limits: b.limits ?? { cpu_millis: 1000, memory_mib: 512, pids: 256 },
+		volume: b.volume ?? null,
+		env: [],
+		deployments: []
+	};
+	state.apps.push(app);
+	record('app.create', b.slug);
+	return ok(view(app), 201);
+}
+
+function removeApp(app: App): Response {
+	const job = enqueue('remove_app', app.slug);
+	if (app.volume?.mounted) {
+		state.leftovers.push({
+			app: app.slug,
+			size_bytes: app.volume.size_mib * MIB,
+			used_bytes: app.volume.used_bytes ?? 0
+		});
+	}
+	state.apps = state.apps.filter((a) => a !== app);
+	state.alerts = state.alerts.filter((a) => a.subject !== app.slug);
+	return ok(job, 202);
+}
+
+const nextDeployment = () => Math.max(0, ...state.apps.flatMap((a) => a.deployments.map((d) => d.id))) + 1;
+
+function deploy(app: App): Response {
+	const id = nextDeployment();
+	record('app.deploy', app.slug);
+	const job = enqueue('deploy', app.slug);
+	app.deployments.unshift({
+		id,
+		state: 'building',
+		created_at: job.created_at,
+		source_commit: app.source.kind === 'oci_image' ? null : hex(id, 40),
+		can_roll_back: false
+	});
+	return ok(job, 202);
+}
+
+function rollBack(app: App, { params }: Context): Response {
+	const from = app.deployments.find((d) => String(d.id) === params.id);
+	if (!from) return notFound();
+	if (!from.can_roll_back) return fail(409, 'conflict', `deployment ${from.id} cannot be rolled back to`);
+	const job = enqueue('rollback', app.slug);
+	app.deployments.unshift({
+		id: nextDeployment(),
+		state: 'pending',
+		created_at: job.created_at,
+		source_commit: from.source_commit,
+		rollback_of: from.id,
+		can_roll_back: false
+	});
+	return ok(job, 202);
+}
+
+function update(app: App, { body }: Context): Response {
+	const b = body as Schemas['UpdateApp'];
+	app.source = b.source;
+	app.internal_port = b.source.kind === 'static_site' ? 8080 : (b.internal_port ?? app.internal_port);
+	app.limits = b.limits;
+	record('app.update', app.slug);
+	return ok(view(app));
+}
+
+function putDomains(app: App, { body }: Context): Response {
+	const { domains } = body as Schemas['DomainsBody'];
+	if (!domains.length || domains.length > 16) return fail(400, 'bad_request', 'give 1 to 16 domains');
+	const taken = domains.find((d) => state.apps.some((a) => a !== app && a.domains.includes(d)));
+	if (taken) return fail(409, 'conflict', `domain ${taken} already exists`);
+	app.domains = [...new Set(domains)].sort();
+	record('app.domains.set', app.slug, app.domains.join(', '));
+	return ok(enqueue('apply_route', app.slug), 202);
+}
+
+function putVolume(app: App, { body }: Context): Response {
+	const b = body as Schemas['VolumeBody'];
+	if (!b.path.startsWith('/')) return fail(400, 'bad_request', 'the volume path must start with /');
+	app.volume = { ...app.volume, ...b };
+	record('app.volume.set', app.slug, `${b.path} (${b.size_mib} MiB)`);
+	return ok(view(app));
+}
+
+function volumes(): Schemas['VolumeList'] {
+	const used = state.apps.flatMap((a) =>
+		a.volume?.mounted
+			? [
+					{
+						app: a.slug,
+						size_bytes: a.volume.size_mib * MIB,
+						used_bytes: a.volume.used_bytes,
+						mounted: true,
+						has_app: true
+					}
+				]
+			: []
+	);
+	const kept = state.leftovers.map((v) => ({ ...v, mounted: true, has_app: !!findApp(v.app) }));
+	return { checked_at: now() - 20, volumes: [...used, ...kept.filter((v) => !v.has_app)] };
+}
+
+export const appRoutes: Record<string, Handler> = {
+	'GET /api/apps': () => ok(state.apps.map(view)),
+	'POST /api/apps': createApp,
+	'GET /api/apps/{slug}': withApp((app) => ok(detail(app))),
+	'PUT /api/apps/{slug}': stepUp(withApp(update)),
+	'PUT /api/apps/{slug}/domains': stepUp(withApp(putDomains)),
+	'DELETE /api/apps/{slug}': stepUp(withApp(removeApp)),
+	'POST /api/apps/{slug}/deploy': stepUp(withApp(deploy)),
+	'POST /api/apps/{slug}/deployments/{id}/rollback': stepUp(withApp(rollBack)),
+	'GET /api/apps/{slug}/deployments/{id}/build-log': withApp((app, { params }) => {
+		const d = app.deployments.find((x) => String(x.id) === params.id);
+		return d ? ok({ log: buildLog(app.slug, d) } satisfies Schemas['BuildLog']) : notFound();
+	}),
+	'PUT /api/apps/{slug}/env/{name}': stepUp(
+		withApp((app, { params }) => {
+			const name = params.name!;
+			if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+				return fail(400, 'bad_request', 'variable names use letters, digits and underscores');
+			}
+			if (!app.env.includes(name)) app.env = [...app.env, name].sort();
+			record('app.env.set', app.slug, name);
+			return done();
+		})
+	),
+	'DELETE /api/apps/{slug}/env/{name}': stepUp(
+		withApp((app, { params }) => {
+			if (!app.env.includes(params.name!)) return notFound();
+			app.env = app.env.filter((n) => n !== params.name);
+			record('app.env.delete', app.slug, params.name);
+			return done();
+		})
+	),
+	'PUT /api/apps/{slug}/volume': withApp(putVolume),
+	'GET /api/volumes': () => ok(volumes())
+};

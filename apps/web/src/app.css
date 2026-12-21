@@ -55,7 +55,8 @@
 		@apply bg-brand text-white border-transparent hover:bg-forest;
 	}
 	input:not([type='radio'], [type='checkbox']),
-	select {
+	select,
+	textarea {
 		@apply w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 font-normal;
 	}
 	label,

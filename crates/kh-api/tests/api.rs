@@ -523,6 +523,8 @@ async fn openapi_lists_every_route() {
         "/api/backups/target",
         "/api/backups/run",
         "/api/apps/{slug}/volume",
+        "/api/apps/{slug}/domains",
+        "/api/apps/{slug}/deployments/{id}/rollback",
         "/api/volumes",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
@@ -1165,4 +1167,143 @@ async fn volumes_are_checked_kept_at_their_size_and_listed() {
         "{:?}",
         audit.body
     );
+}
+
+/// Two apps, "blog" and "other", with a fresh second factor.
+async fn two_apps() -> Harness {
+    let mut h = Harness::new("http://127.0.0.1:9");
+    h.setup().await;
+    let mut other = app_body();
+    other["slug"] = json!("other");
+    other["domains"] = json!(["other.example.com"]);
+    for body in [app_body(), other] {
+        let r = h.call("POST", "/api/apps", Some(body)).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    }
+    h
+}
+
+fn settings_body() -> Value {
+    json!({
+        "source": {"kind": "oci_image", "image": "ghcr.io/acme/blog:2.0"},
+        "internal_port": 9000,
+        "limits": {"memory_mib": 512, "cpu_millis": 1000, "pids": 128}
+    })
+}
+
+#[tokio::test]
+async fn app_settings_can_be_changed() {
+    let mut h = two_apps().await;
+    let r = h.call("PUT", "/api/apps/blog", Some(settings_body())).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["source"]["image"], "ghcr.io/acme/blog:2.0");
+    assert_eq!(r.body["internal_port"], 9000);
+    assert_eq!(r.body["limits"]["memory_mib"], 512);
+    assert_eq!(r.body["domains"], json!(["blog.example.com"]));
+    let jobs = h.call("GET", "/api/jobs", None).await;
+    assert_eq!(jobs.body, json!([]), "nothing runs until a deploy");
+
+    // The same rules as at creation.
+    let mut bad = [settings_body(), settings_body(), settings_body()];
+    bad[0]["limits"]["memory_mib"] = json!(1);
+    bad[1]["internal_port"] = json!(0);
+    bad[2]["source"]["image"] = json!("keelhost.invalid/other:b1");
+    for body in bad {
+        let r = h.call("PUT", "/api/apps/blog", Some(body)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    }
+    // The slug and the volume are not settings.
+    let mut extra = settings_body();
+    extra["slug"] = json!("renamed");
+    let r = h.call("PUT", "/api/apps/blog", Some(extra)).await;
+    assert!(r.status.is_client_error());
+    let r = h.call("PUT", "/api/apps/none", Some(settings_body())).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(r.body["internal_port"], 9000);
+    h.advance(10 * 60);
+    let r = h.call("PUT", "/api/apps/blog", Some(settings_body())).await;
+    assert_eq!(r.body["error"], "step_up_required");
+}
+
+#[tokio::test]
+async fn domains_can_be_changed_and_stay_unique() {
+    let mut h = two_apps().await;
+    let uri = "/api/apps/blog/domains";
+    for (domains, status) in [
+        (json!([]), StatusCode::BAD_REQUEST),
+        (json!(["*.example.com"]), StatusCode::BAD_REQUEST),
+        (json!(["not a host"]), StatusCode::BAD_REQUEST),
+        (
+            json!(["new.example.com", "other.example.com"]),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        let r = h.call("PUT", uri, Some(json!({"domains": domains}))).await;
+        assert_eq!(r.status, status, "{:?}", r.body);
+    }
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(r.body["domains"], json!(["blog.example.com"]));
+    assert_eq!(r.body["jobs"], json!([]));
+
+    let body = json!({"domains": ["WWW.example.com", "new.example.com"]});
+    let r = h.call("PUT", uri, Some(body.clone())).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    assert_eq!(r.body["kind"], "apply_route");
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(
+        r.body["domains"],
+        json!(["new.example.com", "www.example.com"])
+    );
+    h.advance(10 * 60);
+    let r = h.call("PUT", uri, Some(body)).await;
+    assert_eq!(r.body["error"], "step_up_required");
+}
+
+#[tokio::test]
+async fn only_a_replaced_version_can_be_rolled_back_to() {
+    let mut h = two_apps().await;
+    let place = kh_store::apps::Placement {
+        image: "ghcr.io/acme/blog@sha256:a",
+        digest: "sha256:a",
+        container_port: 8080,
+    };
+    let ids: Vec<i64> = (0..2)
+        .map(|_| {
+            let id = h.store.create_deployment("blog", h.now()).unwrap();
+            h.store.assign_port(id, &place, &(20000..=20009)).unwrap();
+            h.store.promote_deployment("blog", id, h.now()).unwrap();
+            id
+        })
+        .collect();
+    let failed = h.store.create_deployment("blog", h.now()).unwrap();
+    h.store.fail_deployment(failed, "no", h.now()).unwrap();
+
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    let can: Vec<_> = r.body["deployments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["can_roll_back"].as_bool().unwrap())
+        .collect();
+    assert_eq!(can, [false, false, true]);
+
+    let uri = |app: &str, id: i64| format!("/api/apps/{app}/deployments/{id}/rollback");
+    for (app, id, status) in [
+        ("blog", ids[1], StatusCode::CONFLICT),
+        ("blog", failed, StatusCode::CONFLICT),
+        ("other", ids[0], StatusCode::NOT_FOUND),
+        ("blog", 999, StatusCode::NOT_FOUND),
+        ("blog", ids[0], StatusCode::ACCEPTED),
+    ] {
+        let r = h.call("POST", &uri(app, id), None).await;
+        assert_eq!(r.status, status, "{app} {id}: {:?}", r.body);
+    }
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(r.body["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(r.body["jobs"][0]["kind"], "rollback");
+    h.advance(10 * 60);
+    let r = h.call("POST", &uri("blog", ids[0]), None).await;
+    assert_eq!(r.body["error"], "step_up_required");
 }
