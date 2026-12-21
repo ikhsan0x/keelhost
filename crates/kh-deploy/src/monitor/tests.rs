@@ -181,7 +181,12 @@ async fn probes_mark_an_app_down_after_three_failures() {
         l.local_addr().unwrap().port()
     };
     let id = s.store.create_deployment("blog", 1).unwrap();
-    s.store.assign_port(id, "sha256:1", &(port..=port)).unwrap();
+    let run = kh_store::apps::Placement {
+        image: "nginx",
+        digest: "sha256:1",
+        container_port: 8080,
+    };
+    s.store.assign_port(id, &run, &(port..=port)).unwrap();
     s.store.promote_deployment("blog", id, 2).unwrap();
     for _ in 0..3 {
         s.monitor.probes_tick().await.unwrap();

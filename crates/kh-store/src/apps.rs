@@ -80,6 +80,28 @@ pub struct DeploymentRow {
     pub finished_at: Option<i64>,
     /// The Git commit a build deployment was made from.
     pub source_commit: Option<String>,
+    /// The image that ran, with its digest. Absent until it has one.
+    pub image: Option<String>,
+    /// The port the app listened on inside the container.
+    pub container_port: Option<u16>,
+    /// The deployment this one repeats, for a rollback.
+    pub rollback_of: Option<i64>,
+}
+
+impl DeploymentRow {
+    /// Only a version that was live and has been replaced can be run again.
+    pub fn can_roll_back(&self) -> bool {
+        self.state == state::SUPERSEDED && self.image.is_some() && self.container_port.is_some()
+    }
+}
+
+/// What a deployment runs, recorded when it gets its host port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placement<'a> {
+    /// The image with its digest.
+    pub image: &'a str,
+    pub digest: &'a str,
+    pub container_port: u16,
 }
 
 fn deployment(r: &Row<'_>) -> rusqlite::Result<DeploymentRow> {
@@ -93,13 +115,16 @@ fn deployment(r: &Row<'_>) -> rusqlite::Result<DeploymentRow> {
         created_at: r.get(6)?,
         finished_at: r.get(7)?,
         source_commit: r.get(8)?,
+        image: r.get(9)?,
+        container_port: r.get(10)?,
+        rollback_of: r.get(11)?,
     })
 }
 
-const DEPLOYMENT_COLS: &str =
-    "id, app_slug, state, image_digest, host_port, error, created_at, finished_at, source_commit";
+const DEPLOYMENT_COLS: &str = "id, app_slug, state, image_digest, host_port, error, created_at, \
+     finished_at, source_commit, image, container_port, rollback_of";
 
-fn is_unique_violation(e: &rusqlite::Error) -> bool {
+pub(crate) fn is_unique_violation(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, _)
         if f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
             || f.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
@@ -250,8 +275,13 @@ impl Store {
     }
 
     /// Gives the deployment the lowest port in `range` that no starting or
-    /// live deployment holds, and marks it starting.
-    pub fn assign_port(&self, id: i64, digest: &str, range: &RangeInclusive<u16>) -> Result<u16> {
+    /// live deployment holds, records what it runs and marks it starting.
+    pub fn assign_port(
+        &self,
+        id: i64,
+        run: &Placement<'_>,
+        range: &RangeInclusive<u16>,
+    ) -> Result<u16> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let used: Vec<u16> = {
@@ -267,8 +297,16 @@ impl Store {
             .find(|p| used.binary_search(p).is_err())
             .ok_or(StoreError::NoFreePort)?;
         tx.execute(
-            "UPDATE deployments SET state = ?2, image_digest = ?3, host_port = ?4 WHERE id = ?1",
-            (id, state::STARTING, digest, port),
+            "UPDATE deployments SET state = ?2, image_digest = ?3, host_port = ?4, image = ?5,
+             container_port = ?6 WHERE id = ?1",
+            (
+                id,
+                state::STARTING,
+                run.digest,
+                port,
+                run.image,
+                run.container_port,
+            ),
         )?;
         tx.commit()?;
         Ok(port)
@@ -358,6 +396,14 @@ mod tests {
         )
     }
 
+    fn placement(digest: &str) -> Placement<'_> {
+        Placement {
+            image: "nginx",
+            digest,
+            container_port: 8080,
+        }
+    }
+
     #[test]
     fn volumes_are_stored_with_the_app() {
         let s = Store::open_in_memory().unwrap();
@@ -399,20 +445,29 @@ mod tests {
         app(&s, "blog", &[]).unwrap();
         let range = 20000..=20001;
         let d1 = s.create_deployment("blog", 1).unwrap();
-        assert_eq!(s.assign_port(d1, "sha256:a", &range).unwrap(), 20000);
+        assert_eq!(
+            s.assign_port(d1, &placement("sha256:a"), &range).unwrap(),
+            20000
+        );
         assert!(s.promote_deployment("blog", d1, 2).unwrap().is_empty());
         let d2 = s.create_deployment("blog", 3).unwrap();
-        assert_eq!(s.assign_port(d2, "sha256:b", &range).unwrap(), 20001);
+        assert_eq!(
+            s.assign_port(d2, &placement("sha256:b"), &range).unwrap(),
+            20001
+        );
         let d3 = s.create_deployment("blog", 4).unwrap();
         assert!(matches!(
-            s.assign_port(d3, "sha256:c", &range),
+            s.assign_port(d3, &placement("sha256:c"), &range),
             Err(StoreError::NoFreePort)
         ));
         let old = s.promote_deployment("blog", d2, 5).unwrap();
         assert_eq!(old.iter().map(|d| d.id).collect::<Vec<_>>(), [d1]);
         assert_eq!(s.live_deployment("blog").unwrap().unwrap().id, d2);
         // d1's port is free again.
-        assert_eq!(s.assign_port(d3, "sha256:c", &range).unwrap(), 20000);
+        assert_eq!(
+            s.assign_port(d3, &placement("sha256:c"), &range).unwrap(),
+            20000
+        );
         s.fail_deployment(d3, "health check failed", 6).unwrap();
         assert_eq!(s.deployment(d3).unwrap().unwrap().state, state::FAILED);
     }

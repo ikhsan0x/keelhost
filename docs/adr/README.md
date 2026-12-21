@@ -19,6 +19,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0012](0012-app-volumes.md) | App volumes with a fixed size | proposed |
 | [0013](0013-ssh-hardening.md) | Hardening SSH without locking the owner out | proposed |
 | [0014](0014-static-demo.md) | A static demo of the web UI on GitHub Pages | proposed |
+| [0015](0015-app-changes-and-rollback.md) | Changing an app and rolling back | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.

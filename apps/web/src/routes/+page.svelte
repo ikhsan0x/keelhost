@@ -1,20 +1,21 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import LimitFields from '#lib/components/app/LimitFields.svelte';
+	import SourceFields from '#lib/components/app/SourceFields.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { api, guarded, when, message, type Schemas } from '#lib/panel.svelte.ts';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Box from '@lucide/svelte/icons/box';
+	import { sourceBody, sourceForm, splitDomains } from '#lib/source.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { page } from '$app/state';
 
 	let creating = $state(false);
 	let busy = $state(false);
-	let limits = $state(false);
-	let cpu = $state(1000),
-		memory = $state(512),
-		pids = $state(256);
+	let customLimits = $state(false);
+	let limits = $state({ cpu_millis: 1000, memory_mib: 512, pids: 256 });
 	let loadError = $state('');
 	let loaded = $state(false);
 	$effect(() => {
@@ -22,12 +23,7 @@
 	});
 	let apps = $state<Schemas['AppView'][]>([]);
 	let slug = $state('');
-	let kind = $state<'oci_image' | 'git_dockerfile' | 'static_site'>('oci_image');
-	let image = $state('');
-	let url = $state('');
-	let branch = $state('main');
-	let dockerfile = $state('Dockerfile');
-	let port = $state(8080);
+	let source = $state(sourceForm());
 	let domains = $state('');
 	let withVolume = $state(false);
 	let volumePath = $state('/data');
@@ -56,18 +52,11 @@
 
 	async function create(e: SubmitEvent) {
 		e.preventDefault();
-		const source: Schemas['SourceBody'] =
-			kind === 'oci_image'
-				? { kind, image }
-				: kind === 'git_dockerfile'
-					? { kind, url, branch, dockerfile }
-					: { kind, url, branch };
 		const body = {
 			slug,
-			source,
-			internal_port: kind === 'static_site' ? null : port,
-			domains: domains.split(/[\s,]+/).filter(Boolean),
-			limits: limits ? { cpu_millis: cpu, memory_mib: memory, pids } : null,
+			...sourceBody(source),
+			domains: splitDomains(domains),
+			limits: customLimits ? limits : null,
 			volume: withVolume ? { path: volumePath, size_mib: volumeMib } : null
 		};
 		busy = true;
@@ -119,47 +108,13 @@
 	<Modal title="New app" onclose={close}>
 		<form class="stack" onsubmit={create}>
 			<label>Name (lowercase, digits, dashes) <input bind:value={slug} required /></label>
-			<fieldset>
-				<legend>Source</legend>
-				<label><input type="radio" bind:group={kind} value="oci_image" /> Container image</label>
-				<label>
-					<input type="radio" bind:group={kind} value="git_dockerfile" /> Git repository with a Dockerfile
-				</label>
-				<label><input type="radio" bind:group={kind} value="static_site" /> Static site from Git</label>
-			</fieldset>
-			{#if kind === 'oci_image'}
-				<label>Container image <input bind:value={image} placeholder="ghcr.io/acme/web:1.0" required /></label>
-			{:else}
-				<label>
-					Public Git URL (https) <input
-						bind:value={url}
-						placeholder="https://github.com/acme/web.git"
-						required
-					/>
-				</label>
-				<label>Branch <input bind:value={branch} required /></label>
-				{#if kind === 'git_dockerfile'}
-					<label>Dockerfile path <input bind:value={dockerfile} required /></label>
-				{:else}
-					<p class="muted">
-						Every file in the branch is served as is, except dotfiles other than <code>.well-known</code>.
-						Nothing is built.
-					</p>
-				{/if}
-			{/if}
-			{#if kind !== 'static_site'}
-				<label>
-					Port the app listens on <input type="number" bind:value={port} min="1" max="65535" required />
-				</label>
-			{/if}
+			<SourceFields bind:form={source} />
 			<label>
 				Domains (comma separated) <input bind:value={domains} placeholder="app.example.com" required />
 			</label>
-			<label><input type="checkbox" bind:checked={limits} /> Custom resource limits</label>
-			{#if limits}
-				<label>CPU (millicores)<input required type="number" min="100" max="8000" bind:value={cpu} /></label>
-				<label>Memory (MiB)<input required type="number" min="64" max="16384" bind:value={memory} /></label>
-				<label>Processes<input required type="number" min="32" max="4096" bind:value={pids} /></label>
+			<label><input type="checkbox" bind:checked={customLimits} /> Custom resource limits</label>
+			{#if customLimits}
+				<LimitFields bind:limits />
 			{/if}
 			<label><input type="checkbox" bind:checked={withVolume} /> Keep data in a volume</label>
 			{#if withVolume}

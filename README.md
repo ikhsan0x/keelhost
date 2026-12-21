@@ -227,6 +227,9 @@ curl -sI https://app.example.com
 ```
 
 Environment variables, deployments and build logs are on the app page.
+The **Settings** tab changes the source, port, limits and domains. New domains
+apply right away, the rest on the next deploy. **Roll back** in Deployments
+runs an earlier version again.
 When a deploy fails, see [docs/runbooks/git-builds.md](docs/runbooks/git-builds.md)
 for builds and [docs/runbooks/volumes.md](docs/runbooks/volumes.md) for
 volumes.
