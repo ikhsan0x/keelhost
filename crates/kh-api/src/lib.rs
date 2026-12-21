@@ -2,6 +2,7 @@
 //! This is the only crate allowed to depend on HTTP server crates
 //! (`cargo xtask lint-arch` enforces it).
 
+mod app_edit;
 mod apps;
 mod auth;
 mod backups;
@@ -69,8 +70,14 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::whoami))
         .routes(routes!(auth::step_up))
         .routes(routes!(apps::list_apps, apps::create_app))
-        .routes(routes!(apps::get_app, apps::delete_app))
+        .routes(routes!(
+            apps::get_app,
+            apps::delete_app,
+            app_edit::update_app
+        ))
         .routes(routes!(apps::deploy_app))
+        .routes(routes!(app_edit::put_domains))
+        .routes(routes!(app_edit::roll_back))
         .routes(routes!(apps::build_log))
         .routes(routes!(apps::put_env, apps::delete_env))
         .routes(routes!(apps::put_volume))

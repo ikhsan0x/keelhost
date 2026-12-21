@@ -14,12 +14,14 @@ use kh_protocol::{
     PullImage, RunApp, Upstream,
 };
 use kh_secrets::MasterKey;
-use kh_store::apps::{AppRow, state};
+use kh_store::apps::{AppRow, Placement, state};
 use kh_store::jobs::JobRow;
 use kh_store::{Store, StoreError};
 
 use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
+
+mod rollback;
 
 /// Setting keys the workflow reads.
 pub mod settings {
@@ -205,8 +207,26 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             .store
             .create_deployment(slug.as_str(), self.now())
             .map_err(store_fail)?;
-        match self.start_and_route(&t, id, hosts).await {
-            Ok(()) => self.retire_previous(&t, id).await,
+        let started = match self.prepare_image(&t, id).await {
+            Ok(image) => {
+                let port = t.row.internal_port;
+                self.start_and_route(&t, id, image, port, hosts).await
+            }
+            Err(f) => Err(f),
+        };
+        self.settle(&t, id, started).await
+    }
+
+    /// Makes a started deployment the live one, or cleans up after one
+    /// that did not start. The old version keeps serving until here.
+    async fn settle(
+        &self,
+        t: &Target,
+        id: i64,
+        started: Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        match started {
+            Ok(()) => self.retire_previous(t, id).await,
             Err(f) => {
                 self.remove_container(&t.name, id).await;
                 let _ = self.store.fail_deployment(id, &f.message, self.now());
@@ -233,41 +253,55 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         }
     }
 
-    async fn start_and_route(
-        &self,
-        t: &Target,
-        id: i64,
-        hosts: Vec<kh_protocol::Hostname>,
-    ) -> Result<(), Failure> {
-        // The network comes first: build steps run on it too.
-        let app = AppRef {
-            app: t.name.clone(),
-        };
+    async fn ensure_network(&self, app: &AppName) -> Result<(), Failure> {
+        let app = AppRef { app: app.clone() };
         self.helper
             .call(Operation::DockerEnsureNetwork(app))
             .await
-            .map_err(helper_fail)?;
-        let image = match &t.plan {
+            .map_err(helper_fail)
+            .map(|_| ())
+    }
+
+    /// Pulls or builds the app's image and returns it with its digest.
+    async fn prepare_image(&self, t: &Target, id: i64) -> Result<ImageRef, Failure> {
+        // The network comes first: build steps run on it too.
+        self.ensure_network(&t.name).await?;
+        match &t.plan {
             Plan::Pull(image) => {
                 let pull = Operation::DockerPullImage(PullImage {
                     image: image.clone(),
                 });
                 match self.helper.call(pull).await.map_err(helper_fail)? {
-                    OkDetail::ImagePulled { digest } => image.pinned_to(&digest),
-                    other => return Err(unexpected("pull", &other)),
+                    OkDetail::ImagePulled { digest } => Ok(image.pinned_to(&digest)),
+                    other => Err(unexpected("pull", &other)),
                 }
             }
-            Plan::Build { url, branch, kind } => {
-                self.build(t, id, url, branch, kind.clone()).await?
-            }
-        };
+            Plan::Build { url, branch, kind } => self.build(t, id, url, branch, kind.clone()).await,
+        }
+    }
+
+    /// Runs `image` next to the live version and moves the route to it
+    /// once it answers. Limits, env and volume are the app's current ones.
+    async fn start_and_route(
+        &self,
+        t: &Target,
+        id: i64,
+        image: ImageRef,
+        container_port: u16,
+        hosts: Vec<kh_protocol::Hostname>,
+    ) -> Result<(), Failure> {
         let digest = image
             .digest()
             .ok_or_else(|| Failure::permanent("the image has no digest"))?;
         let volume = self.ensure_volume(t).await?;
+        let placement = Placement {
+            image: image.as_str(),
+            digest: digest.as_str(),
+            container_port,
+        };
         let port = self
             .store
-            .assign_port(id, digest.as_str(), &self.config.port_range)
+            .assign_port(id, &placement, &self.config.port_range)
             .map_err(store_fail)?;
         let limits = Limits {
             memory_mib: t.row.limits.memory_mib,
@@ -278,7 +312,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             app: t.name.clone(),
             deployment: u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?,
             image,
-            container_port: t.row.internal_port,
+            container_port,
             host_port: port,
             limits,
             env: self.env(&t.row.slug)?,
@@ -446,8 +480,14 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         let live = self
             .store
             .live_deployment(slug.as_str())
-            .map_err(store_fail)?
-            .ok_or_else(|| Failure::permanent("the app has no live deployment"))?;
+            .map_err(store_fail)?;
+        let Some(live) = live else {
+            tracing::info!(
+                app = slug.as_str(),
+                "nothing is live; the next deploy sets the route"
+            );
+            return Ok(());
+        };
         let port = live
             .host_port
             .ok_or_else(|| Failure::permanent("live deployment has no port"))?;
@@ -474,7 +514,8 @@ impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
             JobKind::Deploy { app } => self.deploy(app).await,
             JobKind::RemoveApp { app } => self.remove_app(app).await,
             JobKind::ApplyRoute { app } => self.reroute(app).await,
-            JobKind::Rollback { .. } | JobKind::Backup { .. } => Err(Failure::permanent(
+            JobKind::Rollback { app, to } => self.roll_back(app, *to).await,
+            JobKind::Backup { .. } => Err(Failure::permanent(
                 "this job kind is not supported in this version",
             )),
         }
