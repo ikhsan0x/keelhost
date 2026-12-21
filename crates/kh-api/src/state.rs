@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use kh_deploy::backup::Backups;
-use kh_deploy::{FileAccess, LogReader};
+use kh_deploy::{FileAccess, LogReader, TaskStarter};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
@@ -48,6 +48,8 @@ pub struct Inner {
     pub(crate) logs: Option<Arc<dyn LogReader>>,
     /// Reads and changes files in volumes; `None` when there is no helper.
     pub(crate) files: Option<Files>,
+    /// Runs scheduled tasks by hand; `None` when there is no scheduler.
+    pub(crate) tasks: Option<Arc<dyn TaskStarter>>,
 }
 
 #[derive(Clone)]
@@ -93,6 +95,7 @@ impl AppState {
             backups: None,
             logs: None,
             files: None,
+            tasks: None,
         }))
     }
 
@@ -121,6 +124,21 @@ impl AppState {
             }
             Err(shared) => {
                 tracing::error!("logs were added after the state was shared; they stay off");
+                Self(shared)
+            }
+        }
+    }
+
+    /// Adds the task scheduler. Call right after [`AppState::new`].
+    #[must_use]
+    pub fn with_tasks(self, tasks: Arc<dyn TaskStarter>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.tasks = Some(tasks);
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!("tasks were added after the state was shared; they stay off");
                 Self(shared)
             }
         }

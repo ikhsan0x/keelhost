@@ -10,7 +10,7 @@ use keelhost_tests::{FAKE_BUILD_ID, Harness, VolumeEnv, current_uid, decode};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
     EnvName, EnvValue, EnvVar, ErrorCode, Hostname, ImageRef, Limits, MountPath, OkDetail,
-    Operation, Outcome, PullImage, ReadLogs, Request, RunApp, Upstream,
+    Operation, Outcome, PullImage, ReadLogs, Request, RunApp, RunTask, TaskCommand, Upstream,
 };
 use serde_json::json;
 
@@ -130,6 +130,30 @@ fn cannot_steal_a_host_from_another_route() {
     assert_eq!(h.caddy.routes(), vec![other]);
 }
 
+fn task_json(command: &str, extra: &str) -> String {
+    format!(
+        r#"{{"version":8,"id":1,"op":{{"name":"docker.run_task","args":{{"app":"blog","schedule":1,"image":"{PINNED}","command":{command},"timeout_secs":60,"limits":{{"memory_mib":256,"cpu_millis":500,"pids":128}},"env":[]{extra}}}}}}}"#
+    )
+}
+
+#[test]
+fn a_task_cannot_ask_for_a_shell_line_or_anything_about_its_container() {
+    let ok = |json: String| kh_protocol::decode_request(json.as_bytes()).is_ok();
+    assert!(ok(task_json(r#"["id"]"#, r#","volume":"/data""#)));
+    for (command, extra) in [
+        (r#""sh -c id""#, ""),
+        ("[]", ""),
+        (r#"["sh -c id"]"#, ""),
+        (r#"["sh","a\u0000b"]"#, ""),
+        (r#"["id"]"#, r#","privileged":true"#),
+        (r#"["id"]"#, r#","volume":"../etc""#),
+        (r#"["id"]"#, r#","host_port":20001"#),
+        (r#"["id"]"#, r#","user":"root""#),
+    ] {
+        assert!(!ok(task_json(command, extra)), "{command} {extra}");
+    }
+}
+
 #[test]
 fn malformed_and_foreign_requests_are_rejected() {
     let h = Harness::start(None, vec![]);
@@ -141,7 +165,7 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":7,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":8,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
@@ -160,20 +184,20 @@ fn malformed_and_foreign_requests_are_rejected() {
         // docker.stats takes no arguments: no filter, no container name.
         (
             frame(
-                r#"{"version":7,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
+                r#"{"version":8,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":7,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+                r#"{"version":8,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":7,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
+                r#"{"version":8,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -181,19 +205,19 @@ fn malformed_and_foreign_requests_are_rejected() {
         // number and a Dockerfile path inside the context.
         (
             frame(
-                r#"{"version":7,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
+                r#"{"version":8,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":7,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
+                r#"{"version":8,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":7,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
+                r#"{"version":8,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -857,4 +881,175 @@ fn a_container_with_a_foreign_mount_is_not_started() {
         assert!(matches!(resp.outcome, Outcome::Err { .. }), "{resp:?}");
     }
     assert!(!h.docker.requests().iter().any(|r| r.method == "POST"));
+}
+
+fn task(schedule: u64) -> RunTask {
+    let app = run_app(PINNED, 20001);
+    RunTask {
+        app: app.app,
+        schedule,
+        image: app.image,
+        command: TaskCommand::parse(vec!["php".into(), "artisan".into()]).unwrap(),
+        timeout_secs: 10,
+        limits: app.limits,
+        env: vec![EnvVar {
+            name: EnvName::parse("API_KEY").unwrap(),
+            value: EnvValue::parse("sk-live-12345").unwrap(),
+        }],
+        volume: None,
+    }
+}
+
+fn run_task(h: &Harness, task: RunTask) -> kh_protocol::Response {
+    let req = Request::new(4, Operation::DockerRunTask(task));
+    h.call_with_timeout(&req, Duration::from_secs(30)).unwrap()
+}
+
+fn containers(h: &Harness) -> Vec<String> {
+    let st = h.docker.state.lock().unwrap();
+    st.containers.keys().cloned().collect()
+}
+
+#[test]
+fn task_invariants_are_checked_before_docker() {
+    let h = Harness::start(None, vec![]);
+    let bad: [fn(&mut RunTask); 8] = [
+        |t| t.app = AppName::parse("keelhost").unwrap(),
+        |t| t.schedule = 0,
+        |t| t.timeout_secs = 9,
+        |t| t.timeout_secs = 3601,
+        |t| t.image = ImageRef::parse("nginx:1.27").unwrap(),
+        |t| t.image = ImageRef::parse(&format!("keelhost.invalid/shop@{FAKE_BUILD_ID}")).unwrap(),
+        |t| t.limits.memory_mib = 0,
+        |t| t.volume = Some(MountPath::parse("/etc").unwrap()),
+    ];
+    for (i, change) in bad.iter().enumerate() {
+        let mut t = task(1);
+        change(&mut t);
+        let resp = run_task(&h, t);
+        assert_eq!(err_code(&resp), ErrorCode::InvariantViolation, "case {i}");
+    }
+    assert!(h.docker.requests().is_empty());
+}
+
+#[test]
+fn a_task_reports_its_end_without_secrets_and_is_removed() {
+    let h = Harness::start(None, vec![]);
+    {
+        let mut st = h.docker.state.lock().unwrap();
+        st.task_exit = Some(3);
+        st.logs.insert(
+            "kh-task-blog-s1".into(),
+            vec![(
+                2,
+                "2026-12-21T10:00:00.000000000Z key sk-live-12345\n".into(),
+            )],
+        );
+    }
+    let resp = run_task(&h, task(1));
+    let Outcome::Ok(OkDetail::TaskFinished {
+        exit_code,
+        timed_out,
+        lines,
+        ..
+    }) = resp.outcome
+    else {
+        panic!("expected TaskFinished, got {resp:?}");
+    };
+    assert_eq!((exit_code, timed_out), (3, false));
+    assert_eq!(lines[0].text, "key [API_KEY]");
+    assert!(containers(&h).is_empty());
+    let create = h
+        .docker
+        .requests()
+        .into_iter()
+        .find(|r| r.path.contains("/containers/create"))
+        .unwrap();
+    assert!(create.path.ends_with("?name=kh-task-blog-s1"));
+    let body: serde_json::Value = serde_json::from_str(&create.body).unwrap();
+    assert_eq!(body["Entrypoint"], json!(["php"]));
+    assert_eq!(body["HostConfig"]["PortBindings"], json!({}));
+    assert_eq!(body["HostConfig"]["CapDrop"], json!(["ALL"]));
+}
+
+#[test]
+fn a_weakened_task_is_removed_and_never_started() {
+    let h = Harness::start(None, vec![]);
+    h.docker.state.lock().unwrap().tamper = Some(("Privileged".into(), json!(true)));
+    let resp = run_task(&h, task(1));
+    assert_eq!(err_code(&resp), ErrorCode::Upstream);
+    assert!(containers(&h).is_empty());
+    assert!(
+        h.docker
+            .requests()
+            .iter()
+            .all(|r| !r.path.ends_with("/start"))
+    );
+}
+
+#[test]
+fn a_task_is_stopped_at_its_time_limit() {
+    let h = Harness::start(None, vec![]);
+    let started = Instant::now();
+    let resp = run_task(&h, task(1));
+    assert!(started.elapsed() >= Duration::from_secs(10));
+    let Outcome::Ok(OkDetail::TaskFinished {
+        exit_code,
+        timed_out,
+        ..
+    }) = resp.outcome
+    else {
+        panic!("expected TaskFinished, got {resp:?}");
+    };
+    assert!(timed_out);
+    assert_ne!(exit_code, 0);
+    assert!(containers(&h).is_empty());
+}
+
+#[test]
+fn one_schedule_never_runs_twice_and_a_task_holds_up_nothing() {
+    let h = Harness::start(None, vec![]);
+    // Left behind by an earlier helper process: goes when the next starts.
+    let left =
+        json!({"keelhost.managed": "true", "keelhost.app": "blog", "keelhost.schedule": "1"});
+    h.docker.add_labelled_container("kh-task-blog-s1", left);
+    h.docker.add_foreign_container("kh-task-blog-s7");
+    let wait_until_started = |name: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let running = |n: &str| {
+            let st = h.docker.state.lock().unwrap();
+            st.containers
+                .get(n)
+                .is_some_and(|(c, up)| *up && c.get("Entrypoint").is_some())
+        };
+        while !running(name) {
+            assert!(Instant::now() < deadline, "{name} did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    std::thread::scope(|s| {
+        let first = s.spawn(|| run_task(&h, task(1)));
+        wait_until_started("kh-task-blog-s1");
+        // The same schedule again, then a second and a third one.
+        assert_eq!(err_code(&run_task(&h, task(1))), ErrorCode::Conflict);
+        let second = s.spawn(|| run_task(&h, task(2)));
+        wait_until_started("kh-task-blog-s2");
+        assert_eq!(err_code(&run_task(&h, task(3))), ErrorCode::Conflict);
+        // Tasks are no apps, and they block no other operation.
+        let quick = Instant::now();
+        let stats = h.call(&Request::new(1, Operation::DockerStats)).unwrap();
+        assert!(matches!(
+            stats.outcome,
+            Outcome::Ok(OkDetail::ContainerStats { ref containers, .. }) if containers.is_empty()
+        ));
+        assert!(quick.elapsed() < Duration::from_secs(2));
+        for t in [first, second] {
+            let resp = t.join().unwrap();
+            assert!(matches!(
+                resp.outcome,
+                Outcome::Ok(OkDetail::TaskFinished { .. })
+            ));
+        }
+    });
+    assert_eq!(containers(&h), ["kh-task-blog-s7"], "not Keelhost's");
 }

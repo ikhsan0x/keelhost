@@ -132,6 +132,10 @@ impl Fetcher for FakeFetcher {
             },
         })
     }
+
+    async fn latest_commit(&self, _: &GitUrl, _: &str) -> Result<String, FetchError> {
+        unreachable!("a deploy clones; it does not ask for the commit first")
+    }
 }
 
 type TestDeployer = Deployer<FakeHelper, NoDns, FixedProbe, Arc<FakeFetcher>>;
@@ -139,6 +143,10 @@ type TestDeployer = Deployer<FakeHelper, NoDns, FixedProbe, Arc<FakeFetcher>>;
 impl Fetcher for Arc<FakeFetcher> {
     async fn fetch(&self, req: FetchRequest) -> Result<Fetched, FetchError> {
         self.as_ref().fetch(req).await
+    }
+
+    async fn latest_commit(&self, url: &GitUrl, branch: &str) -> Result<String, FetchError> {
+        self.as_ref().latest_commit(url, branch).await
     }
 }
 

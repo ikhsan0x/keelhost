@@ -163,3 +163,14 @@ following links or leaving the volume.
 | `volume.remove` | `app`, `path`, `recursive` | Removes a file or an empty directory, or a tree when `recursive` is set. |
 
 A path that does not exist gives the new error code `not_found`.
+
+## Update: protocol v8 (scheduled tasks)
+
+A v7 peer gets `unsupported_version`. See ADR-0018 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `docker.run_task` | `app`, `schedule` (number), `image` (pinned), `command` (1 to 32 arguments, 8 KiB in all, the first a program name), `timeout_secs` (10 to 3600), `limits`, `env`, `volume` | Removes ended leftovers, creates `kh-task-<app>-s<schedule>` with the same hardening as an app container but without ports or restarts, checks it as Docker created it, starts it, waits, stops it at the time limit, and returns the exit code and the last 200 output lines, redacted like `docker.app_logs`. The container is always removed. At most two tasks run at once, and never one schedule twice (`conflict`). |
+
+The connection stays open while the task runs. The operations lock is held
+only until the container has started, so other operations go on meanwhile.

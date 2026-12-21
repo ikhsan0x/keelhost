@@ -24,7 +24,7 @@ shows the last lines of the build output.
   must be a public `https://` URL with no user name or token in it.
 - **"resolves to a private or reserved address"**: the host name points at a private,
   loopback or metadata address. Builds never clone from those.
-- **"git clone failed"**: wrong branch name, a private repository, or the Git
+- **"git failed"**: wrong branch name, a private repository, or the Git
   host is down. Private repositories are not supported yet.
 - **A Dockerfile check error** (for example "ADD from a URL is not
   allowed" or "ONBUILD is not supported"): the Dockerfile uses something the
@@ -49,3 +49,16 @@ docker image ls 'keelhost.invalid/*'
 ```
 
 Automatic cleanup of old builds is not in this version.
+
+## Automatic deploys
+
+The switch is in the app's Settings tab. While it is on, the panel asks for
+the branch's newest commit every 5 minutes and deploys one it has not dealt
+with. The tab shows when it last looked and why that failed.
+
+- **A new commit is not deployed**: it was tried once and failed (see
+  Deployments), the app is stopped, or another job is under way. Press
+  **Redeploy** to try the same commit again.
+- **After a rollback** the app stays on the old version until the next commit.
+- Each deploy leaves a build behind; see the note on old builds above and
+  watch the disk.

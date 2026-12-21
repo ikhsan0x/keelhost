@@ -10,6 +10,7 @@
 	import Environment from '#lib/components/app/Environment.svelte';
 	import Files from '#lib/components/app/Files.svelte';
 	import RuntimeLogs from '#lib/components/app/RuntimeLogs.svelte';
+	import Schedule from '#lib/components/app/Schedule.svelte';
 	import Settings from '#lib/components/app/Settings.svelte';
 	import Storage from '#lib/components/app/Storage.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
@@ -31,6 +32,7 @@
 	import Braces from '@lucide/svelte/icons/braces';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import TimeRange from '#lib/components/TimeRange.svelte';
 	import Metric from '#lib/components/Metric.svelte';
@@ -46,6 +48,7 @@
 		{ id: 'environment', name: 'Environment', icon: Braces },
 		{ id: 'files', name: 'Files', icon: FolderOpen },
 		{ id: 'storage', name: 'Storage', icon: HardDrive },
+		{ id: 'schedule', name: 'Schedule', icon: CalendarClock },
 		{ id: 'settings', name: 'Settings', icon: Settings2 }
 	];
 	const tab = $derived(tabs.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? 'overview');
@@ -315,6 +318,8 @@
 		<Storage {slug} volume={app.volume} onchange={load} />
 	{:else if tab === 'environment'}
 		<Environment {slug} names={app.env} onchange={load} />
+	{:else if tab === 'schedule'}
+		<Schedule {slug} live={!!app.live} stopped={app.stopped} />
 	{:else if tab === 'settings'}
 		<Settings {app} onchange={load} />
 	{:else}

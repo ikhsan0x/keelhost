@@ -273,3 +273,60 @@ fn every_resolved_address_must_be_public() {
         Err(FetchError::Resolve { .. })
     ));
 }
+
+#[tokio::test]
+async fn the_newest_commit_of_a_branch_is_read_without_a_clone() {
+    let src = repo();
+    // A name that git also lists when it is asked for `main`.
+    git(src.path(), &["branch", "x/refs/heads/main"]);
+    let work = tempfile::tempdir().unwrap();
+    let f = fetcher(work.path());
+    let url = GitUrl::parse("https://git.example.com/a/b.git").unwrap();
+    let ask = |branch: &str| {
+        let real = ls_remote_args(&url, "192.0.2.1".parse().unwrap(), branch);
+        // The same call, but over the file transport.
+        let mut args: Vec<OsString> = vec!["-c".into(), "protocol.file.allow=always".into()];
+        let local = OsString::from(format!("file://{}", src.path().display()));
+        args.extend(
+            real.into_iter()
+                .map(|a| if a == url.as_str() { local.clone() } else { a }),
+        );
+        args
+    };
+    let nowhere = Path::new("/nonexistent");
+    let out = f.git(&ask("main"), nowhere).await.unwrap();
+    assert_eq!(out.lines().count(), 2, "{out}");
+    let first = parse_ls_remote(&out, "main").unwrap();
+
+    std::fs::write(src.path().join("new"), "1").unwrap();
+    git(src.path(), &["add", "-A"]);
+    git(src.path(), &["commit", "-q", "-m", "next"]);
+    let out = f.git(&ask("main"), nowhere).await.unwrap();
+    let second = parse_ls_remote(&out, "main").unwrap();
+    assert_ne!(first, second);
+    assert!(!work.path().join("checkouts").exists());
+
+    let out = f.git(&ask("gone"), nowhere).await.unwrap();
+    let e = parse_ls_remote(&out, "gone").unwrap_err();
+    assert!(!e.is_transient(), "{e}");
+    assert!(parse_ls_remote("not-a-commit\trefs/heads/main\n", "main").is_err());
+}
+
+#[test]
+fn asking_for_a_commit_is_pinned_like_a_clone() {
+    let url = GitUrl::parse("https://git.example.com/a/b.git").unwrap();
+    let args = ls_remote_args(&url, "192.0.2.1".parse().unwrap(), "main");
+    let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
+    for want in [
+        "protocol.allow=never",
+        "protocol.https.allow=always",
+        "http.followRedirects=false",
+        "http.curloptResolve=git.example.com:443:192.0.2.1",
+    ] {
+        assert!(args.contains(&want), "{want}");
+    }
+    assert_eq!(
+        args[args.len() - 4..],
+        ["ls-remote", "--", url.as_str(), "refs/heads/main"]
+    );
+}

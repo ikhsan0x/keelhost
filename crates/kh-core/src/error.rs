@@ -18,4 +18,6 @@ pub enum CoreError {
     InvalidSource(String),
     #[error("{0}")]
     InvalidBackup(String),
+    #[error("{0}")]
+    InvalidSchedule(String),
 }
