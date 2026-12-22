@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { beforeNavigate } from '$app/navigation';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import Undo from '@lucide/svelte/icons/undo-2';
+	import Redo from '@lucide/svelte/icons/redo-2';
+	import Search from '@lucide/svelte/icons/search';
+	import Sun from '@lucide/svelte/icons/sun';
+	import Moon from '@lucide/svelte/icons/moon';
+	import { toasts } from '#lib/toast.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { join } from '#lib/files.ts';
@@ -24,7 +30,7 @@
 		onclose: () => void;
 	} = $props();
 
-	// The editor is mounted anew for each file. A text field only knows \n, so
+	// The editor is mounted anew for each file. The editor uses \n, so
 	// Windows line ends are taken out here and put back when saving.
 	// svelte-ignore state_referenced_locally
 	const windows = !!file?.text.includes('\r\n');
@@ -38,7 +44,7 @@
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
-		if (busy) return;
+		if (busy || !editor || (file && !dirty)) return;
 		busy = true;
 		const target = file?.name ?? name;
 		const body = {
@@ -81,41 +87,118 @@
 		if (!dirty) return;
 		if (willUnload || !window.confirm('Discard your unsaved changes?')) cancel();
 	});
+
+	type EditorModule = typeof import('#lib/code-editor.ts');
+	let host: HTMLDivElement;
+	let editor = $state.raw<ReturnType<EditorModule['mountEditor']>>();
+	let library = $state.raw<EditorModule>();
+	let failed = $state(false);
+	let wrap = $state(false),
+		dark = $state(true);
+	let line = $state(1),
+		column = $state(1);
+	const language = $derived(library?.languageFor(file?.name ?? name) ?? 'text');
+	onMount(() => {
+		let disposed = false;
+		void import('#lib/code-editor.ts')
+			.then((mod) => {
+				if (disposed) return;
+				library = mod;
+				editor = mod.mountEditor(
+					host,
+					text,
+					(t) => (text = t),
+					(ln, col) => {
+						line = ln;
+						column = col;
+					}
+				);
+			})
+			.catch(() => {
+				if (!disposed) failed = true;
+			});
+		return () => {
+			disposed = true;
+			editor?.destroy();
+		};
+	});
+	$effect(() => {
+		const view = editor;
+		if (!view) return;
+		let stopped = false;
+		void view
+			.load(language)
+			.then((ext) => {
+				if (!stopped) view.setMode(ext);
+			})
+			.catch(() => {
+				if (!stopped) {
+					view.setMode([]);
+					toasts.info('Highlighting unavailable. Editing as plain text.');
+				}
+			});
+		return () => {
+			stopped = true;
+		};
+	});
+	$effect(() => {
+		editor?.configure(wrap, busy, dark);
+	});
 	function shortcut(e: KeyboardEvent) {
-		if (full && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-			e.preventDefault();
-			if (!busy && dirty && !document.querySelector('dialog:modal')) editor?.form?.requestSubmit();
-		}
-	}
-	let editor = $state<HTMLTextAreaElement>();
-	let position = $state(0);
-	let wrap = $state(false);
-	const lines = $derived(text.slice(0, position).split('\n'));
-	function cursor() {
-		position = editor?.selectionStart ?? 0;
+		if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+		e.preventDefault();
+		// Do not submit through a confirmation or step-up dialog.
+		const activeDialog = document.activeElement?.closest('dialog');
+		if (activeDialog && !activeDialog.contains(host)) return;
+		if (editor && !busy && (dirty || !file)) host.closest('form')?.requestSubmit();
 	}
 </script>
 
 <svelte:window onkeydown={shortcut} />
 {#snippet field()}
-	<textarea
-		bind:this={editor}
-		aria-label="Text"
-		bind:value={text}
-		readonly={busy}
-		spellcheck="false"
-		autocapitalize="off"
-		autocomplete="off"
-		onkeyup={cursor}
-		onclick={cursor}
-		oninput={cursor}
-		class={[
-			'font-mono text-[13px] resize-none overflow-auto',
-			wrap ? 'whitespace-pre-wrap' : 'whitespace-pre',
-			full
-				? 'min-h-0 flex-1 leading-6 bg-forest text-emerald-50 p-4 sm:p-6 rounded-none border-0'
-				: 'h-[55dvh]'
-		]}></textarea>
+	<div class="row gap-2 px-3 py-2 bg-canvas border-y border-line">
+		<div class="flex items-center gap-2">
+			<button
+				type="button"
+				class="plain"
+				aria-label="Undo"
+				title="Undo"
+				disabled={busy}
+				onclick={() => editor?.undo()}
+			>
+				<Undo size={17} />
+			</button>
+			<button
+				type="button"
+				class="plain"
+				aria-label="Redo"
+				title="Redo"
+				disabled={busy}
+				onclick={() => editor?.redo()}
+			>
+				<Redo size={17} />
+			</button>
+			<button type="button" class="plain" onclick={() => editor?.find()}>
+				<Search size={16} />Find & replace
+			</button>
+		</div>
+		<div class="flex items-center gap-3">
+			<span class="text-muted uppercase text-xs">{language}</span>
+			<label><input type="checkbox" bind:checked={wrap} />Word wrap</label>
+			<button
+				type="button"
+				class="plain"
+				aria-label="Toggle dark theme"
+				aria-pressed={dark}
+				onclick={() => (dark = !dark)}
+			>
+				{#if dark}<Sun size={17} />{:else}<Moon size={17} />{/if}
+			</button>
+		</div>
+	</div>
+	{#if failed}<p role="alert" class="error">Cannot load editor. Reload the page to try again.</p>
+	{:else if !editor}<p role="status">Loading editor…</p>{/if}
+	<div class={['min-w-0 overflow-hidden', full ? 'flex-1 min-h-0' : 'h-[50dvh]']} bind:this={host}></div>
 {/snippet}
 {#if full}
 	<form onsubmit={save} class="flex flex-col flex-1 min-h-0 bg-white">
@@ -125,27 +208,26 @@
 				<h1 class="text-base font-mono break-all">{join(folder, file?.name ?? '')}</h1>
 			</div>
 			<div class="flex flex-wrap gap-2 items-center">
-				<label class="mr-2"><input type="checkbox" bind:checked={wrap} />Word wrap</label><button
-					type="button"
-					disabled={busy}
-					onclick={cancel}
+				<button type="button" disabled={busy} onclick={cancel}> Back to files </button><button
+					type="submit"
+					disabled={!dirty || busy}
 				>
-					Back to files
-				</button><button type="submit" disabled={!dirty || busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+					{busy ? 'Saving…' : 'Save changes'}
+				</button>
 			</div>
 		</header>
 		{@render field()}
 		<footer class="row px-4 py-3 text-xs text-muted">
 			<span role="status">{dirty ? 'Unsaved changes' : 'No unsaved changes'}</span>
 			<span>
-				Ln {lines.length}, Col {(lines.at(-1)?.length ?? 0) + 1} · {windows ? 'CRLF' : 'LF'} · UTF-8
+				Ln {line}, Col {column} · {windows ? 'CRLF' : 'LF'} · UTF-8
 			</span>
 			<span class="max-sm:hidden">Ctrl / ⌘ + S to save</span>
 		</footer>
 	</form>
 {:else}
 	<Modal title={file ? file.name : 'New text file'} wide {mayClose} {onclose}>
-		<form class="stack" onsubmit={save}>
+		<form class="stack min-w-0 grid-cols-1" onsubmit={save}>
 			{#if !file}
 				<label>
 					Name
@@ -159,10 +241,10 @@
 					/>
 				</label>
 			{/if}
-			{@render field()}
+			<div class="min-w-0 overflow-hidden border border-line rounded-xl">{@render field()}</div>
 			<div class="modal-actions">
 				<button type="button" onclick={cancel}>Cancel</button>
-				<button type="submit" disabled={busy || (!!file && !dirty)}>Save</button>
+				<button type="submit" disabled={!editor || busy || (!!file && !dirty)}>Save</button>
 			</div>
 		</form>
 	</Modal>
