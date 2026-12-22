@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import LogLines from '#lib/components/app/LogLines.svelte';
 	import { api, message, type Schemas } from '#lib/panel.svelte.ts';
 
 	let { slug, live, stopped }: { slug: string; live: boolean; stopped: boolean } = $props();
@@ -35,12 +36,6 @@
 			clearTimeout(timer);
 		};
 	});
-
-	/** Local time of day; the full time is in the tooltip. */
-	function clock(at: string): string {
-		const time = new Date(at);
-		return Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString([], { hour12: false });
-	}
 </script>
 
 <section class="card bg-forest text-white">
@@ -65,26 +60,7 @@
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 		{#if logs?.truncated}<p class="mb-2 text-xs">Only the newest lines fit. Older ones are left out.</p>{/if}
 		{#if logs}
-			<!-- A scrolling region must be reachable by keyboard. -->
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div
-				bind:this={box}
-				class="relative overflow-auto max-h-[32rem] rounded-xl bg-black/20 p-4 font-mono text-xs leading-5"
-				role="region"
-				aria-label="App output"
-				tabindex="0"
-			>
-				{#each logs.lines as line}
-					<div class="flex gap-3" class:text-red-300={line.stderr}>
-						<time class="shrink-0 opacity-60" datetime={line.at || undefined} title={line.at}>
-							{clock(line.at)}
-						</time>
-						<span class="whitespace-pre-wrap break-all">
-							{#if line.stderr}<span class="sr-only">error output: </span>{/if}{line.text}
-						</span>
-					</div>
-				{:else}<p>The app has not written anything yet.</p>{/each}
-			</div>
+			<LogLines bind:box lines={logs.lines} label="App output" empty="The app has not written anything yet." />
 			<p class="mt-3 text-xs opacity-75">
 				Deployment #{logs.deployment}. Error output is red. Values of environment variables are shown as [NAME].
 			</p>

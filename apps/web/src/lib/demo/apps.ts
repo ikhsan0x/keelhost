@@ -1,10 +1,15 @@
 // Demo answers for apps, their settings, deployments and volumes.
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { buildLog, hex, MIB, now, runtimeLog } from '#lib/demo/data.ts';
+import { keepDatabaseVolume } from '#lib/demo/databases.ts';
 import {
 	broken, detail, done, enqueue, fail, findApp, live, notFound, ok, record, state, stepUp, view, withApp,
 	type App, type Context, type Handler
 } from '#lib/demo/state.ts';
+
+/** Off for a new app; an image has nothing to follow. */
+const autoDeploy = (source: Schemas['SourceBody']): App['auto_deploy'] =>
+	source.kind === 'oci_image' ? null : { enabled: false, checked_at: null, error: null };
 
 function createApp({ body }: Context): Response {
 	const b = body as Schemas['CreateApp'];
@@ -20,6 +25,7 @@ function createApp({ body }: Context): Response {
 		limits: b.limits ?? { cpu_millis: 1000, memory_mib: 512, pids: 256 },
 		volume: b.volume ?? null,
 		stopped: false,
+		auto_deploy: autoDeploy(b.source),
 		env: [],
 		deployments: []
 	};
@@ -33,12 +39,15 @@ function removeApp(app: App): Response {
 	if (app.volume?.mounted) {
 		state.leftovers.push({
 			app: app.slug,
+			database: false,
 			size_bytes: app.volume.size_mib * MIB,
 			used_bytes: app.volume.used_bytes ?? 0
 		});
 	}
+	keepDatabaseVolume(app);
 	state.apps = state.apps.filter((a) => a !== app);
 	state.alerts = state.alerts.filter((a) => a.subject !== app.slug);
+	state.schedules = state.schedules.filter((s) => s.app !== app.slug);
 	return ok(job, 202);
 }
 
@@ -98,6 +107,7 @@ function update(app: App, { body }: Context): Response {
 	app.source = b.source;
 	app.internal_port = b.source.kind === 'static_site' ? 8080 : (b.internal_port ?? app.internal_port);
 	app.limits = b.limits;
+	app.auto_deploy = b.source.kind === 'oci_image' ? null : (app.auto_deploy ?? autoDeploy(b.source));
 	record('app.update', app.slug);
 	return ok(view(app));
 }
@@ -121,21 +131,22 @@ function putVolume(app: App, { body }: Context): Response {
 }
 
 function volumes(): Schemas['VolumeList'] {
-	const used = state.apps.flatMap((a) =>
-		a.volume?.mounted
-			? [
-					{
-						app: a.slug,
-						size_bytes: a.volume.size_mib * MIB,
-						used_bytes: a.volume.used_bytes,
-						mounted: true,
-						has_app: true
-					}
-				]
-			: []
-	);
-	const kept = state.leftovers.map((v) => ({ ...v, mounted: true, has_app: !!findApp(v.app) }));
-	return { checked_at: now() - 20, volumes: [...used, ...kept.filter((v) => !v.has_app)] };
+	const item = (app: string, database: boolean, size_mib: number, used_bytes?: number | null) => ({
+		app,
+		database,
+		size_bytes: size_mib * MIB,
+		used_bytes,
+		mounted: true,
+		has_app: true
+	});
+	const used = state.apps.flatMap(({ slug, volume, database }) => [
+		...(volume?.mounted ? [item(slug, false, volume.size_mib, volume.used_bytes)] : []),
+		...(database?.started_at ? [item(slug, true, database.size_mib, database.used_bytes)] : [])
+	]);
+	const kept = state.leftovers
+		.filter((v) => v.database || !findApp(v.app))
+		.map((v) => ({ ...v, mounted: true, has_app: false }));
+	return { checked_at: now() - 20, volumes: [...used, ...kept] };
 }
 
 export const appRoutes: Record<string, Handler> = {

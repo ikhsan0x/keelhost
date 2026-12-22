@@ -17,18 +17,26 @@ fn recorded(from: &DeploymentRow) -> Result<(ImageRef, u16), Failure> {
             from.id
         )));
     }
-    let image = from.image.as_deref().unwrap_or_default();
+    Ok((
+        recorded_image(from)?,
+        from.container_port.unwrap_or_default(),
+    ))
+}
+
+/// The image a deployment ran, by digest alone: a tag would not say what
+/// really runs.
+pub(crate) fn recorded_image(from: &DeploymentRow) -> Result<ImageRef, Failure> {
+    let image = from
+        .image
+        .as_deref()
+        .ok_or_else(|| Failure::permanent("its image was not recorded; deploy the app again"))?;
     let image = ImageRef::parse(image)
         .map_err(|e| Failure::permanent(format!("stored image is invalid: {e}")))?;
     let digest = image
         .digest()
         .cloned()
         .ok_or_else(|| Failure::permanent("the stored image has no digest"))?;
-    // Drops a tag: the digest alone says what runs.
-    Ok((
-        image.pinned_to(&digest),
-        from.container_port.unwrap_or_default(),
-    ))
+    Ok(image.pinned_to(&digest))
 }
 
 impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {

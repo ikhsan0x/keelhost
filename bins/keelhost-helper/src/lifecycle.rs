@@ -34,7 +34,7 @@ impl DockerApi {
 
     /// Sends `POST` to a container. Returns false when Docker answers 304:
     /// the container already is in that state.
-    fn change(&self, path: &str, timeout: Duration) -> Result<bool, DockerError> {
+    pub(crate) fn change(&self, path: &str, timeout: Duration) -> Result<bool, DockerError> {
         let resp = self.raw("POST", path, None, timeout, http1::MAX_RESPONSE_BYTES)?;
         match resp.status {
             304 => Ok(false),
@@ -90,6 +90,16 @@ impl DockerApi {
         lines: u16,
     ) -> Result<(Vec<LogLine>, bool), DockerError> {
         let (name, info) = self.managed(app, deployment)?;
+        self.container_logs(&name, &info, lines)
+    }
+
+    /// `info` is the container's inspect answer, for its environment.
+    pub(crate) fn container_logs(
+        &self,
+        name: &str,
+        info: &Value,
+        lines: u16,
+    ) -> Result<(Vec<LogLine>, bool), DockerError> {
         let resp = self.raw(
             "GET",
             &format!("/containers/{name}/logs?stdout=1&stderr=1&timestamps=1&tail={lines}"),
@@ -104,7 +114,7 @@ impl DockerApi {
             });
         }
         let raw = logs::parse_log_stream(&resp.body);
-        Ok(logs::answer(&raw, &Redactor::from_inspect(&info)))
+        Ok(logs::answer(&raw, &Redactor::from_inspect(info)))
     }
 }
 

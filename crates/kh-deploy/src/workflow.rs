@@ -11,7 +11,7 @@ use kh_jobs::{Clock, Failure, Runner};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
     EnvName, EnvValue, EnvVar, ErrorCode, ImageRef, Limits, MountPath, OkDetail, Operation,
-    PullImage, RunApp, Upstream,
+    PullImage, RunApp, Upstream, VolumeKind,
 };
 use kh_secrets::MasterKey;
 use kh_store::apps::{AppRow, Placement, state};
@@ -21,8 +21,11 @@ use kh_store::{Store, StoreError};
 use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
 
+mod database;
 mod lifecycle;
 mod rollback;
+
+pub(crate) use rollback::recorded_image;
 
 /// Setting keys the workflow reads.
 pub mod settings {
@@ -41,6 +44,8 @@ pub struct DeployerConfig {
     pub port_range: RangeInclusive<u16>,
     /// How long a new container has to answer its health probe.
     pub health_deadline: Duration,
+    /// How long a database has to answer after it was started.
+    pub database_deadline: Duration,
     /// Where build contexts are written; must match the helper's
     /// `--build-dir`.
     pub build_dir: PathBuf,
@@ -53,6 +58,7 @@ impl Default for DeployerConfig {
         Self {
             port_range: 20000..=29999,
             health_deadline: Duration::from_secs(60),
+            database_deadline: Duration::from_secs(120),
             build_dir: PathBuf::from("/var/lib/keelhost/builds"),
             build_limits: BuildLimits {
                 memory_mib: 1024,
@@ -103,6 +109,28 @@ fn fetch_fail(e: FetchError) -> Failure {
     } else {
         Failure::permanent(format!("source: {e}"))
     }
+}
+
+/// An app's environment with the address of its database, opened for one helper request.
+pub(crate) fn app_env(store: &Store, key: &MasterKey, slug: &str) -> Result<Vec<EnvVar>, Failure> {
+    let scope = env_scope(slug);
+    let sealed = store.secrets(&scope).map_err(store_fail)?;
+    let mut env = sealed
+        .into_iter()
+        .map(|(name, bytes)| {
+            let plain = key
+                .open(&scope, &name, &bytes)
+                .map_err(|e| Failure::permanent(format!("env {name}: {e}")))?;
+            let text = std::str::from_utf8(&plain)
+                .map_err(|_| Failure::permanent(format!("env {name} is not UTF-8")))?;
+            Ok(EnvVar {
+                name: EnvName::parse(&name).map_err(Failure::permanent)?,
+                value: EnvValue::parse(text).map_err(Failure::permanent)?,
+            })
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    crate::database::add_connection(&mut env, store, key, slug)?;
+    Ok(env)
 }
 
 /// Where the image of a deploy comes from.
@@ -160,26 +188,6 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         };
         let name = app_name(slug).map_err(|e| Failure::permanent(e.to_string()))?;
         Ok(Target { row, name, plan })
-    }
-
-    fn env(&self, slug: &str) -> Result<Vec<EnvVar>, Failure> {
-        let scope = env_scope(slug);
-        let sealed = self.store.secrets(&scope).map_err(store_fail)?;
-        sealed
-            .into_iter()
-            .map(|(name, bytes)| {
-                let plain = self
-                    .key
-                    .open(&scope, &name, &bytes)
-                    .map_err(|e| Failure::permanent(format!("env {name}: {e}")))?;
-                let text = std::str::from_utf8(&plain)
-                    .map_err(|_| Failure::permanent(format!("env {name} is not UTF-8")))?;
-                Ok(EnvVar {
-                    name: EnvName::parse(&name).map_err(Failure::permanent)?,
-                    value: EnvValue::parse(text).map_err(Failure::permanent)?,
-                })
-            })
-            .collect()
     }
 
     async fn ensure_dns(&self, domains: &[String]) -> Result<(), Failure> {
@@ -246,6 +254,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             .map_err(|e| Failure::permanent(format!("volume path: {e}")))?;
         let op = Operation::VolumeEnsure(EnsureVolume {
             app: t.name.clone(),
+            kind: VolumeKind::App,
             size_mib: v.size_mib,
         });
         match self.helper.call(op).await.map_err(helper_fail)? {
@@ -316,7 +325,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             container_port,
             host_port: port,
             limits,
-            env: self.env(&t.row.slug)?,
+            env: app_env(&self.store, &self.key, &t.row.slug)?,
             volume,
         };
         self.helper
@@ -472,6 +481,14 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             });
             self.helper.call(op).await.map_err(helper_fail)?;
         }
+        if self
+            .store
+            .database(slug.as_str())
+            .map_err(store_fail)?
+            .is_some()
+        {
+            self.remove_database(slug).await?;
+        }
         self.store.delete_app(slug.as_str()).map_err(store_fail)?;
         Ok(())
     }
@@ -519,6 +536,9 @@ impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
             JobKind::Stop { app } => self.stop(app).await,
             JobKind::Start { app } => self.start(app).await,
             JobKind::Restart { app } => self.restart(app).await,
+            JobKind::ApplyDatabase { app } => self.apply_database(app).await,
+            JobKind::DumpDatabase { app } => self.dump_database(app).await,
+            JobKind::RemoveDatabase { app } => self.remove_database(app).await,
             JobKind::Backup { .. } => Err(Failure::permanent(
                 "this job kind is not supported in this version",
             )),

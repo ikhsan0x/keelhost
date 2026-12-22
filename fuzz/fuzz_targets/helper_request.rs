@@ -45,6 +45,17 @@ fuzz_target!(|data: &[u8]| {
                 assert!(keelhost_helper::docker::verify_container(&cfg, args, source).is_ok());
             }
         }
+        Operation::DockerRunTask(args) => {
+            if invariants::check_run_task(args).is_ok() {
+                let source = args
+                    .volume
+                    .as_ref()
+                    .map(|_| "/var/lib/keelhost-volumes/mnt/app/data");
+                let cfg = keelhost_helper::task::container_config(args, source);
+                assert!(keelhost_helper::task::verify_container(&cfg, args, source).is_ok());
+                assert_eq!(cfg["HostConfig"]["PortBindings"], serde_json::json!({}));
+            }
+        }
         Operation::DockerPullImage(args) => {
             let _ = invariants::check_pull(&args.image);
         }
@@ -68,6 +79,25 @@ fuzz_target!(|data: &[u8]| {
                 assert!(q.starts_with("/build?t=keelhost.invalid%2F"));
                 assert!(!q.contains("networkmode=host"));
             }
+        }
+        Operation::DatabaseRun(args) => {
+            if invariants::check_run_database(args).is_ok() {
+                let storage = keelhost_helper::database::Storage {
+                    source: "/var/lib/keelhost-volumes/mnt/app.db/data",
+                    size_mib: 1024,
+                };
+                let cfg = keelhost_helper::database::container_config(args, storage).unwrap();
+                assert!(keelhost_helper::database::verify_container(&cfg, args, storage).is_ok());
+                assert_eq!(cfg["HostConfig"]["PortBindings"], serde_json::json!({}));
+            }
+        }
+        Operation::DatabaseStatus(args)
+        | Operation::DatabaseRemove(args)
+        | Operation::DatabaseDump(args) => {
+            let _ = invariants::check_app(&args.app);
+        }
+        Operation::DatabaseReadDump(args) => {
+            let _ = invariants::check_read_dump(args);
         }
         Operation::VolumeEnsure(args) => {
             let _ = invariants::check_ensure_volume(args);

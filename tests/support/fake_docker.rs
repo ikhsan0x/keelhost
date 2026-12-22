@@ -41,6 +41,16 @@ pub struct DockerState {
     /// Container name -> its log as (stream number, entry). An entry is at
     /// most 127 bytes, so the frame header stays valid UTF-8.
     pub logs: BTreeMap<String, Vec<(u8, String)>>,
+    /// A started container that has a command of its own (a task) ends at
+    /// once with this exit code; `None` leaves it running until stopped.
+    pub task_exit: Option<i32>,
+    /// Container name -> exit code, for containers that ended.
+    pub exited: BTreeMap<String, i32>,
+    /// Health of a running container that has a health check.
+    pub health: Option<&'static str>,
+    /// What an exec writes to standard output, and its exit code. The
+    /// stream breaks off in the middle if the code is `None`.
+    pub exec: (Vec<u8>, Option<i64>),
     /// How long a build takes.
     pub build_delay: Option<std::time::Duration>,
 }
@@ -48,6 +58,9 @@ pub struct DockerState {
 /// Image id the fake gives every build.
 pub const FAKE_BUILD_ID: &str =
     "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+/// Id the fake gives every exec.
+const FAKE_EXEC_ID: &str = "e4ec";
 
 #[derive(Debug, Clone)]
 pub struct FakeDocker {
@@ -81,12 +94,31 @@ impl FakeDocker {
     fn handle(&self, mut stream: UnixStream) {
         let seen = read_http_request(&stream);
         self.seen.lock().unwrap().push(seen.clone());
+        if seen.path == format!("/v1.44/exec/{FAKE_EXEC_ID}/start") {
+            return self.exec_stream(&mut stream);
+        }
         let (status, out) = self.respond(&seen.method, &seen.path, &seen.body);
         let resp = format!(
             "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}",
             out.len()
         );
         stream.write_all(resp.as_bytes()).unwrap();
+    }
+
+    /// Like the daemon: no length, the output ends with the connection.
+    fn exec_stream(&self, stream: &mut UnixStream) {
+        let (out, code) = self.state.lock().unwrap().exec.clone();
+        let mut resp =
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.raw-stream\r\n\r\n".to_vec();
+        for (kind, data) in [(2u8, b"note".as_slice()), (1, &out)] {
+            resp.extend([kind, 0, 0, 0]);
+            resp.extend(u32::try_from(data.len()).unwrap().to_be_bytes());
+            resp.extend(data);
+        }
+        if code.is_none() {
+            resp.pop();
+        }
+        stream.write_all(&resp).unwrap();
     }
 
     fn respond(&self, method: &str, path: &str, body: &str) -> (u16, String) {
@@ -167,16 +199,24 @@ impl FakeDocker {
                     .collect();
                 (200, Value::Array(list).to_string())
             }
+            ("GET", r) if r == format!("/exec/{FAKE_EXEC_ID}/json") => {
+                let info = json!({"Running": false, "ExitCode": st.exec.1});
+                (200, info.to_string())
+            }
             (m, r) if r.starts_with("/containers/") => {
                 let rest = &r["/containers/".len()..];
                 let (name, action) = rest.split_once('/').unwrap_or((rest, ""));
                 let tamper = st.tamper.clone();
+                let task_exit = st.task_exit;
+                let health = st.health;
+                let exited = st.exited.get(name).copied();
                 let log = st.logs.get(name).cloned().unwrap_or_default();
                 let Some(entry) = st.containers.get_mut(name) else {
                     return (404, msg("No such container"));
                 };
                 match (m, action) {
-                    ("GET", "json") => (200, inspect(entry, tamper)),
+                    ("GET", "json") => (200, inspect(entry, tamper, exited, health)),
+                    ("POST", "exec") => (201, json!({"Id": FAKE_EXEC_ID}).to_string()),
                     ("GET", "stats") => (200, fake_stats(&entry.0).to_string()),
                     ("GET", "logs") => {
                         let skip = log
@@ -192,11 +232,17 @@ impl FakeDocker {
                     ("POST", "start" | "stop") => {
                         let run = action == "start";
                         let status = if entry.1 == run { 304 } else { 204 };
-                        entry.1 = run;
+                        let is_task = entry.0.get("Entrypoint").is_some();
+                        entry.1 = run && !(is_task && task_exit.is_some());
+                        let code = if run { task_exit } else { Some(143) };
+                        if let (true, Some(code)) = (is_task, code) {
+                            st.exited.insert(name.to_owned(), code);
+                        }
                         (status, String::new())
                     }
                     ("DELETE", "") => {
                         st.containers.remove(name);
+                        st.exited.remove(name);
                         (204, String::new())
                     }
                     _ => (400, msg("unsupported in fake")),
@@ -261,7 +307,12 @@ impl FakeDocker {
     }
 }
 
-fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>) -> String {
+fn inspect(
+    entry: &(Value, bool),
+    tamper: Option<(String, Value)>,
+    exited: Option<i32>,
+    health: Option<&str>,
+) -> String {
     let (create, running) = entry;
     let mut host_config = create["HostConfig"].clone();
     if let Some((k, v)) = tamper {
@@ -276,7 +327,17 @@ fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>) -> String {
         "Image": id,
         "Config": { "Labels": create["Labels"].clone(), "Image": create["Image"].clone(), "Env": create["Env"].clone() },
         "HostConfig": host_config,
-        "State": { "Status": if *running { "running" } else { "created" }, "OOMKilled": false },
+        "State": {
+            "Status": match (running, exited) {
+                (true, _) => "running",
+                (false, Some(_)) => "exited",
+                (false, None) => "created",
+            },
+            "Health": health.filter(|_| *running && create.get("Healthcheck").is_some())
+                .map(|h| json!({ "Status": h })),
+            "ExitCode": exited.unwrap_or(0),
+            "OOMKilled": false
+        },
         "RestartCount": 0
     })
     .to_string()

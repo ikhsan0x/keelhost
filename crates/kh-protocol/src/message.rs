@@ -2,12 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppName, BuildLimits, ContextPath, EnvVar, FileEntry, FileVersion, HexBytes, Hostname,
-    ImageDigest, ImageRef, Limits, ListDir, MakeDir, MountPath, ProtocolError, ReadFile,
-    RemovePath, RenamePath, Upstream, WriteFile,
+    ImageDigest, ImageRef, Limits, ListDir, MakeDir, MountPath, ProtocolError, ReadDump, ReadFile,
+    RemovePath, RenamePath, RunDatabase, RunTask, Upstream, WriteFile,
 };
 
 /// Bumped on any incompatible change. Both sides must match exactly.
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 9;
 
 /// Panel -> helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +68,10 @@ pub enum Operation {
     /// its environment are replaced by the helper.
     #[serde(rename = "docker.app_logs")]
     DockerAppLogs(ReadLogs),
+    /// Run one command in a container of its own from the app's image, wait
+    /// for it to end and remove the container.
+    #[serde(rename = "docker.run_task")]
+    DockerRunTask(RunTask),
     /// Resource counters of every Keelhost-managed container. Read-only.
     #[serde(rename = "docker.stats")]
     DockerStats,
@@ -98,6 +102,21 @@ pub enum Operation {
     VolumeRename(RenamePath),
     #[serde(rename = "volume.remove")]
     VolumeRemove(RemovePath),
+    /// Start the app's PostgreSQL server, in place of an earlier one.
+    #[serde(rename = "database.run")]
+    DatabaseRun(RunDatabase),
+    /// Read how the app's database is doing.
+    #[serde(rename = "database.status")]
+    DatabaseStatus(AppRef),
+    /// Remove the app's database container and its dump, never the volume.
+    #[serde(rename = "database.remove")]
+    DatabaseRemove(AppRef),
+    /// Dump the app's database into a file the helper keeps.
+    #[serde(rename = "database.dump")]
+    DatabaseDump(AppRef),
+    /// A piece of that file. Read-only.
+    #[serde(rename = "database.read_dump")]
+    DatabaseReadDump(ReadDump),
 }
 
 impl Operation {
@@ -114,6 +133,7 @@ impl Operation {
             Operation::DockerStopApp(_) => "docker.stop_app",
             Operation::DockerStartApp(_) => "docker.start_app",
             Operation::DockerAppLogs(_) => "docker.app_logs",
+            Operation::DockerRunTask(_) => "docker.run_task",
             Operation::DockerStats => "docker.stats",
             Operation::DockerBuildImage(_) => "docker.build_image",
             Operation::VolumeEnsure(_) => "volume.ensure",
@@ -124,6 +144,11 @@ impl Operation {
             Operation::VolumeMakeDir(_) => "volume.make_dir",
             Operation::VolumeRename(_) => "volume.rename",
             Operation::VolumeRemove(_) => "volume.remove",
+            Operation::DatabaseRun(_) => "database.run",
+            Operation::DatabaseStatus(_) => "database.status",
+            Operation::DatabaseRemove(_) => "database.remove",
+            Operation::DatabaseDump(_) => "database.dump",
+            Operation::DatabaseReadDump(_) => "database.read_dump",
         }
     }
 }
@@ -213,12 +238,26 @@ pub struct BuildImage {
     pub limits: BuildLimits,
 }
 
+/// What a volume is for. An app can have one of each.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeKind {
+    /// The app's own files.
+    #[default]
+    App,
+    /// The files of the app's database server.
+    Database,
+}
+
 /// One app volume: a fixed-size filesystem image that only this app's
 /// containers mount. The request names no file or directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnsureVolume {
     pub app: AppName,
+    pub kind: VolumeKind,
     /// Size of the volume in MiB. It is also the app's disk quota.
     pub size_mib: u32,
 }
@@ -301,6 +340,7 @@ impl ContainerSample {
 #[serde(deny_unknown_fields)]
 pub struct VolumeInfo {
     pub app: AppName,
+    pub kind: VolumeKind,
     /// Size of the volume image, which is the most the app can store.
     pub size_bytes: u64,
     pub mounted: bool,
@@ -394,6 +434,28 @@ pub enum OkDetail {
         lines: Vec<LogLine>,
         /// True when some of the requested lines did not fit one answer.
         truncated: bool,
+    },
+    TaskFinished {
+        /// The command's exit code; 0 means it succeeded.
+        exit_code: i32,
+        /// The helper stopped it at the time limit.
+        timed_out: bool,
+        oom_killed: bool,
+        /// The end of its output, oldest first.
+        lines: Vec<LogLine>,
+        /// True when there was more output than this.
+        truncated: bool,
+    },
+    DatabaseStatus {
+        state: ContainerState,
+        /// It answers connections.
+        ready: bool,
+        oom_killed: bool,
+        /// The last lines it wrote, unless it is ready.
+        lines: Vec<LogLine>,
+    },
+    DatabaseDumped {
+        size: u64,
     },
     ContainerStats {
         containers: Vec<ContainerSample>,
@@ -535,18 +597,18 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":7,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
+            r#"{"version":9,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
         );
     }
 
     #[test]
     fn rejects_other_versions_before_parsing_the_rest() {
-        let body = br#"{"version":8,"id":1,"op":{"name":"future.op"}}"#;
+        let body = br#"{"version":10,"id":1,"op":{"name":"future.op"}}"#;
         assert!(matches!(
             decode_request(body),
             Err(ProtocolError::UnsupportedVersion {
-                got: 8,
-                supported: 7
+                got: 10,
+                supported: 9
             })
         ));
     }
@@ -554,11 +616,11 @@ mod tests {
     #[test]
     fn rejects_unknown_operations_and_fields() {
         for body in [
-            r#"{"version":7,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
-            r#"{"version":7,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
-            r#"{"version":7,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
-            r#"{"version":7,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
-            r#"{"version":7,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":9,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
+            r#"{"version":9,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
+            r#"{"version":9,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
+            r#"{"version":9,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":9,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
         ] {
             assert!(decode_request(body.as_bytes()).is_err(), "{body}");
         }
@@ -568,7 +630,7 @@ mod tests {
     fn run_app_rejects_unsafe_extras() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":7,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":9,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = wrap(&format!("{base}}}"));
         assert!(decode_request(ok.as_bytes()).is_ok(), "{ok}");
@@ -591,7 +653,7 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_env_values() {
-        let body = r#"{"version":7,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
+        let body = r#"{"version":9,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
         let req = decode_request(body.as_bytes()).unwrap();
         assert!(!format!("{req:?}").contains("canary-7f3a"));
     }
@@ -626,9 +688,9 @@ mod tests {
 
     #[test]
     fn stats_takes_no_arguments() {
-        let ok = br#"{"version":7,"id":1,"op":{"name":"docker.stats"}}"#;
+        let ok = br#"{"version":9,"id":1,"op":{"name":"docker.stats"}}"#;
         assert_eq!(decode_request(ok).unwrap().op, Operation::DockerStats);
-        let extra = br#"{"version":7,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
+        let extra = br#"{"version":9,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
         assert!(decode_request(extra).is_err());
     }
 
@@ -636,7 +698,7 @@ mod tests {
     fn build_image_takes_no_path_or_options() {
         let base = r#"{"app":"blog","build":12,"dockerfile":"Dockerfile","limits":{"memory_mib":1024,"cpu_millis":1000}"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":7,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
+            format!(r#"{{"version":9,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
         };
         assert!(decode_request(wrap(&format!("{base}}}")).as_bytes()).is_ok());
         for extra in [
@@ -678,7 +740,7 @@ mod tests {
     fn run_app_volume_is_only_a_container_path() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":7,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":9,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = decode_request(wrap(&format!(r#"{base},"volume":"/data"}}"#)).as_bytes()).unwrap();
         let Operation::DockerRunApp(run) = ok.op else {
@@ -699,8 +761,9 @@ mod tests {
 
     #[test]
     fn volume_ops_take_no_paths() {
-        let wrap = |op: &str| format!(r#"{{"version":7,"id":1,"op":{op}}}"#);
-        let ok = wrap(r#"{"name":"volume.ensure","args":{"app":"blog","size_mib":1024}}"#);
+        let wrap = |op: &str| format!(r#"{{"version":9,"id":1,"op":{op}}}"#);
+        let ok =
+            wrap(r#"{"name":"volume.ensure","args":{"app":"blog","kind":"app","size_mib":1024}}"#);
         assert!(decode_request(ok.as_bytes()).is_ok());
         let list = wrap(r#"{"name":"volume.list"}"#);
         assert_eq!(
@@ -708,10 +771,10 @@ mod tests {
             Operation::VolumeList
         );
         for bad in [
-            r#"{"name":"volume.ensure","args":{"app":"blog","size_mib":1024,"path":"/etc"}}"#,
-            r#"{"name":"volume.ensure","args":{"app":"../x","size_mib":1024}}"#,
-            r#"{"name":"volume.ensure","args":{"app":"blog","size_mib":-1}}"#,
-            r#"{"name":"volume.ensure","args":{"app":"blog","size_mib":"1G"}}"#,
+            r#"{"name":"volume.ensure","args":{"app":"blog","kind":"app","size_mib":1024,"path":"/etc"}}"#,
+            r#"{"name":"volume.ensure","args":{"app":"../x","kind":"app","size_mib":1024}}"#,
+            r#"{"name":"volume.ensure","args":{"app":"blog","kind":"app","size_mib":-1}}"#,
+            r#"{"name":"volume.ensure","args":{"app":"blog","kind":"app","size_mib":"1G"}}"#,
             r#"{"name":"volume.list","args":{"all":true}}"#,
             r#"{"name":"volume.remove","args":{"app":"blog"}}"#,
         ] {
@@ -722,6 +785,7 @@ mod tests {
     #[test]
     fn volume_answer_for_the_maximum_fits_one_frame() {
         let info = VolumeInfo {
+            kind: VolumeKind::Database,
             app: AppName::parse(&"a".repeat(AppName::MAX_LEN)).unwrap(),
             size_bytes: u64::MAX,
             mounted: true,

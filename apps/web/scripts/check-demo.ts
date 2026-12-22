@@ -27,6 +27,8 @@ const SAMPLE: Record<string, string> = {
 	'/api/apps/{slug}/deployments/{id}/build-log': '/api/apps/blog/deployments/48/build-log',
 	'/api/apps/{slug}/files/content': '/api/apps/blog/files/content?path=robots.txt',
 	'/api/apps/{slug}/files/text': '/api/apps/blog/files/text?path=robots.txt',
+	'/api/apps/{slug}/schedules/{id}/runs': '/api/apps/blog/schedules/1/runs',
+	'/api/apps/{slug}/schedules/{id}/runs/{run}': '/api/apps/blog/schedules/1/runs/12',
 	'/api/jobs/{id}': '/api/jobs/112'
 };
 for (const operation of operations.filter((o) => o.startsWith('GET '))) {
