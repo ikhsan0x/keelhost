@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Paged from '#lib/components/Paged.svelte';
 	import { resolve } from '$app/paths';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { api, when, type Schemas } from '#lib/panel.svelte.ts';
@@ -57,25 +58,34 @@
 
 {#if visible.length}
 	<div class="sheet">
-		<table class="responsive">
-			<thead>
-				<tr><th>Status</th><th>What</th><th>Where</th><th>Message</th><th>Opened</th><th>Resolved</th></tr>
-			</thead>
-			<tbody>
-				{#each visible as a (a.id)}
-					<tr>
-						<td data-label="Status">
-							<StatusBadge label={a.resolved_at ? 'resolved' : 'open'} ok={a.resolved_at ? true : false} />
-						</td>
-						<td data-label="What">{KINDS[a.kind] ?? a.kind}</td>
-						<td data-label="Where">{a.subject}</td>
-						<td data-label="Message">{a.message}</td>
-						<td data-label="Opened">{when(a.opened_at)}</td>
-						<td data-label="Resolved">{when(a.resolved_at)}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
+		<Paged items={visible} label="Alerts" reset={filter}>
+			{#snippet children(rows)}
+				<table class="responsive">
+					<thead>
+						<tr>
+							<th>Status</th><th>What</th><th>Where</th><th>Message</th><th>Opened</th><th>Resolved</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each rows as a (a.id)}
+							<tr>
+								<td data-label="Status">
+									<StatusBadge
+										label={a.resolved_at ? 'resolved' : 'open'}
+										ok={a.resolved_at ? true : false}
+									/>
+								</td>
+								<td data-label="What">{KINDS[a.kind] ?? a.kind}</td>
+								<td data-label="Where">{a.subject}</td>
+								<td data-label="Message">{a.message}</td>
+								<td data-label="Opened">{when(a.opened_at)}</td>
+								<td data-label="Resolved">{when(a.resolved_at)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/snippet}
+		</Paged>
 	</div>
 {:else if loaded}
 	<p class="muted">{error ? 'Could not load alerts.' : 'No matching alerts.'}</p>

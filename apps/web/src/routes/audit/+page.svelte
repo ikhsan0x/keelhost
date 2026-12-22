@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Paged from '#lib/components/Paged.svelte';
 	import { api, message, when, type Schemas } from '#lib/panel.svelte.ts';
 
 	import { toasts } from '#lib/toast.svelte.ts';
@@ -30,13 +31,20 @@
 		// The filter changed while this page was loading.
 		if (query.action !== (action || undefined)) return;
 		loaded = true;
-		if (!data) return (error = message(err));
+		if (!data) {
+			error = message(err);
+			return;
+		}
 		error = '';
 		events = before ? [...events, ...data.events] : data.events;
 		next = data.next_before ?? null;
 	}
 
 	$effect(() => {
+		events = [];
+		next = null;
+		loaded = false;
+		error = '';
 		void action;
 		void page(null);
 	});
@@ -75,27 +83,35 @@
 
 {#if events.length}
 	<div class="sheet">
-		<table class="responsive">
-			<thead><tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
-			<tbody>
-				{#each events as e (e.seq)}
-					<tr>
-						<td data-label="#">{e.seq}</td>
-						<td data-label="When">{when(e.at)}</td>
-						<td data-label="Who">{e.actor}</td>
-						<td data-label="Action"><code>{e.action}</code></td>
-						<td data-label="Target">{e.target}</td>
-						<td data-label="Detail" class="detail">{e.detail}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
+		<Paged
+			items={events}
+			label="Audit log"
+			reset={action}
+			more={next !== null ? () => page(next) : undefined}
+		>
+			{#snippet children(rows)}
+				<table class="responsive">
+					<thead>
+						<tr><th>#</th><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr>
+					</thead>
+					<tbody>
+						{#each rows as e (e.seq)}
+							<tr>
+								<td data-label="#">{e.seq}</td>
+								<td data-label="When">{when(e.at)}</td>
+								<td data-label="Who">{e.actor}</td>
+								<td data-label="Action"><code>{e.action}</code></td>
+								<td data-label="Target">{e.target}</td>
+								<td data-label="Detail" class="detail">{e.detail}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/snippet}
+		</Paged>
 	</div>
 {:else if !loaded}<div class="placeholder" role="status">Loading events…</div>
 {:else if !error}<p class="muted">No matching events.</p>{/if}
-{#if next}
-	<button class="more justify-self-start" onclick={() => page(next)}>Older entries</button>
-{/if}
 
 <style>
 	.bar {
@@ -108,8 +124,5 @@
 		max-width: 18rem;
 		overflow-wrap: anywhere;
 		font-size: 0.85rem;
-	}
-	.more {
-		margin-top: 0.75rem;
 	}
 </style>

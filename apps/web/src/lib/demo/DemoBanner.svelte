@@ -7,7 +7,7 @@
 <div
 	role="note"
 	class="relative z-10 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 bg-lime-active px-4 py-2 text-xs text-forest"
-	class:lg:ml-[230px]={!signedOutPage}
+	class:lg:ml-[230px]={!signedOutPage && page.route.id !== '/apps/[slug]/editor'}
 >
 	<span>
 		<strong>Keelhost demo.</strong> Sample data, nothing leaves your browser. Any code or password works.
