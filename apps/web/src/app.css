@@ -292,3 +292,22 @@
 		justify-self: start;
 	}
 }
+
+@layer components {
+	.actions {
+		@apply flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4 max-sm:flex-col;
+	}
+	.actions > button {
+		@apply max-sm:w-full;
+	}
+	section.card > form > button[type='submit'] {
+		@apply sm:justify-self-end;
+	}
+	button:not(.plain),
+	.button {
+		@apply leading-5;
+	}
+	.modal-actions {
+		@apply flex-wrap;
+	}
+}

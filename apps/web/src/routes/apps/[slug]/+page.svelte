@@ -296,10 +296,6 @@
 				{/each}
 			</div>
 		</div>
-		<div class="row border-t border-line pt-4 mt-4">
-			<h2>Danger zone</h2>
-			<button class="danger" onclick={remove}>Delete app</button>
-		</div>
 	{:else if tab === 'logs'}
 		{#if builds.length}
 			<nav class="flex gap-2" aria-label="Kind of log">
@@ -328,6 +324,15 @@
 		<Schedule {slug} live={!!app.live} stopped={app.stopped} />
 	{:else if tab === 'settings'}
 		<Settings {app} onchange={load} />
+		<div class="row card border-red-200">
+			<div>
+				<h2 class="text-red-800">Danger zone</h2>
+				<p class="muted">
+					Delete this application, its containers, domains and settings. This cannot be undone.
+				</p>
+			</div>
+			<button class="danger" onclick={remove}>Delete app</button>
+		</div>
 	{:else}
 		<Deployments {app} {running} onlog={openLog} onchange={load} />
 	{/if}

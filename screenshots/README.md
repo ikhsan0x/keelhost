@@ -7,6 +7,10 @@ These screenshots show the production frontend in Chromium with simulated API re
 | Dashboard | [Desktop](dashboard.png) | [Mobile](mobile/dashboard.png) |
 | Apps | [Desktop](apps.png) | [Mobile](mobile/apps.png) |
 | App details | [Desktop](app-details.png) | [Mobile](mobile/app-details.png) |
+| File manager | [Desktop](files.png) | [Mobile](mobile/files.png) |
+| Full-page editor | [Desktop](editor.png) | [Mobile](mobile/editor.png) |
+| Compare changes | [Desktop](editor-compare.png) | [Mobile](mobile/editor-compare.png) |
+| App settings | [Desktop](app-settings.png) | [Mobile](mobile/app-settings.png) |
 | Volumes | [Desktop](volumes.png) | [Mobile](mobile/volumes.png) |
 | Jobs | [Desktop](jobs.png) | [Mobile](mobile/jobs.png) |
 | Alerts | [Desktop](alerts.png) | [Mobile](mobile/alerts.png) |
@@ -33,6 +37,30 @@ These screenshots show the production frontend in Chromium with simulated API re
 ![App details](app-details.png)
 
 [View on mobile](mobile/app-details.png)
+
+## File manager
+
+![File manager](files.png)
+
+[View on mobile](mobile/files.png)
+
+## Full-page editor
+
+![Full-page editor](editor.png)
+
+[View on mobile](mobile/editor.png)
+
+## Compare changes
+
+![Compare changes](editor-compare.png)
+
+[View on mobile](mobile/editor-compare.png)
+
+## App settings
+
+![App settings](app-settings.png)
+
+[View on mobile](mobile/app-settings.png)
 
 ## Volumes
 

@@ -32,6 +32,22 @@ file), download, edit text files up to 1 MiB, rename, move and delete. The
 app sees a change at once, but may need a restart to read a configuration
 file again. Links are shown but not followed.
 
+Click a text file's name to edit it in a dialog. Use the arrow beside it
+to open the full editor in a new browser tab. Both editors use
+CodeMirror 6 with line numbers, syntax highlighting based on the filename,
+word wrap and **Find & replace**. Press Ctrl+S or Cmd+S to save manually.
+The full editor keeps up to ten files open with separate undo histories.
+Use the Explorer to browse folders. Its search covers loaded folders.
+**Save all** writes changed files in order and reports each result. A version
+conflict stops the remaining writes. Earlier saves stay on the server.
+
+**Compare changes** shows edits since the last save. If the server rejects a
+stale version, compare with the current server file, reload to discard local
+edits, or use **Save as** to switch to a new path and leave the original
+untouched. Unsaved tabs are held in memory and are lost on refresh. Only
+editor preferences persist locally. Optional formatting on save runs when
+you explicitly save a supported file.
+
 New files belong to the owner of the folder they are in. If the app runs as
 another user and must change an uploaded file, put it in a folder that the
 app made itself, or change the owner on the server.

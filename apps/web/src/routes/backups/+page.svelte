@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Paged from '#lib/components/Paged.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { api, message, when, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
@@ -143,64 +144,90 @@
 
 {#if overview?.target}
 	<div class="grid md:grid-cols-2 gap-4">
-		<section class="card">
+		<section class="card flex flex-col">
 			<h2>Target</h2>
-			<p>
-				<code>
-					{overview.target.endpoint}/{overview.target.bucket}{overview.target.prefix
-						? `/${overview.target.prefix}`
-						: ''}
-				</code>
-				· key <code>{overview.target.access_key_id}</code>
-				<button class="danger" onclick={removeTarget} disabled={busy}>Remove</button>
-			</p>
-			<p>
-				Last successful backup: {overview.last_success_at ? when(overview.last_success_at) : 'never'}
+			<dl class="stack">
+				<div>
+					<dt class="muted">Repository</dt>
+					<dd>
+						<code>
+							{overview.target.endpoint}/{overview.target.bucket}{overview.target.prefix
+								? '/' + overview.target.prefix
+								: ''}
+						</code>
+					</dd>
+				</div>
+				<div>
+					<dt class="muted">Access key ID</dt>
+					<dd><code>{overview.target.access_key_id}</code></dd>
+				</div>
+				<div>
+					<dt class="muted">Last successful backup</dt>
+					<dd>{overview.last_success_at ? when(overview.last_success_at) : 'Never'}</dd>
+				</div>
+			</dl>
+			<div class="actions mt-auto">
+				<button class="danger" onclick={removeTarget} disabled={busy}>Remove target</button>
 				<button class="primary" onclick={runNow} disabled={busy || overview.running}>
 					{overview.running ? 'Backing up…' : 'Back up now'}
 				</button>
-			</p>
+			</div>
 		</section>
-		<section class="card">
+		<section class="card flex flex-col">
 			<h2>Schedule</h2>
-			<form class="card" onsubmit={saveSchedule}>
+			<form class="flex flex-col gap-4 grow" onsubmit={saveSchedule}>
 				<label><input type="checkbox" bind:checked={enabled} /> Back up once a day</label>
-				<label>Keep daily <input type="number" min="0" max="400" bind:value={daily} /></label>
-				<label>Keep weekly <input type="number" min="0" max="400" bind:value={weekly} /></label>
-				<label>Keep monthly <input type="number" min="0" max="400" bind:value={monthly} /></label>
-				<button type="submit" disabled={busy}>Save schedule</button>
+				<div class="grid grid-cols-3 gap-3">
+					<label>Daily<input type="number" min="0" max="400" bind:value={daily} /></label>
+					<label>Weekly<input type="number" min="0" max="400" bind:value={weekly} /></label>
+					<label>Monthly<input type="number" min="0" max="400" bind:value={monthly} /></label>
+				</div>
+				<p class="muted">Number of snapshots to keep for each period.</p>
+				<div class="actions mt-auto"><button type="submit" disabled={busy}>Save schedule</button></div>
 			</form>
 		</section>
 	</div>
 	<h2>Recent runs</h2>
 	<div class="sheet">
-		<table class="responsive">
-			<thead><tr><th>Started</th><th>Trigger</th><th>Result</th><th>Added</th><th>Snapshot</th></tr></thead>
-			<tbody>
-				{#each overview.runs as r (r.id)}
-					<tr>
-						<td data-label="Started">{when(r.started_at)}</td>
-						<td data-label="Trigger">{r.trigger}</td>
-						<td data-label="Result" class={r.state === 'failed' ? 'error' : ''}>
-							{r.state}{r.error ? `: ${r.error}` : ''}
-						</td>
-						<td data-label="Added">{bytes(r.bytes_added)}</td>
-						<td data-label="Snapshot"><code>{r.snapshot_id?.slice(0, 8) ?? ''}</code></td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
+		<Paged items={overview.runs} label="Backup runs">
+			{#snippet children(rows)}
+				<table class="responsive">
+					<thead>
+						<tr><th>Started</th><th>Trigger</th><th>Result</th><th>Added</th><th>Snapshot</th></tr>
+					</thead>
+					<tbody>
+						{#each rows as r (r.id)}
+							<tr>
+								<td data-label="Started">{when(r.started_at)}</td>
+								<td data-label="Trigger">{r.trigger}</td>
+								<td data-label="Result" class={r.state === 'failed' ? 'error' : ''}>
+									{r.state}{r.error ? `: ${r.error}` : ''}
+								</td>
+								<td data-label="Added">{bytes(r.bytes_added)}</td>
+								<td data-label="Snapshot"><code>{r.snapshot_id?.slice(0, 8) ?? ''}</code></td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/snippet}
+		</Paged>
 	</div>
 
-	<h2>Snapshots in the bucket</h2>
-	<button class="justify-self-start" onclick={loadSnapshots} disabled={busy}>List snapshots</button>
+	<div class="row">
+		<h2>Snapshots in the bucket</h2>
+		<button class="justify-self-start" onclick={loadSnapshots} disabled={busy}>List snapshots</button>
+	</div>
 	{#if snapshots}
 		{#if snapshots.length === 0}<p class="muted">None yet.</p>{/if}
-		<ul>
-			{#each snapshots as s (s.id)}
-				<li><code>{s.id.slice(0, 8)}</code> · {s.time}</li>
-			{/each}
-		</ul>
+		<Paged items={snapshots} label="Snapshots">
+			{#snippet children(rows)}
+				<ul>
+					{#each rows as s (s.id)}
+						<li><code>{s.id.slice(0, 8)}</code> · {s.time}</li>
+					{/each}
+				</ul>
+			{/snippet}
+		</Paged>
 	{/if}
 {/if}
 
