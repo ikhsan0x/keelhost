@@ -68,6 +68,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/database": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_database"];
+        post?: never;
+        delete: operations["delete_database"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{slug}/database/dump": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["download_dump"];
+        put?: never;
+        post: operations["make_dump"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{slug}/deploy": {
         parameters: {
             query?: never;
@@ -828,6 +860,7 @@ export interface components {
             url: string;
         };
         AppDetail: components["schemas"]["AppView"] & {
+            database?: components["schemas"]["DatabaseView"] | null;
             /** @description Newest first. */
             deployments: components["schemas"]["DeploymentView"][];
             /** @description Names only; values are write-only. */
@@ -953,6 +986,36 @@ export interface components {
             source: components["schemas"]["SourceBody"];
             volume?: components["schemas"]["VolumeBody"] | null;
         };
+        DatabaseBody: {
+            /**
+             * Format: int32
+             * @description Memory limit (128 to 16384).
+             */
+            memory_mib: number;
+            /**
+             * Format: int32
+             * @description Size of its volume, at least 512. Cannot change later.
+             */
+            size_mib: number;
+        };
+        DatabaseView: {
+            /** @description Why it does not answer; absent while it does. */
+            down?: string | null;
+            dump?: components["schemas"]["DumpView"] | null;
+            /** @description Why the last attempt to dump failed. */
+            dump_error?: string | null;
+            /** Format: int32 */
+            memory_mib: number;
+            /** Format: int32 */
+            size_mib: number;
+            /**
+             * Format: int64
+             * @description When it first ran. Deployments from then on know its address.
+             */
+            started_at?: number | null;
+            /** Format: int64 */
+            used_bytes?: number | null;
+        };
         DeploymentView: {
             /** @description Whether this version was live before and can be run again. */
             can_roll_back: boolean;
@@ -980,6 +1043,13 @@ export interface components {
              *     served by this app.
              */
             domains: string[];
+        };
+        /** @description The newest dump on this server, which can be downloaded. */
+        DumpView: {
+            /** Format: int64 */
+            at: number;
+            /** Format: int64 */
+            bytes: number;
         };
         EnvValueBody: {
             value: string;
@@ -1379,7 +1449,9 @@ export interface components {
         /** @description A volume on this server, with or without an app. */
         VolumeListItem: {
             app: string;
-            /** @description False when the app was deleted and its data was kept. */
+            /** @description The volume of the app's database, not the app's own. */
+            database: boolean;
+            /** @description False when the app or its database was deleted and the data kept. */
             has_app: boolean;
             mounted: boolean;
             /** Format: int64 */
@@ -1667,6 +1739,214 @@ export interface operations {
                 };
             };
             /** @description The app does not come from Git */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseBody"];
+            };
+        };
+        responses: {
+            /** @description Queued. One that exists restarts with the newest minor version */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The size differs from that of the existing data */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. The volume with the data is kept */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no database */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_dump: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newest dump, for pg_restore */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["FileBytes"];
+                };
+            };
+            /** @description No such app, or no dump yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no database */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    make_dump: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. Replaces the last dump */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no database */
             409: {
                 headers: {
                     [name: string]: unknown;

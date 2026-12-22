@@ -99,6 +99,13 @@ impl FakeRestic {
         for f in [STATE_FILE, KEY_FILE, MANIFEST_FILE] {
             std::fs::copy(dir.join(f), dest.join(f)).unwrap();
         }
+        if let Ok(dumps) = std::fs::read_dir(dir.join(DATABASES_DIR)) {
+            std::fs::create_dir_all(dest.join(DATABASES_DIR)).unwrap();
+            for d in dumps.map(Result::unwrap) {
+                let to = dest.join(DATABASES_DIR).join(d.file_name());
+                std::fs::copy(d.path(), to).unwrap();
+            }
+        }
     }
 }
 
@@ -648,4 +655,44 @@ async fn damaged_or_mismatched_backups_are_refused() {
             .is_err()
     );
     assert!(!restic.names().contains(&"restore"));
+}
+
+/// Leaves one dump and reports the problems it was given.
+struct FakeDumps(Mutex<Vec<String>>);
+
+impl DumpAll for FakeDumps {
+    fn dump_all<'a>(&'a self, dir: &'a Path) -> BoxFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            std::fs::write(dir.join("blog.dump"), "PGDMP").unwrap();
+            self.0.lock().unwrap().clone()
+        })
+    }
+}
+
+#[tokio::test]
+async fn databases_are_backed_up_and_a_missing_one_alerts() {
+    let e = configured(FakeRestic::ok()).await;
+    let dumps = Arc::new(FakeDumps(Mutex::new(vec!["shop: not running".into()])));
+    e.backups.include_databases(dumps.clone());
+    e.backups.run_now(BackupTrigger::Manual).await.unwrap();
+    let uploaded = e.restic.uploaded.path().join("panel");
+    let dump = uploaded.join(DATABASES_DIR).join("blog.dump");
+    assert_eq!(std::fs::read(dump).unwrap(), b"PGDMP");
+    assert_eq!(
+        e.store.last_backup_run().unwrap().unwrap().state,
+        "succeeded"
+    );
+    let alerts = e.store.alerts(true, 10).unwrap();
+    assert!(alerts[0].message.contains("shop: not running"));
+    dumps.0.lock().unwrap().clear();
+    e.backups.run_now(BackupTrigger::Manual).await.unwrap();
+    assert!(e.store.alerts(true, 10).unwrap().is_empty());
+
+    // On a new server the dumps are put where the owner can load them.
+    let state = tempfile::tempdir().unwrap();
+    let verified = restore::verify(&uploaded).unwrap();
+    let installed = restore::install(&verified, state.path(), 5).unwrap();
+    let kept = installed.dumps.unwrap();
+    assert_eq!(kept, state.path().join("restored-databases-5"));
+    assert_eq!(std::fs::read(kept.join("blog.dump")).unwrap(), b"PGDMP");
 }

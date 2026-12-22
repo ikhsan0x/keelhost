@@ -59,12 +59,14 @@ Working now (alpha):
   the DNS records for each domain.
 - **Volumes**: one persistent directory per app, with a fixed size limit,
   and a file manager for what is in it.
-- **Backups** of the panel's database and master key to an S3-compatible
+- **Databases**: a PostgreSQL server per app, reachable by that app only,
+  with dumps.
+- **Backups** of the panel's database, master key and app database dumps to an S3-compatible
   bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, MinIO) with restic,
   on a daily schedule, and restore onto a new server with `keel restore`.
 - **Monitoring**: host and container charts, alerts (disk full, memory or
   CPU high, app down, restart loop, out of memory, volume almost full,
-  backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
+  database down, backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
 - **Security**: password plus authenticator-app login with recovery codes,
   a fresh second factor for risky actions, a hash-chained audit log, secrets
   sealed with a master key kept in `systemd-creds`, a firewall that keeps

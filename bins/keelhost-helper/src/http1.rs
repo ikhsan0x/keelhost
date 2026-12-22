@@ -111,6 +111,43 @@ pub fn request_stream(
     )
 }
 
+/// Sends a JSON `POST` and returns the status with the rest of the answer
+/// unread, for output that is too long to keep. The answer must end when
+/// the connection does, as Docker's raw streams do. `silence` is the
+/// longest wait for the next byte.
+pub fn open_stream(
+    socket: &Path,
+    path: &str,
+    body: &[u8],
+    silence: Duration,
+) -> Result<(u16, impl Read + use<>), HttpError> {
+    let mut stream = send(
+        socket,
+        "POST",
+        path,
+        "application/json",
+        &mut &body[..],
+        body.len() as u64,
+        silence,
+    )?;
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0u8];
+        if head.len() >= MAX_HEAD_BYTES || stream.read(&mut byte)? == 0 {
+            return Err(HttpError::InvalidResponse("no header terminator"));
+        }
+        head.push(byte[0]);
+    }
+    let (_, _, status) = parse_head(&head)?;
+    if (200..300).contains(&status) && self_delimiting(&head) {
+        return Err(HttpError::InvalidResponse("expected a raw stream"));
+    }
+    Ok((status, std::io::BufReader::with_capacity(64 * 1024, stream)))
+}
+
+/// Most bytes a streamed answer's headers may take.
+const MAX_HEAD_BYTES: usize = 16 * 1024;
+
 #[allow(clippy::too_many_arguments)]
 fn exchange(
     socket: &Path,
@@ -122,6 +159,34 @@ fn exchange(
     timeout: Duration,
     max_bytes: u64,
 ) -> Result<HttpResponse, HttpError> {
+    let stream = send(socket, method, path, content_type, body, len, timeout)?;
+    let mut raw = Vec::new();
+    match (&stream).take(max_bytes + 1).read_to_end(&mut raw) {
+        Ok(_) => {}
+        // Docker's builder stops reading a build context at the tar's
+        // end-of-archive marker, so record padding after it stays unread
+        // and closing the socket resets ours. Whatever arrived before the
+        // reset is kept, and it only counts if it is a complete response:
+        // a cut-off chunked body fails to parse below.
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && self_delimiting(&raw) => {}
+        Err(e) => return Err(e.into()),
+    }
+    if raw.len() as u64 > max_bytes {
+        return Err(HttpError::TooLarge(max_bytes));
+    }
+    parse_response(&raw)
+}
+
+/// Checks and sends a request. `timeout` applies to each read and write.
+fn send(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &mut dyn Read,
+    len: u64,
+    timeout: Duration,
+) -> Result<UnixStream, HttpError> {
     if !matches!(method, "GET" | "POST" | "PATCH" | "PUT" | "DELETE") {
         return Err(HttpError::InvalidRequest("unsupported method"));
     }
@@ -149,22 +214,7 @@ fn exchange(
         return Err(HttpError::InvalidRequest("body is shorter than its length"));
     }
     stream.flush()?;
-
-    let mut raw = Vec::new();
-    match (&mut stream).take(max_bytes + 1).read_to_end(&mut raw) {
-        Ok(_) => {}
-        // Docker's builder stops reading a build context at the tar's
-        // end-of-archive marker, so record padding after it stays unread
-        // and closing the socket resets ours. Whatever arrived before the
-        // reset is kept, and it only counts if it is a complete response:
-        // a cut-off chunked body fails to parse below.
-        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && self_delimiting(&raw) => {}
-        Err(e) => return Err(e.into()),
-    }
-    if raw.len() as u64 > max_bytes {
-        return Err(HttpError::TooLarge(max_bytes));
-    }
-    parse_response(&raw)
+    Ok(stream)
 }
 
 /// True when the response head says where its body ends (a length or
@@ -185,8 +235,8 @@ fn self_delimiting(raw: &[u8]) -> bool {
         })
 }
 
-/// Parses a complete HTTP/1.1 response (identity or chunked body).
-pub fn parse_response(raw: &[u8]) -> Result<HttpResponse, HttpError> {
+/// Splits a response into its headers and the rest, and reads the status.
+fn parse_head(raw: &[u8]) -> Result<(&str, &[u8], u16), HttpError> {
     let split = find(raw, b"\r\n\r\n").ok_or(HttpError::InvalidResponse("no header terminator"))?;
     let head = std::str::from_utf8(&raw[..split])
         .map_err(|_| HttpError::InvalidResponse("headers are not UTF-8"))?;
@@ -205,10 +255,15 @@ pub fn parse_response(raw: &[u8]) -> Result<HttpResponse, HttpError> {
         .next()
         .and_then(|s| s.parse().ok())
         .ok_or(HttpError::InvalidResponse("bad status code"))?;
+    Ok((head, rest, status))
+}
 
+/// Parses a complete HTTP/1.1 response (identity or chunked body).
+pub fn parse_response(raw: &[u8]) -> Result<HttpResponse, HttpError> {
+    let (head, rest, status) = parse_head(raw)?;
     let mut content_length: Option<usize> = None;
     let mut chunked = false;
-    for line in lines {
+    for line in head.split("\r\n").skip(1) {
         let Some((name, value)) = line.split_once(':') else {
             return Err(HttpError::InvalidResponse("malformed header"));
         };

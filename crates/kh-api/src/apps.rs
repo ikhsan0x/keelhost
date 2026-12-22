@@ -10,6 +10,7 @@ use kh_store::apps::{AppLimits, AppRow, AppVolume, DeploymentRow, NewApp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::databases::{DatabaseView, database_view};
 use crate::error::ErrorBody;
 use crate::jobs::{JobView, enqueue};
 use crate::schedules::{AutoDeployView, auto_deploy_view};
@@ -266,6 +267,8 @@ pub(crate) struct AppDetail {
     pub(crate) deployments: Vec<DeploymentView>,
     /// Names only; values are write-only.
     pub(crate) env: Vec<String>,
+    /// The app's PostgreSQL database, if it has one.
+    pub(crate) database: Option<DatabaseView>,
     /// Recent jobs for this app, newest first.
     pub(crate) jobs: Vec<JobView>,
 }
@@ -288,7 +291,7 @@ pub(crate) fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
         Some(v) => {
             let usage = latest_volumes(state)?
                 .into_iter()
-                .find(|u| u.app == row.slug);
+                .find(|u| u.app == row.slug && !u.database);
             Some(VolumeView {
                 path: v.path,
                 size_mib: v.size_mib,
@@ -319,7 +322,9 @@ pub(crate) fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
 /// A volume can outlive its app (deleting an app keeps the data), so a new
 /// app with the same slug finds it again. Its size must match.
 fn check_leftover(state: &AppState, slug: &str, volume: &AppVolume) -> ApiResult<()> {
-    if let Some(found) = latest_volumes(state)?.into_iter().find(|u| u.app == slug)
+    if let Some(found) = latest_volumes(state)?
+        .into_iter()
+        .find(|u| u.app == slug && !u.database)
         && found.size_bytes != u64::from(volume.size_mib) << 20
     {
         return Err(ApiError::Conflict(format!(
@@ -330,7 +335,7 @@ fn check_leftover(state: &AppState, slug: &str, volume: &AppVolume) -> ApiResult
     Ok(())
 }
 
-fn latest_volumes(state: &AppState) -> ApiResult<Vec<kh_metrics::VolumeUsage>> {
+pub(crate) fn latest_volumes(state: &AppState) -> ApiResult<Vec<kh_metrics::VolumeUsage>> {
     Ok(state
         .metrics
         .latest_volumes()
@@ -441,10 +446,12 @@ pub(crate) async fn get_app(
         .into_iter()
         .map(JobView::from)
         .collect();
+    let database = database_view(&state, &slug)?;
     Ok(Json(AppDetail {
         app: view(&state, row)?,
         deployments,
         env,
+        database,
         jobs,
     }))
 }
@@ -537,7 +544,9 @@ pub(crate) struct VolumeListItem {
     pub(crate) size_bytes: u64,
     pub(crate) mounted: bool,
     pub(crate) used_bytes: Option<u64>,
-    /// False when the app was deleted and its data was kept.
+    /// The volume of the app's database, not the app's own.
+    pub(crate) database: bool,
+    /// False when the app or its database was deleted and the data kept.
     pub(crate) has_app: bool,
 }
 
@@ -566,16 +575,22 @@ pub(crate) async fn list_volumes(
         }));
     };
     let apps = state.store.app_slugs()?;
-    let volumes = usage
-        .into_iter()
-        .map(|u| VolumeListItem {
-            has_app: apps.contains(&u.app),
+    let mut volumes = Vec::with_capacity(usage.len());
+    for u in usage {
+        let has_app = if u.database {
+            state.store.database(&u.app)?.is_some()
+        } else {
+            apps.contains(&u.app)
+        };
+        volumes.push(VolumeListItem {
+            has_app,
             app: u.app,
+            database: u.database,
             size_bytes: u.size_bytes,
             mounted: u.mounted,
             used_bytes: u.used_bytes,
-        })
-        .collect();
+        });
+    }
     Ok(Json(VolumeList {
         checked_at: Some(at),
         volumes,

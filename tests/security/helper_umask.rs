@@ -19,10 +19,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use keelhost_helper::volume::{VolumeConfig, VolumeError, VolumeOwner, Volumes};
+use keelhost_helper::volume::{VolumeConfig, VolumeError, VolumeId, VolumeOwner, Volumes};
 use keelhost_helper::{Config, Server};
 use keelhost_tests::{current_gid, current_uid};
 use kh_protocol::AppName;
+use kh_protocol::VolumeKind;
 use rustix::fs::Mode;
 
 /// The two tests here touch or watch the process umask, so they run one
@@ -57,7 +58,7 @@ fn volume_directories_keep_their_modes_under_a_narrow_umask() {
 
     // The same umask the helper uses while it binds its socket.
     let old = rustix::process::umask(Mode::from_raw_mode(0o177));
-    let result = volumes.ensure(&app, 64);
+    let result = volumes.ensure(&VolumeId::new(&app, VolumeKind::App), 64);
     rustix::process::umask(old);
 
     // Nothing mounts the image here, so the only expected failure is the

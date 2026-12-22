@@ -60,6 +60,7 @@ pub enum AlertKind {
     VolumeFull,
     /// Raised by the task scheduler, not by the [`Evaluator`].
     TaskFailed,
+    DatabaseDown,
 }
 
 impl AlertKind {
@@ -73,6 +74,7 @@ impl AlertKind {
             AlertKind::CpuHigh => "cpu_high",
             AlertKind::VolumeFull => "volume_full",
             AlertKind::TaskFailed => "task_failed",
+            AlertKind::DatabaseDown => "database_down",
         }
     }
 
@@ -86,6 +88,7 @@ impl AlertKind {
             AlertKind::CpuHigh,
             AlertKind::VolumeFull,
             AlertKind::TaskFailed,
+            AlertKind::DatabaseDown,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -108,6 +111,9 @@ pub struct Signal {
     pub message: String,
 }
 
+/// Follows the app's name in alerts about its database's volume.
+const DATABASE_SUBJECT: &str = "/database";
+
 pub fn alert_key(kind: AlertKind, app: Option<&str>) -> String {
     match app {
         Some(a) => format!("{}:{a}", kind.as_str()),
@@ -122,6 +128,7 @@ pub struct Evaluator {
     mem_since: Option<i64>,
     cpu_since: HashMap<String, i64>,
     probe_fails: HashMap<String, u32>,
+    database_fails: HashMap<String, u32>,
     /// (time, restart count) per app, oldest first.
     restarts: HashMap<String, VecDeque<(i64, u32)>>,
 }
@@ -250,15 +257,53 @@ impl Evaluator {
 
     /// One uptime probe result for an app.
     pub fn probe(&mut self, app: &str, ok: bool, detail: &str) -> Vec<Signal> {
-        let fails = self.probe_fails.entry(app.to_owned()).or_insert(0);
+        self.check(AlertKind::AppDown, app, ok, detail)
+    }
+
+    /// Whether an app's database answered.
+    pub fn database(&mut self, app: &str, ok: bool, detail: &str) -> Vec<Signal> {
+        self.check(AlertKind::DatabaseDown, app, ok, detail)
+    }
+
+    /// Resolves alerts of databases that should no longer run.
+    pub fn retain_databases(&mut self, apps: &BTreeSet<String>) -> Vec<Signal> {
+        self.database_fails.retain(|a, _| apps.contains(a));
+        let prefix = alert_key(AlertKind::DatabaseDown, Some(""));
+        let stale: Vec<String> = self
+            .open
+            .iter()
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .filter(|app| !apps.contains(*app))
+            .map(str::to_owned)
+            .collect();
+        stale
+            .into_iter()
+            .filter_map(|app| {
+                self.set(AlertKind::DatabaseDown, Some(&app), false, || {
+                    format!("the database of {app} was removed")
+                })
+            })
+            .collect()
+    }
+
+    fn check(&mut self, kind: AlertKind, app: &str, ok: bool, detail: &str) -> Vec<Signal> {
+        let (fails, what) = match kind {
+            AlertKind::DatabaseDown => (&mut self.database_fails, format!("the database of {app}")),
+            _ => (&mut self.probe_fails, app.to_owned()),
+        };
+        let fails = fails.entry(app.to_owned()).or_insert(0);
         *fails = if ok { 0 } else { fails.saturating_add(1) };
         let down = *fails >= self.th.probe_failures;
         if !ok && !down {
             return Vec::new();
         }
         let n = *fails;
-        self.set(AlertKind::AppDown, Some(app), down, || {
-            format!("{app} did not answer {n} checks in a row: {detail}")
+        self.set(kind, Some(app), down, || {
+            if ok {
+                format!("{what} answers again")
+            } else {
+                format!("{what} did not answer {n} checks in a row: {detail}")
+            }
         })
         .into_iter()
         .collect()
@@ -290,11 +335,16 @@ impl Evaluator {
             .filter_map(|v| {
                 let pct = v.used_pct()?;
                 let app = v.app.as_str();
-                self.set(AlertKind::VolumeFull, Some(app), pct >= limit, || {
+                let (subject, what) = if v.database {
+                    (format!("{app}{DATABASE_SUBJECT}"), "database volume")
+                } else {
+                    (app.to_owned(), "volume")
+                };
+                self.set(AlertKind::VolumeFull, Some(&subject), pct >= limit, || {
                     if pct >= limit {
-                        format!("the volume of {app} is {pct:.0}% full")
+                        format!("the {what} of {app} is {pct:.0}% full")
                     } else {
-                        format!("the volume of {app} is back to {pct:.0}%")
+                        format!("the {what} of {app} is back to {pct:.0}%")
                     }
                 })
             })
@@ -313,7 +363,8 @@ impl Evaluator {
             .filter_map(|key| {
                 let (kind, app) = key.split_once(':')?;
                 let kind = AlertKind::parse(kind)?;
-                (kind.per_app() && !apps.contains(app)).then(|| (kind, app.to_owned()))
+                let owner = app.strip_suffix(DATABASE_SUBJECT).unwrap_or(app);
+                (kind.per_app() && !apps.contains(owner)).then(|| (kind, app.to_owned()))
             })
             .collect();
         stale
@@ -369,6 +420,7 @@ mod tests {
     fn volume(app: &str, used: Option<u64>) -> VolumeUsage {
         VolumeUsage {
             app: app.into(),
+            database: false,
             size_bytes: 1000,
             mounted: used.is_some(),
             used_bytes: used,
@@ -387,6 +439,27 @@ mod tests {
         let s = e.volumes(&[volume("blog", Some(100))]);
         assert_eq!(keys(&s), vec![("volume_full:blog".into(), false)]);
         assert_eq!(AlertKind::parse("volume_full"), Some(AlertKind::VolumeFull));
+    }
+
+    #[test]
+    fn a_database_has_alerts_of_its_own() {
+        let mut e = Evaluator::new(Thresholds::default(), []);
+        let mut db = volume("blog", Some(950));
+        db.database = true;
+        let s = e.volumes(&[volume("blog", Some(10)), db]);
+        assert_eq!(keys(&s), vec![("volume_full:blog/database".into(), true)]);
+        for _ in 0..10 {
+            e.database("blog", false, "exited");
+        }
+        assert!(e.open.contains("database_down:blog"));
+        assert!(!e.open.contains("app_down:blog"));
+        let apps = BTreeSet::from(["blog".to_owned()]);
+        assert!(e.retain_apps(&apps).is_empty(), "the app is still there");
+        assert!(e.retain_databases(&apps).is_empty());
+        let s = e.retain_databases(&BTreeSet::new());
+        assert_eq!(keys(&s), vec![("database_down:blog".into(), false)]);
+        let s = e.retain_apps(&BTreeSet::new());
+        assert_eq!(keys(&s), vec![("volume_full:blog/database".into(), false)]);
     }
 
     #[test]
@@ -430,6 +503,7 @@ mod tests {
             e.probe("blog", false, "refused");
         }
         e.volumes(&[VolumeUsage {
+            database: false,
             app: "blog".into(),
             size_bytes: 100,
             mounted: true,

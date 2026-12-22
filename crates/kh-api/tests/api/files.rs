@@ -7,10 +7,14 @@ use std::sync::Mutex;
 
 use kh_deploy::HelperError;
 use kh_protocol::{
-    ErrorCode, FileEntry, FileKind, FileVersion, HexBytes, OkDetail, Operation, ReadFile, WriteMode,
+    ErrorCode, FileEntry, FileKind, FileVersion, HexBytes, OkDetail, Operation, ReadFile,
+    VolumePath, WriteMode,
 };
 
 use super::*;
+
+/// Where [`FakeVolume`] keeps the newest database dump.
+pub(super) const DUMP: &str = "newest-dump";
 
 pub(super) struct FakeVolume {
     dir: tempfile::TempDir,
@@ -43,7 +47,7 @@ impl FakeVolume {
         std::fs::read_dir(self.uploads()).unwrap().count()
     }
 
-    fn put(&self, path: &str, bytes: &[u8]) {
+    pub(super) fn put(&self, path: &str, bytes: &[u8]) {
         let mut files = self.files.lock().unwrap();
         files.insert(path.into(), (bytes.to_vec(), 1));
     }
@@ -64,6 +68,15 @@ impl kh_deploy::Helper for FakeVolume {
         };
         let missing = || refuse(ErrorCode::NotFound, "gone");
         let mut files = self.files.lock().unwrap();
+        // Dumps are kept next to the files, under a name no test uses.
+        let op = match op {
+            Operation::DatabaseReadDump(a) => Operation::VolumeReadFile(ReadFile {
+                app: a.app,
+                path: VolumePath::parse(DUMP).unwrap(),
+                offset: a.offset,
+            }),
+            op => op,
+        };
         match op {
             Operation::VolumeListDir(a) => Ok(OkDetail::DirListed {
                 entries: files
@@ -137,7 +150,12 @@ async fn with_volume() -> Harness {
 }
 
 /// Sends or fetches raw bytes. A broken-off answer has no bytes.
-async fn raw(h: &Harness, method: &str, uri: &str, body: Body) -> (StatusCode, Option<Vec<u8>>) {
+pub(super) async fn raw(
+    h: &Harness,
+    method: &str,
+    uri: &str,
+    body: Body,
+) -> (StatusCode, Option<Vec<u8>>) {
     let req = Request::builder()
         .method(method)
         .uri(uri)

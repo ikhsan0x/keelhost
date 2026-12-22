@@ -35,7 +35,8 @@
 		cpu_high: 'CPU at limit',
 		backup_failed: 'Backup failed',
 		volume_full: 'Volume almost full',
-		task_failed: 'Scheduled task failed'
+		task_failed: 'Scheduled task failed',
+		database_down: 'Database not answering'
 	};
 </script>
 
