@@ -113,7 +113,10 @@
 	<section class="card">
 		<h2>Cloudflare</h2>
 		{#if settings?.cloudflare_configured}
-			<p>A token is stored (encrypted). <button class="danger" onclick={removeToken} disabled={busy}>Remove</button></p>
+			<div class="row">
+				<p>A token is stored (encrypted).</p>
+				<button class="danger" onclick={removeToken} disabled={busy}>Remove</button>
+			</div>
 		{/if}
 		<p class="muted">
 			Create an API token with Zone · DNS · Edit for your zones only. It is checked with Cloudflare before it
@@ -121,16 +124,21 @@
 		</p>
 		<form class="card" onsubmit={saveToken}>
 			<label>API token <input type="password" bind:value={token} autocomplete="off" required /></label>
-			<button type="submit" disabled={busy}>{settings?.cloudflare_configured ? 'Replace token' : 'Save token'}</button>
+			<button type="submit" disabled={busy}>
+				{settings?.cloudflare_configured ? 'Replace token' : 'Save token'}
+			</button>
 		</form>
 	</section>
 	<section class="card">
 		<h2>Alert webhook</h2>
 		{#if settings?.alerts_webhook_configured}
-			<p>
-				A webhook is stored (encrypted). <button onclick={testWebhook} disabled={busy}>Send a test</button>
-				<button class="danger" onclick={removeWebhook} disabled={busy}>Remove</button>
-			</p>
+			<div class="row">
+				<p>A webhook is stored (encrypted).</p>
+				<div class="flex gap-2 flex-wrap">
+					<button onclick={testWebhook} disabled={busy}>Send a test</button>
+					<button class="danger" onclick={removeWebhook} disabled={busy}>Remove</button>
+				</div>
+			</div>
 		{/if}
 		<p class="muted">
 			Keelhost posts JSON to this HTTPS URL when an alert opens or resolves. Slack and Discord incoming
@@ -154,7 +162,9 @@
 	{#if session.me}
 		<section class="card">
 			<h2>Account</h2>
-			<div class="row text-[13px]"><span class="text-muted">Username</span><strong>{session.me.username}</strong></div>
+			<div class="row text-[13px]">
+				<span class="text-muted">Username</span><strong>{session.me.username}</strong>
+			</div>
 			<div class="row text-[13px]">
 				<span class="text-muted">Recovery codes left</span>
 				<StatusBadge

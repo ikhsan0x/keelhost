@@ -32,6 +32,11 @@ file), download, edit text files up to 1 MiB, rename, move and delete. The
 app sees a change at once, but may need a restart to read a configuration
 file again. Links are shown but not followed.
 
+Click a text file's name to edit it in a dialog. Use the arrow beside it
+to open the full editor in a new browser tab. In the full editor, use
+**Save changes**, Ctrl+S or Cmd+S to save without leaving the page. If
+someone else has changed the file, copy your edits before reloading.
+
 New files belong to the owner of the folder they are in. If the app runs as
 another user and must change an uploaded file, put it in a folder that the
 app made itself, or change the owner on the server.
