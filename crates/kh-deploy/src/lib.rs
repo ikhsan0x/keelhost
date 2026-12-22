@@ -9,6 +9,7 @@
 
 pub mod auto_deploy;
 pub mod backup;
+mod database;
 mod dns;
 mod files;
 mod helper;
@@ -21,6 +22,7 @@ pub mod tasks;
 mod workflow;
 
 pub use auto_deploy::AutoDeploy;
+pub use database::{DumpAll, Dumper, db_scope};
 pub use dns::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, CloudflareDns, Dns, DnsError, NoDns};
 pub use files::{FileAccess, FileOp, FileResult};
 pub use helper::{Helper, HelperClient, HelperError};

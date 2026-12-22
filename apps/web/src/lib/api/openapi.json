@@ -354,6 +354,261 @@
         }
       }
     },
+    "/api/apps/{slug}/database": {
+      "put": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "put_database",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued. One that exists restarts with the newest minor version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The size differs from that of the existing data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "delete_database",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued. The volume with the data is kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no database",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/database/dump": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "download_dump",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest dump, for pg_restore",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBytes"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such app, or no dump yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no database",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "make_dump",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued. Replaces the last dump",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no database",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{slug}/deploy": {
       "post": {
         "tags": [
@@ -3237,6 +3492,17 @@
               "jobs"
             ],
             "properties": {
+              "database": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DatabaseView",
+                    "description": "The app's PostgreSQL database, if it has one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "deployments": {
                 "type": "array",
                 "items": {
@@ -3677,6 +3943,87 @@
         },
         "additionalProperties": false
       },
+      "DatabaseBody": {
+        "type": "object",
+        "required": [
+          "size_mib",
+          "memory_mib"
+        ],
+        "properties": {
+          "memory_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Memory limit (128 to 16384).",
+            "minimum": 0
+          },
+          "size_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Size of its volume, at least 512. Cannot change later.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "DatabaseView": {
+        "type": "object",
+        "required": [
+          "size_mib",
+          "memory_mib"
+        ],
+        "properties": {
+          "down": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it does not answer; absent while it does."
+          },
+          "dump": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DumpView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dump_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last attempt to dump failed."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "size_mib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it first ran. Deployments from then on know its address."
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "DeploymentView": {
         "type": "object",
         "required": [
@@ -3753,6 +4100,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "DumpView": {
+        "type": "object",
+        "description": "The newest dump on this server, which can be downloaded.",
+        "required": [
+          "at",
+          "bytes"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "EnvValueBody": {
         "type": "object",
@@ -4924,15 +5289,20 @@
           "app",
           "size_bytes",
           "mounted",
+          "database",
           "has_app"
         ],
         "properties": {
           "app": {
             "type": "string"
           },
+          "database": {
+            "type": "boolean",
+            "description": "The volume of the app's database, not the app's own."
+          },
           "has_app": {
             "type": "boolean",
-            "description": "False when the app was deleted and its data was kept."
+            "description": "False when the app or its database was deleted and the data kept."
           },
           "mounted": {
             "type": "boolean"
@@ -5000,6 +5370,10 @@
     {
       "name": "files",
       "description": "Files in an app's volume"
+    },
+    {
+      "name": "databases",
+      "description": "The PostgreSQL database of an app"
     },
     {
       "name": "schedules",

@@ -124,7 +124,7 @@ fn size(st: &Stat) -> u64 {
 
 /// Inode, change time and size. An app can set a file's modification time
 /// but not its change time.
-fn version(st: &Stat) -> Outcome<FileVersion> {
+pub(crate) fn version(st: &Stat) -> Outcome<FileVersion> {
     let text = format!(
         "{}-{}-{}-{}",
         st.st_ino,

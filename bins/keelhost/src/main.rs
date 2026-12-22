@@ -34,7 +34,7 @@ use kh_deploy::backup::Backups;
 use kh_deploy::backup::restic::{Restic, ResticConfig};
 use kh_deploy::source::{GitConfig, GitFetcher};
 use kh_deploy::{
-    AutoDeploy, CloudflareDns, Deployer, DeployerConfig, HelperClient, HttpProbe, Monitor,
+    AutoDeploy, CloudflareDns, Deployer, DeployerConfig, Dumper, HelperClient, HttpProbe, Monitor,
     MonitorConfig, Tasks, WebhookNotifier,
 };
 use kh_metrics::HostCollector;
@@ -196,6 +196,11 @@ async fn main() -> anyhow::Result<()> {
         cfg.state_dir.join("backup-staging"),
         clock(),
     );
+    backups.include_databases(Arc::new(Dumper {
+        store: store.clone(),
+        helper: helper.clone(),
+        clock: clock(),
+    }));
     backups
         .recover()
         .context("cleaning up after an interrupted backup")?;

@@ -19,6 +19,10 @@ name = "helper_docker"
 path = "integration/helper_docker.rs"
 
 [[test]]
+name = "helper_database"
+path = "security/helper_database.rs"
+
+[[test]]
 name = "helper_files"
 path = "security/helper_files.rs"
 

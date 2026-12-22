@@ -80,6 +80,25 @@ fuzz_target!(|data: &[u8]| {
                 assert!(!q.contains("networkmode=host"));
             }
         }
+        Operation::DatabaseRun(args) => {
+            if invariants::check_run_database(args).is_ok() {
+                let storage = keelhost_helper::database::Storage {
+                    source: "/var/lib/keelhost-volumes/mnt/app.db/data",
+                    size_mib: 1024,
+                };
+                let cfg = keelhost_helper::database::container_config(args, storage).unwrap();
+                assert!(keelhost_helper::database::verify_container(&cfg, args, storage).is_ok());
+                assert_eq!(cfg["HostConfig"]["PortBindings"], serde_json::json!({}));
+            }
+        }
+        Operation::DatabaseStatus(args)
+        | Operation::DatabaseRemove(args)
+        | Operation::DatabaseDump(args) => {
+            let _ = invariants::check_app(&args.app);
+        }
+        Operation::DatabaseReadDump(args) => {
+            let _ = invariants::check_read_dump(args);
+        }
         Operation::VolumeEnsure(args) => {
             let _ = invariants::check_ensure_volume(args);
         }

@@ -19,6 +19,8 @@ use tower::ServiceExt;
 use wiremock::matchers::{bearer_token, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "api/databases.rs"]
+mod databases;
 #[path = "api/files.rs"]
 mod files;
 #[path = "api/schedules.rs"]
@@ -576,6 +578,8 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/restart",
         "/api/apps/{slug}/deployments/{id}/rollback",
         "/api/apps/{slug}/auto-deploy",
+        "/api/apps/{slug}/database",
+        "/api/apps/{slug}/database/dump",
         "/api/apps/{slug}/schedules",
         "/api/apps/{slug}/schedules/{id}",
         "/api/apps/{slug}/schedules/{id}/run",
@@ -1198,12 +1202,14 @@ async fn volumes_are_checked_kept_at_their_size_and_listed() {
             h.now(),
             &[
                 VolumeUsage {
+                    database: false,
                     app: "blog".into(),
                     size_bytes: 512 << 20,
                     mounted: true,
                     used_bytes: Some(100 << 20),
                 },
                 VolumeUsage {
+                    database: false,
                     app: "old".into(),
                     size_bytes: 64 << 20,
                     mounted: true,
