@@ -33,6 +33,9 @@ use tokio::io::AsyncReadExt;
 
 pub use tarball::Packed;
 
+/// How long a Git host may take to name a branch's commit.
+const LS_REMOTE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Where a static site's generated Dockerfile sits in the context.
 pub const STATIC_DOCKERFILE: &str = ".keelhost.Dockerfile";
 
@@ -89,9 +92,9 @@ pub enum FetchError {
         "{host} resolves to a private or reserved address ({ip}); only public hosts can be cloned"
     )]
     NotPublic { host: String, ip: IpAddr },
-    #[error("git clone failed: {0}")]
+    #[error("git failed: {0}")]
     Git(String),
-    #[error("git clone took longer than {0:?}")]
+    #[error("git took longer than {0:?}")]
     Timeout(Duration),
     /// Something about the repository's content, such as its Dockerfile.
     #[error("{0}")]
@@ -115,6 +118,13 @@ impl FetchError {
 /// real; tests use an in-memory fake.
 pub trait Fetcher: Send + Sync + 'static {
     fn fetch(&self, req: FetchRequest) -> impl Future<Output = Result<Fetched, FetchError>> + Send;
+
+    /// The commit `branch` points to right now.
+    fn latest_commit(
+        &self,
+        url: &GitUrl,
+        branch: &str,
+    ) -> impl Future<Output = Result<String, FetchError>> + Send;
 }
 
 #[derive(Debug, Clone)]
@@ -166,13 +176,13 @@ pub fn pick_address(host: &str, addrs: &[SocketAddr]) -> Result<IpAddr, FetchErr
     Ok(first.ip())
 }
 
-/// The `git` arguments for a pinned, locked-down shallow clone.
-pub fn clone_args(url: &GitUrl, ip: IpAddr, branch: &str, dest: &Path) -> Vec<OsString> {
+/// The locked configuration, with HTTPS allowed to the checked address.
+fn pinned_config(url: &GitUrl, ip: IpAddr) -> Vec<OsString> {
     let ip = match ip {
         IpAddr::V4(v4) => v4.to_string(),
         IpAddr::V6(v6) => format!("[{v6}]"),
     };
-    let mut args: Vec<OsString> = locked_config()
+    locked_config()
         .into_iter()
         .chain([
             "-c".to_owned(),
@@ -181,7 +191,45 @@ pub fn clone_args(url: &GitUrl, ip: IpAddr, branch: &str, dest: &Path) -> Vec<Os
             format!("http.curloptResolve={}:{}:{ip}", url.host(), url.port()),
         ])
         .map(OsString::from)
-        .collect();
+        .collect()
+}
+
+/// The `git` arguments that ask for one branch's commit. Nothing is
+/// downloaded but the list of matching names.
+pub fn ls_remote_args(url: &GitUrl, ip: IpAddr, branch: &str) -> Vec<OsString> {
+    let mut args = pinned_config(url, ip);
+    let branch = format!("refs/heads/{branch}");
+    args.extend(["ls-remote", "--", url.as_str(), &branch].map(OsString::from));
+    args
+}
+
+/// Finds the branch in `ls-remote` output. Git matches names by their
+/// end, so `x/refs/heads/main` could be listed for `main` as well.
+pub fn parse_ls_remote(out: &str, branch: &str) -> Result<String, FetchError> {
+    let commit = out
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(_, name)| name.strip_prefix("refs/heads/") == Some(branch))
+        .map(|(commit, _)| commit)
+        .ok_or_else(|| FetchError::Source(format!("the repository has no branch {branch}")))?;
+    check_commit(commit)
+}
+
+/// A full commit id, SHA-1 or SHA-256.
+fn check_commit(raw: &str) -> Result<String, FetchError> {
+    let hex = raw
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    if hex && matches!(raw.len(), 40 | 64) {
+        Ok(raw.to_owned())
+    } else {
+        Err(FetchError::Git("unexpected commit id".into()))
+    }
+}
+
+/// The `git` arguments for a pinned, locked-down shallow clone.
+pub fn clone_args(url: &GitUrl, ip: IpAddr, branch: &str, dest: &Path) -> Vec<OsString> {
+    let mut args = pinned_config(url, ip);
     for a in [
         "clone",
         "--depth=1",
@@ -317,17 +365,7 @@ impl GitFetcher {
         ] {
             rev_parse.push(a.to_owned());
         }
-        let commit = self
-            .git(&rev_parse, scratch.path())
-            .await?
-            .trim()
-            .to_owned();
-        let hex = commit
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
-        if !hex || !(commit.len() == 40 || commit.len() == 64) {
-            return Err(FetchError::Git("unexpected commit id".into()));
-        }
+        let commit = check_commit(self.git(&rev_parse, scratch.path()).await?.trim())?;
         let kind = req.kind.clone();
         let dest = req.dest.clone();
         let config = self.config.clone();
@@ -350,6 +388,17 @@ impl Fetcher for GitFetcher {
         let (url, branch) = (req.url.clone(), req.branch.clone());
         self.clone_and_pack(&req, |dest| clone_args(&url, ip, &branch, dest))
             .await
+    }
+
+    async fn latest_commit(&self, url: &GitUrl, branch: &str) -> Result<String, FetchError> {
+        let ip = self.resolve(url).await?;
+        let args = ls_remote_args(url, ip, branch);
+        // Git needs no home for this, and must not find one.
+        let ask = self.git(&args, Path::new("/nonexistent"));
+        let out = tokio::time::timeout(LS_REMOTE_TIMEOUT, ask)
+            .await
+            .map_err(|_| FetchError::Timeout(LS_REMOTE_TIMEOUT))??;
+        parse_ls_remote(&out, branch)
     }
 }
 

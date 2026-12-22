@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AutoDeploy from '#lib/components/app/AutoDeploy.svelte';
 	import LimitFields from '#lib/components/app/LimitFields.svelte';
 	import SourceFields from '#lib/components/app/SourceFields.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
@@ -68,12 +69,15 @@
 			<button type="submit" disabled={busy}>Save settings</button>
 		</form>
 	</section>
-	<section class="card">
-		<h2>Domains</h2>
-		<form class="stack" onsubmit={saveDomains}>
-			<label>One per line <textarea bind:value={domains} rows="5" spellcheck="false" required></textarea></label>
-			<p class="muted">Applied right away, without a new deployment.</p>
-			<button type="submit" disabled={busy}>Save domains</button>
-		</form>
-	</section>
+	<div class="grid gap-4 content-start">
+		<section class="card">
+			<h2>Domains</h2>
+			<form class="stack" onsubmit={saveDomains}>
+				<label>One per line <textarea bind:value={domains} rows="5" spellcheck="false" required></textarea></label>
+				<p class="muted">Applied right away, without a new deployment.</p>
+				<button type="submit" disabled={busy}>Save domains</button>
+			</form>
+		</section>
+		{#if app.auto_deploy}<AutoDeploy slug={app.slug} auto={app.auto_deploy} {onchange} />{/if}
+	</div>
 </div>

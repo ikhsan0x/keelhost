@@ -10,6 +10,7 @@ use keelhost_helper::docker::{
 };
 use keelhost_helper::lifecycle::bind_sources;
 use keelhost_helper::logs::{MAX_ANSWER_BYTES, Redactor, answer, parse_log_stream};
+use keelhost_helper::task::parse_task_list;
 use kh_protocol::{AppName, ImageRef, LogLine, OkDetail};
 use libfuzzer_sys::fuzz_target;
 
@@ -39,6 +40,9 @@ fuzz_target!(|data: &[u8]| {
         let _ = bind_sources(&value);
         let _ = Redactor::from_inspect(&value);
         let _ = parse_managed_list(&value);
+        for name in parse_task_list(&value) {
+            assert!(name.starts_with("kh-task-"));
+        }
         if let Ok(image) = ImageRef::parse("nginx:1.27") {
             let _ = resolve_digest(&value, &image);
         }

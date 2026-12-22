@@ -51,7 +51,10 @@ Working now (alpha):
   repository with a Dockerfile, or as a static site from Git. Each app gets
   its own Docker network, memory and CPU limits, a health check before
   traffic switches, and build logs for Git builds. Runtime logs, stop, start
-  and restart from the app page.
+  and restart from the app page. Optionally, new commits deploy by themselves
+  within about 5 minutes.
+- **Scheduled tasks**: run a command of an app on a cron schedule, in its own
+  container with a time limit, with history, output and an alert on failure.
 - **HTTPS** through Caddy. With a Cloudflare API token, deploys also create
   the DNS records for each domain.
 - **Volumes**: one persistent directory per app, with a fixed size limit,
@@ -61,7 +64,7 @@ Working now (alpha):
   on a daily schedule, and restore onto a new server with `keel restore`.
 - **Monitoring**: host and container charts, alerts (disk full, memory or
   CPU high, app down, restart loop, out of memory, volume almost full,
-  backup failed), and one HTTPS webhook for Slack or Discord.
+  backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
 - **Security**: password plus authenticator-app login with recovery codes,
   a fresh second factor for risky actions, a hash-chained audit log, secrets
   sealed with a master key kept in `systemd-creds`, a firewall that keeps

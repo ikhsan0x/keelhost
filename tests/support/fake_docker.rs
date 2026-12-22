@@ -41,6 +41,11 @@ pub struct DockerState {
     /// Container name -> its log as (stream number, entry). An entry is at
     /// most 127 bytes, so the frame header stays valid UTF-8.
     pub logs: BTreeMap<String, Vec<(u8, String)>>,
+    /// A started container that has a command of its own (a task) ends at
+    /// once with this exit code; `None` leaves it running until stopped.
+    pub task_exit: Option<i32>,
+    /// Container name -> exit code, for containers that ended.
+    pub exited: BTreeMap<String, i32>,
     /// How long a build takes.
     pub build_delay: Option<std::time::Duration>,
 }
@@ -171,12 +176,14 @@ impl FakeDocker {
                 let rest = &r["/containers/".len()..];
                 let (name, action) = rest.split_once('/').unwrap_or((rest, ""));
                 let tamper = st.tamper.clone();
+                let task_exit = st.task_exit;
+                let exited = st.exited.get(name).copied();
                 let log = st.logs.get(name).cloned().unwrap_or_default();
                 let Some(entry) = st.containers.get_mut(name) else {
                     return (404, msg("No such container"));
                 };
                 match (m, action) {
-                    ("GET", "json") => (200, inspect(entry, tamper)),
+                    ("GET", "json") => (200, inspect(entry, tamper, exited)),
                     ("GET", "stats") => (200, fake_stats(&entry.0).to_string()),
                     ("GET", "logs") => {
                         let skip = log
@@ -192,11 +199,17 @@ impl FakeDocker {
                     ("POST", "start" | "stop") => {
                         let run = action == "start";
                         let status = if entry.1 == run { 304 } else { 204 };
-                        entry.1 = run;
+                        let is_task = entry.0.get("Entrypoint").is_some();
+                        entry.1 = run && !(is_task && task_exit.is_some());
+                        let code = if run { task_exit } else { Some(143) };
+                        if let (true, Some(code)) = (is_task, code) {
+                            st.exited.insert(name.to_owned(), code);
+                        }
                         (status, String::new())
                     }
                     ("DELETE", "") => {
                         st.containers.remove(name);
+                        st.exited.remove(name);
                         (204, String::new())
                     }
                     _ => (400, msg("unsupported in fake")),
@@ -261,7 +274,7 @@ impl FakeDocker {
     }
 }
 
-fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>) -> String {
+fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>, exited: Option<i32>) -> String {
     let (create, running) = entry;
     let mut host_config = create["HostConfig"].clone();
     if let Some((k, v)) = tamper {
@@ -276,7 +289,15 @@ fn inspect(entry: &(Value, bool), tamper: Option<(String, Value)>) -> String {
         "Image": id,
         "Config": { "Labels": create["Labels"].clone(), "Image": create["Image"].clone(), "Env": create["Env"].clone() },
         "HostConfig": host_config,
-        "State": { "Status": if *running { "running" } else { "created" }, "OOMKilled": false },
+        "State": {
+            "Status": match (running, exited) {
+                (true, _) => "running",
+                (false, Some(_)) => "exited",
+                (false, None) => "created",
+            },
+            "ExitCode": exited.unwrap_or(0),
+            "OOMKilled": false
+        },
         "RestartCount": 0
     })
     .to_string()

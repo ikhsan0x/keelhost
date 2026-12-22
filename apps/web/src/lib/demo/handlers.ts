@@ -3,6 +3,7 @@
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { appRoutes } from '#lib/demo/apps.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
+import { scheduleRoutes } from '#lib/demo/schedules.ts';
 import { hex, MIB, now } from '#lib/demo/data.ts';
 import { appPoint, appSeries, hostNow, hostSeries } from '#lib/demo/metrics.ts';
 import {
@@ -105,6 +106,7 @@ export const routes: Record<string, Handler> = {
 
 	...appRoutes,
 	...fileRoutes,
+	...scheduleRoutes,
 	'GET /api/jobs': () => ok(state.jobs.slice(0, 50)),
 	'GET /api/jobs/{id}': ({ params }) => {
 		const job = state.jobs.find((j) => String(j.id) === params.id);

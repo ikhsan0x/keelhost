@@ -137,5 +137,6 @@ fn main() -> anyhow::Result<()> {
         server.config().socket_path.display(),
         server.config().allowed_uids
     );
+    server.sweep_tasks();
     server.serve(&listener).context("accept loop failed")
 }

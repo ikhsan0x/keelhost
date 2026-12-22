@@ -9,10 +9,12 @@
 //! v4, see ADR-0007 and ADR-0010), and per-app volume images that a
 //! separate unit mounts (protocol v5, ADR-0012), and stopping, starting and
 //! reading the logs of an app container (protocol v6, ADR-0016), and
-//! the files inside an app's volume (protocol v7, ADR-0017).
+//! the files inside an app's volume (protocol v7, ADR-0017), and one-shot
+//! task containers for schedules (protocol v8, ADR-0018).
 
 pub mod caddy;
 pub mod config;
+pub mod container;
 pub mod context;
 pub mod docker;
 pub mod files;
@@ -22,6 +24,7 @@ pub mod lifecycle;
 pub mod logs;
 pub mod peer;
 pub mod server;
+pub mod task;
 pub mod volume;
 
 pub use config::Config;

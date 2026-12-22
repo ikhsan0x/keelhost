@@ -14,6 +14,7 @@ mod error;
 mod files;
 mod frame;
 mod message;
+mod task;
 mod types;
 
 pub use error::ProtocolError;
@@ -27,6 +28,7 @@ pub use message::{
     ErrorCode, LogLine, LogStream, OkDetail, Operation, Outcome, PROTOCOL_VERSION, PullImage,
     ReadLogs, Request, Response, RouteChange, RunApp, VolumeInfo, decode_request, decode_response,
 };
+pub use task::{RunTask, TaskCommand};
 pub use types::{
     AppName, BUILT_IMAGE_REGISTRY, BuildLimits, ContextPath, EnvName, EnvValue, EnvVar, Hostname,
     ImageDigest, ImageRef, Limits, MountPath, Upstream,

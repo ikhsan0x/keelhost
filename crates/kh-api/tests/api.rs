@@ -21,6 +21,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[path = "api/files.rs"]
 mod files;
+#[path = "api/schedules.rs"]
+mod schedules;
 
 const HOST: &str = "panel.example.com";
 const ORIGIN: &str = "https://panel.example.com";
@@ -106,6 +108,7 @@ impl Harness {
             config,
         );
         state = state.with_logs(Arc::new(LogHelper));
+        state = state.with_tasks(schedules::tasks(&store, &key, &clock));
         let volume = files::FakeVolume::new();
         state = state.with_files(volume.clone(), volume.uploads()).unwrap();
         let mut staging = None;
@@ -572,6 +575,12 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/start",
         "/api/apps/{slug}/restart",
         "/api/apps/{slug}/deployments/{id}/rollback",
+        "/api/apps/{slug}/auto-deploy",
+        "/api/apps/{slug}/schedules",
+        "/api/apps/{slug}/schedules/{id}",
+        "/api/apps/{slug}/schedules/{id}/run",
+        "/api/apps/{slug}/schedules/{id}/runs",
+        "/api/apps/{slug}/schedules/{id}/runs/{run}",
         "/api/volumes",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
@@ -585,6 +594,23 @@ async fn openapi_lists_every_route() {
             }
         }
     }
+}
+
+/// Two types with one name would silently share a single schema.
+#[test]
+fn schema_names_are_unique() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut names = std::collections::BTreeSet::new();
+    for file in std::fs::read_dir(src).unwrap() {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        for item in text.split("ToSchema)]").skip(1) {
+            let mut words = item.split_whitespace();
+            words.find(|w| *w == "struct" || *w == "enum").unwrap();
+            let name = words.next().unwrap().trim_end_matches(';');
+            assert!(names.insert(name.to_owned()), "schema {name} exists twice");
+        }
+    }
+    assert!(names.len() > 50, "{}", names.len());
 }
 
 /// The web client is generated from `apps/web/src/lib/api/openapi.json`.
