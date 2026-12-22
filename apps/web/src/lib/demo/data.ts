@@ -27,7 +27,7 @@ export type DemoState = {
 	backups: Omit<Schemas['BackupOverview'], 'running'>;
 	schedules: DemoSchedule[];
 	/** Volumes whose app was deleted. */
-	leftovers: { app: string; size_bytes: number; used_bytes: number }[];
+	leftovers: { app: string; database: boolean; size_bytes: number; used_bytes: number }[];
 };
 
 /** Stable pseudo-random hex, so ids look real but never change. */
@@ -176,7 +176,16 @@ function apps(t: number): App[] {
 			volume: { path: '/data', size_mib: 5120, used_bytes: 1.9 * GIB, mounted: true },
 			stopped: false,
 			auto_deploy: { enabled: true, checked_at: t - 130, error: null },
-			env: ['DATABASE_URL', 'SESSION_SECRET', 'SMTP_HOST'],
+			database: {
+				size_mib: 2048,
+				memory_mib: 256,
+				started_at: t - 4 * DAY,
+				down: null,
+				used_bytes: 312 * MIB,
+				dump: { at: t - 7 * HOUR, bytes: 34 * MIB },
+				dump_error: null
+			},
+			env: ['SESSION_SECRET', 'SMTP_HOST'],
 			deployments: [
 				finishedDeployment(48, t - 2 * HOUR, 74, true),
 				finishedDeployment(46, t - 26 * HOUR, 31, true, 'build failed: npm run build exited with status 1'),
@@ -314,7 +323,7 @@ export function initialState(): DemoState {
 			alerts_webhook_configured: true
 		},
 		backups: backups(t),
-		leftovers: [{ app: 'old-wiki', size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
+		leftovers: [{ app: 'old-wiki', database: false, size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
 	};
 }
 

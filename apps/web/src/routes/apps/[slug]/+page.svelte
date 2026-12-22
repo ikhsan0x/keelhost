@@ -6,6 +6,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import BuildLogs from '#lib/components/app/BuildLogs.svelte';
 	import Controls from '#lib/components/app/Controls.svelte';
+	import Database from '#lib/components/app/Database.svelte';
 	import Deployments from '#lib/components/app/Deployments.svelte';
 	import Environment from '#lib/components/app/Environment.svelte';
 	import Files from '#lib/components/app/Files.svelte';
@@ -33,6 +34,7 @@
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import TimeRange from '#lib/components/TimeRange.svelte';
 	import Metric from '#lib/components/Metric.svelte';
@@ -48,6 +50,7 @@
 		{ id: 'environment', name: 'Environment', icon: Braces },
 		{ id: 'files', name: 'Files', icon: FolderOpen },
 		{ id: 'storage', name: 'Storage', icon: HardDrive },
+		{ id: 'database', name: 'Database', icon: DatabaseIcon },
 		{ id: 'schedule', name: 'Schedule', icon: CalendarClock },
 		{ id: 'settings', name: 'Settings', icon: Settings2 }
 	];
@@ -165,7 +168,8 @@
 	}
 
 	async function remove() {
-		const kept = app?.volume ? ' Its volume and the data in it stay on the server.' : '';
+		const kept =
+			app?.volume || app?.database ? ' Its volumes and the data in them stay on the server.' : '';
 		const ok = await confirmAction({
 			title: `Delete ${slug}?`,
 			body: `Its containers, domains and settings are removed. This cannot be undone.${kept}`,
@@ -318,6 +322,8 @@
 		<Storage {slug} volume={app.volume} onchange={load} />
 	{:else if tab === 'environment'}
 		<Environment {slug} names={app.env} onchange={load} />
+	{:else if tab === 'database'}
+		<Database {app} onchange={load} />
 	{:else if tab === 'schedule'}
 		<Schedule {slug} live={!!app.live} stopped={app.stopped} />
 	{:else if tab === 'settings'}

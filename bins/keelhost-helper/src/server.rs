@@ -17,18 +17,20 @@ use std::sync::{Arc, Mutex};
 
 use kh_protocol::{
     AppName, ErrorCode, FRAME_HEADER_LEN, HexBytes, OkDetail, Operation, ProtocolError, Request,
-    Response, RunTask, WriteFile, decode_len, decode_request, encode_frame,
+    Response, RunTask, VolumeKind, WriteFile, decode_len, decode_request, encode_frame,
 };
 
 use crate::caddy::{CaddyAdmin, CaddyError};
 use crate::config::Config;
 use crate::context;
+use crate::database::Storage;
 use crate::docker::{DockerApi, DockerError};
+use crate::dumps::Dumps;
 use crate::files::{FileError, VolumeFiles};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
 use crate::task::Running;
-use crate::volume::{VolumeError, Volumes};
+use crate::volume::{VolumeError, VolumeId, Volumes};
 
 #[derive(Debug)]
 pub struct Server {
@@ -42,6 +44,8 @@ pub struct Server {
     builds: Mutex<()>,
     /// Held while an operation on files in a volume runs.
     files: Mutex<()>,
+    /// Held while a database is dumped or a dump is read.
+    dumps: Mutex<()>,
     tasks: Running,
     connections: AtomicUsize,
 }
@@ -67,6 +71,7 @@ impl Server {
             ops: Mutex::new(()),
             builds: Mutex::new(()),
             files: Mutex::new(()),
+            dumps: Mutex::new(()),
             tasks: Running::default(),
             connections: AtomicUsize::new(0),
         }
@@ -219,6 +224,7 @@ impl Server {
             | Operation::VolumeMakeDir(_)
             | Operation::VolumeRename(_)
             | Operation::VolumeRemove(_) => Some(&self.files),
+            Operation::DatabaseDump(_) | Operation::DatabaseReadDump(_) => Some(&self.dumps),
             _ => Some(&self.ops),
         };
         // A poisoned lock only means an earlier request panicked; the
@@ -272,7 +278,10 @@ impl Server {
             }
             Operation::DockerRunApp(args) => {
                 invariants::check_run_app(args, ports).map_err(violation)?;
-                let source = self.volume_source(&args.app, args.volume.is_some())?;
+                let source = match args.volume {
+                    Some(_) => Some(self.volume_source(&args.app, VolumeKind::App)?),
+                    None => None,
+                };
                 let (container, container_id) = self
                     .docker
                     .run_app(args, source.as_deref())
@@ -316,7 +325,8 @@ impl Server {
                     &args.app,
                     args.deployment,
                     || -> Result<_, OpError> {
-                        self.volumes()?.bind_source(&args.app).map_err(volume_err)
+                        let id = VolumeId::new(&args.app, VolumeKind::App);
+                        self.volumes()?.bind_source(&id).map_err(volume_err)
                     },
                 )?;
                 Ok(OkDetail::ContainerStarted { was_running })
@@ -363,7 +373,7 @@ impl Server {
                 invariants::check_ensure_volume(args).map_err(violation)?;
                 let (created, size_bytes) = self
                     .volumes()?
-                    .ensure(&args.app, args.size_mib)
+                    .ensure(&VolumeId::new(&args.app, args.kind), args.size_mib)
                     .map_err(volume_err)?;
                 Ok(OkDetail::VolumeReady {
                     created,
@@ -432,20 +442,71 @@ impl Server {
                 files.remove(&args.path, args.recursive).map_err(file_err)?;
                 Ok(OkDetail::PathChanged)
             }
+            Operation::DatabaseRun(args) => {
+                invariants::check_run_database(args).map_err(violation)?;
+                let source = self.volume_source(&args.app, VolumeKind::Database)?;
+                let id = VolumeId::new(&args.app, VolumeKind::Database);
+                let storage = Storage {
+                    source: &source,
+                    size_mib: self.volumes()?.size(&id).map_err(volume_err)? >> 20,
+                };
+                let (container, container_id) = self
+                    .docker
+                    .run_database(args, storage)
+                    .map_err(docker_err)?;
+                Ok(OkDetail::AppStarted {
+                    container,
+                    container_id,
+                })
+            }
+            Operation::DatabaseStatus(args) => {
+                invariants::check_app(&args.app).map_err(violation)?;
+                let s = self.docker.database_status(&args.app).map_err(docker_err)?;
+                Ok(OkDetail::DatabaseStatus {
+                    state: s.state,
+                    ready: s.ready,
+                    oom_killed: s.oom_killed,
+                    lines: s.lines,
+                })
+            }
+            Operation::DatabaseRemove(args) => {
+                invariants::check_app(&args.app).map_err(violation)?;
+                let existed = self.docker.remove_database(&args.app).map_err(docker_err)?;
+                self.dumps()?.remove(&args.app).map_err(file_err)?;
+                Ok(OkDetail::AppRemoved { existed })
+            }
+            Operation::DatabaseDump(args) => {
+                invariants::check_app(&args.app).map_err(violation)?;
+                let size = self.dumps()?.write(&args.app, |out| {
+                    self.docker
+                        .dump_database(&args.app, out)
+                        .map_err(docker_err)
+                })?;
+                Ok(OkDetail::DatabaseDumped { size })
+            }
+            Operation::DatabaseReadDump(args) => {
+                invariants::check_read_dump(args).map_err(violation)?;
+                let (data, size, version) = self
+                    .dumps()?
+                    .read(&args.app, args.offset)
+                    .map_err(file_err)?;
+                Ok(OkDetail::FileChunk {
+                    data: HexBytes(data),
+                    size,
+                    version,
+                })
+            }
         }
     }
 
-    /// The host directory of the app's volume, if the request mounts it. It
-    /// is derived from the app name, and only exists while that app's own
-    /// image is mounted.
-    fn volume_source(&self, app: &AppName, wanted: bool) -> Result<Option<String>, OpError> {
-        if !wanted {
-            return Ok(None);
-        }
-        let path = self.volumes()?.bind_source(app).map_err(volume_err)?;
+    /// The host directory of one of the app's volumes. It is derived from
+    /// the app name, and only exists while that volume's own image is
+    /// mounted.
+    fn volume_source(&self, app: &AppName, kind: VolumeKind) -> Result<String, OpError> {
+        let id = VolumeId::new(app, kind);
+        let path = self.volumes()?.bind_source(&id).map_err(volume_err)?;
         path.into_os_string()
             .into_string()
-            .map(Some)
             .map_err(|_| (ErrorCode::Internal, "volume path is not UTF-8".into()))
     }
 
@@ -459,7 +520,10 @@ impl Server {
             // and one that is still being waited for is claimed already.
             self.sweep_tasks();
             let slot = self.tasks.claim(&name).map_err(docker_err)?;
-            let source = self.volume_source(&args.app, args.volume.is_some())?;
+            let source = match args.volume {
+                Some(_) => Some(self.volume_source(&args.app, VolumeKind::App)?),
+                None => None,
+            };
             self.docker
                 .start_task(&slot, args, source.as_deref())
                 .map_err(docker_err)?;
@@ -491,8 +555,14 @@ impl Server {
 
     /// The app's own files; fails unless its volume is mounted right now.
     fn files_of(&self, app: &AppName) -> Result<VolumeFiles, OpError> {
-        let data = self.volumes()?.bind_source(app).map_err(volume_err)?;
+        // Never the database's: its files are not the app's to edit.
+        let id = VolumeId::new(app, VolumeKind::App);
+        let data = self.volumes()?.bind_source(&id).map_err(volume_err)?;
         VolumeFiles::open(&data).map_err(file_err)
+    }
+
+    fn dumps(&self) -> Result<Dumps<'_>, OpError> {
+        Ok(Dumps::new(self.volumes()?.config()))
     }
 
     fn volumes(&self) -> Result<&Volumes, OpError> {
@@ -538,6 +608,12 @@ fn file_err(e: FileError) -> OpError {
         FileError::Io(_) => ErrorCode::Internal,
     };
     (code, e.to_string())
+}
+
+impl From<VolumeError> for OpError {
+    fn from(e: VolumeError) -> Self {
+        volume_err(e)
+    }
 }
 
 impl From<DockerError> for OpError {

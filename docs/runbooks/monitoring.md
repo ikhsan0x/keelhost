@@ -27,6 +27,8 @@ small on a 1 GB VPS. Charts average samples into about 120 points per range
 | `restart_loop` | 3 or more restarts within the last 10 minutes | fewer than 3 in the last 10 minutes |
 | `oom_killed` | Docker reports the container was killed for memory | Docker no longer reports it (after a restart) |
 
+`database_down` works like `app_down`, for an app's PostgreSQL database.
+
 `task_failed` does not come from the samples: it opens when a scheduled run
 fails (error code, time limit or out of memory) and resolves on the next
 success, or when the schedule is turned off or deleted. The app's Schedule

@@ -9,8 +9,10 @@ use std::ops::RangeInclusive;
 
 use kh_protocol::{
     AppName, ApplyRoute, BuildImage, EnsureVolume, EnvVar, ImageRef, Limits, ListDir, MountPath,
-    ReadLogs, RenamePath, RunApp, RunTask, Upstream, VolumePath, WriteFile,
+    ReadDump, ReadLogs, RenamePath, RunApp, RunDatabase, RunTask, Upstream, VolumePath, WriteFile,
 };
+
+use crate::docker::normalize_repo;
 
 /// App names that would be confusing or collide with Keelhost's own routes.
 pub const RESERVED_APP_NAMES: &[&str] = &["keelhost", "caddy", "helper", "panel", "admin"];
@@ -24,6 +26,9 @@ pub const CONTAINER_PREFIX: &str = "kh-app-";
 
 /// Prefix of every task container. It cannot begin an app container's name.
 pub const TASK_PREFIX: &str = "kh-task-";
+
+/// Prefix of every database container.
+pub const DATABASE_PREFIX: &str = "kh-db-";
 
 /// Prefix of every network the helper creates.
 pub const NETWORK_PREFIX: &str = "kh-net-";
@@ -252,6 +257,29 @@ pub fn check_run_task(req: &RunTask) -> Result<(), Violation> {
     )
 }
 
+/// Only the official image, and only with a digest: whatever runs here
+/// holds the app's data and its password.
+pub fn check_run_database(req: &RunDatabase) -> Result<(), Violation> {
+    check_app(&req.app)?;
+    if !req.image.is_pinned() {
+        return violation("image must be pinned by digest (pull it first)");
+    }
+    if normalize_repo(req.image.repository()) != "postgres" {
+        return violation("a database runs the official postgres image only");
+    }
+    if !RunDatabase::MEMORY_MIB.contains(&req.memory_mib) {
+        return violation(format!(
+            "database memory {} MiB is out of range",
+            req.memory_mib
+        ));
+    }
+    Ok(())
+}
+
+pub fn check_read_dump(req: &ReadDump) -> Result<(), Violation> {
+    check_app(&req.app)
+}
+
 /// What holds for every container the helper starts.
 fn check_container(
     app: &AppName,
@@ -320,6 +348,11 @@ pub fn task_name(app: &AppName, schedule: u64) -> String {
     format!("{TASK_PREFIX}{}-s{schedule}", app.as_str())
 }
 
+/// Container name of the app's database.
+pub fn database_name(app: &AppName) -> String {
+    format!("{DATABASE_PREFIX}{}", app.as_str())
+}
+
 /// The app's own bridge network.
 pub fn network_name(app: &AppName) -> String {
     format!("{NETWORK_PREFIX}{}", app.as_str())
@@ -371,6 +404,7 @@ mod tests {
     fn volume_sizes_and_mount_paths() {
         let ensure = |app: &str, size_mib| EnsureVolume {
             app: AppName::parse(app).unwrap(),
+            kind: Default::default(),
             size_mib,
         };
         assert!(check_ensure_volume(&ensure("blog", 1024)).is_ok());

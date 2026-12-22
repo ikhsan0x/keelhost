@@ -2,7 +2,8 @@
 //!
 //! A backup is the panel's own state: a consistent copy of `state.db`
 //! (apps, users, sealed secrets, the audit log), the master key that
-//! unseals those secrets, and a small manifest. They are staged in a
+//! unseals those secrets, a small manifest, and a dump of each app's
+//! database (ADR-0019). They are staged in a
 //! private directory, uploaded with `restic backup` to an S3-compatible
 //! bucket, and the staging directory is removed. restic encrypts
 //! everything with the repository password, which the admin chooses and
@@ -24,8 +25,8 @@ mod tests;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use kh_core::backup::{BackupTarget, Retention, Schedule};
@@ -36,6 +37,8 @@ use kh_store::backups::{BackupOutcome, BackupTrigger};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zeroize::Zeroizing;
+
+use crate::database::DumpAll;
 
 pub use proxy::PinnedProxy;
 pub use restic::{Restic, ResticConfig};
@@ -55,6 +58,8 @@ pub const SNAPSHOT_TAG: &str = "keelhost-panel";
 pub const MANIFEST_FILE: &str = "manifest.json";
 pub const STATE_FILE: &str = "state.db";
 pub const KEY_FILE: &str = "master-key";
+/// Directory with one `<app>.dump` per database.
+pub const DATABASES_DIR: &str = "databases";
 /// Alert key for failed backups.
 pub const ALERT_KEY: &str = "backup";
 
@@ -238,6 +243,7 @@ pub struct Backups {
     staging_root: PathBuf,
     clock: Clock,
     busy: AtomicBool,
+    databases: OnceLock<Arc<dyn DumpAll>>,
 }
 
 impl std::fmt::Debug for Backups {
@@ -311,7 +317,13 @@ impl Backups {
             staging_root,
             clock,
             busy: AtomicBool::new(false),
+            databases: OnceLock::new(),
         })
+    }
+
+    /// Has every backup also hold a dump of each app's database.
+    pub fn include_databases(&self, databases: Arc<dyn DumpAll>) {
+        let _ = self.databases.set(databases);
     }
 
     fn now(&self) -> i64 {
@@ -472,7 +484,8 @@ impl Backups {
     }
 
     async fn finish(&self, busy: Busy, repo: Repo, id: i64) {
-        let outcome = match self.backup_once(&repo).await {
+        let mut missing = Vec::new();
+        let outcome = match self.backup_once(&repo, &mut missing).await {
             Ok(s) => BackupOutcome::Succeeded {
                 snapshot_id: s.snapshot_id,
                 bytes_added: s.bytes_added,
@@ -481,7 +494,7 @@ impl Backups {
             Err(e) => BackupOutcome::Failed(e.to_string()),
         };
         let now = self.now();
-        if let Err(e) = self.record(id, &outcome, now) {
+        if let Err(e) = self.record(id, &outcome, &missing, now) {
             tracing::error!(error = %e, run = id, "could not record the backup result");
         }
         // Old snapshots go only after a new one is safely stored.
@@ -498,31 +511,49 @@ impl Backups {
         drop(busy);
     }
 
-    fn record(&self, id: i64, outcome: &BackupOutcome, now: i64) -> Result<(), BackupError> {
+    /// `missing` are the databases that could not be dumped. The rest is
+    /// safe, but the owner has to know.
+    fn record(
+        &self,
+        id: i64,
+        outcome: &BackupOutcome,
+        missing: &[String],
+        now: i64,
+    ) -> Result<(), BackupError> {
         self.store.finish_backup_run(id, outcome, now)?;
         match outcome {
             BackupOutcome::Succeeded { snapshot_id, .. } => {
+                let missing = missing.join("; ");
                 self.store
-                    .audit("system", "backup.succeeded", &snapshot_id[..8], "")?;
-                self.store
-                    .resolve_alert(ALERT_KEY, "a backup succeeded", now)?;
+                    .audit("system", "backup.succeeded", &snapshot_id[..8], &missing)?;
+                if missing.is_empty() {
+                    self.store
+                        .resolve_alert(ALERT_KEY, "a backup succeeded", now)?;
+                } else {
+                    self.alert(&format!("The last backup has no dump of {missing}"), now)?;
+                }
             }
             BackupOutcome::Failed(msg) => {
                 self.store.audit("system", "backup.failed", "", msg)?;
-                self.store.open_alert(
-                    ALERT_KEY,
-                    "backup_failed",
-                    "Backups",
-                    &format!("The last backup failed: {msg}"),
-                    now,
-                )?;
+                self.alert(&format!("The last backup failed: {msg}"), now)?;
             }
         }
         Ok(())
     }
 
+    fn alert(&self, message: &str, now: i64) -> Result<(), BackupError> {
+        self.store
+            .open_alert(ALERT_KEY, "backup_failed", "Backups", message, now)?;
+        Ok(())
+    }
+
     /// Stages the files, uploads them and returns restic's summary.
-    async fn backup_once(&self, repo: &Repo) -> Result<Summary, BackupError> {
+    /// Databases that could not be dumped are added to `missing`.
+    async fn backup_once(
+        &self,
+        repo: &Repo,
+        missing: &mut Vec<String>,
+    ) -> Result<Summary, BackupError> {
         private_dir(&self.staging_root)?;
         let dir = self.staging_root.join("panel");
         if dir.exists() {
@@ -548,6 +579,11 @@ impl Backups {
         let json =
             serde_json::to_vec_pretty(&manifest).map_err(|e| BackupError::Io(e.to_string()))?;
         private_file(&dir.join(MANIFEST_FILE), &json)?;
+        if let Some(databases) = self.databases.get() {
+            let dumps = dir.join(DATABASES_DIR);
+            private_dir(&dumps)?;
+            *missing = databases.dump_all(&dumps).await;
+        }
 
         let out = self
             .runner
