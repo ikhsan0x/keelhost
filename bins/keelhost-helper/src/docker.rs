@@ -16,6 +16,7 @@ use kh_protocol::{
 };
 use serde_json::{Value, json};
 
+use crate::container::{self, Spec};
 use crate::http1::{self, HttpError};
 use crate::invariants::{
     CONTAINER_PREFIX, MANAGED_LABEL, check_deployment, container_name, network_name,
@@ -30,7 +31,7 @@ pub const MAX_PULL_STREAM_BYTES: u64 = 32 * 1024 * 1024;
 /// Builds stream their output; cap how much of it the helper buffers.
 pub const MAX_BUILD_STREAM_BYTES: u64 = 16 * 1024 * 1024;
 
-const APP_LABEL: &str = "keelhost.app";
+pub(crate) const APP_LABEL: &str = "keelhost.app";
 const DEPLOYMENT_LABEL: &str = "keelhost.deployment";
 
 #[derive(Debug)]
@@ -140,7 +141,12 @@ impl DockerApi {
     }
 
     /// Request that must succeed; returns the parsed body (Null if empty).
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, DockerError> {
+    pub(crate) fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, DockerError> {
         let resp = self.raw(method, path, body, self.timeout, http1::MAX_RESPONSE_BYTES)?;
         if !resp.is_success() && resp.status != 304 {
             return Err(DockerError::Status {
@@ -227,11 +233,24 @@ impl DockerApi {
         volume_source: Option<&str>,
     ) -> Result<(String, String), DockerError> {
         let name = container_name(&req.app, req.deployment);
-        let body = container_config(req, volume_source);
+        let id = self.create_and_start(&name, &container_config(req, volume_source), |info| {
+            verify_container(info, req, volume_source)
+        })?;
+        Ok((name, id))
+    }
+
+    /// Creates a container, checks what Docker made of it and only then
+    /// starts it. Returns its id.
+    pub(crate) fn create_and_start(
+        &self,
+        name: &str,
+        config: &Value,
+        verify: impl FnOnce(&Value) -> Result<(), DockerError>,
+    ) -> Result<String, DockerError> {
         let resp = self.raw(
             "POST",
             &format!("/containers/create?name={name}"),
-            Some(&body),
+            Some(config),
             self.timeout,
             http1::MAX_RESPONSE_BYTES,
         )?;
@@ -257,20 +276,35 @@ impl DockerApi {
 
         let started = self
             .call("GET", &format!("/containers/{name}/json"), None)
-            .and_then(|info| verify_container(&info, req, volume_source))
+            .and_then(|info| verify(&info))
             .and_then(|()| self.call("POST", &format!("/containers/{name}/start"), None));
         if let Err(e) = started {
             // Never leave a half-made container behind.
-            let _ = self.raw(
-                "DELETE",
-                &format!("/containers/{name}?force=true"),
-                None,
-                self.timeout,
-                http1::MAX_RESPONSE_BYTES,
-            );
+            let _ = self.delete_container(name, true);
             return Err(e);
         }
-        Ok((name, id))
+        Ok(id)
+    }
+
+    /// Force-removes a container. `volumes` also drops the anonymous
+    /// volumes Docker made for it; an app's own volume is a bind mount and
+    /// never touched. Returns whether there was one.
+    pub(crate) fn delete_container(&self, name: &str, volumes: bool) -> Result<bool, DockerError> {
+        let resp = self.raw(
+            "DELETE",
+            &format!("/containers/{name}?force=true&v={volumes}"),
+            None,
+            self.timeout,
+            http1::MAX_RESPONSE_BYTES,
+        )?;
+        match resp.status {
+            204 | 200 => Ok(true),
+            404 => Ok(false),
+            status => Err(DockerError::Status {
+                status,
+                message: error_message(&resp.body),
+            }),
+        }
     }
 
     /// Force-removes one deployment's container. Volumes are never removed.
@@ -284,21 +318,7 @@ impl DockerApi {
             return Ok(false);
         };
         check_managed(info.get("Config").unwrap_or(&Value::Null), app, &name)?;
-        let resp = self.raw(
-            "DELETE",
-            &format!("/containers/{name}?force=true&v=false"),
-            None,
-            self.timeout,
-            http1::MAX_RESPONSE_BYTES,
-        )?;
-        match resp.status {
-            204 | 200 => Ok(true),
-            404 => Ok(false),
-            status => Err(DockerError::Status {
-                status,
-                message: error_message(&resp.body),
-            }),
-        }
+        self.delete_container(&name, false)
     }
 
     /// Returns (state, restart count, OOM-killed).
@@ -699,78 +719,33 @@ pub fn built_image_id(info: &Value, app: &AppName) -> Result<ImageDigest, Docker
     ImageDigest::parse(id).map_err(DockerError::BadJson)
 }
 
-/// What `Image` says in the create body. A local build is named by its
-/// image id: `repo@digest` only works for images that came from a registry.
-pub fn run_image(req: &RunApp) -> String {
-    match req.image.digest() {
-        Some(id) if req.image.is_built() => id.as_str().to_owned(),
-        _ => req.image.as_str().to_owned(),
+fn spec<'a>(req: &'a RunApp, volume_source: Option<&'a str>) -> Spec<'a> {
+    Spec {
+        app: &req.app,
+        image: &req.image,
+        limits: req.limits,
+        env: &req.env,
+        volume: volume_source.zip(req.volume.as_ref()),
     }
 }
 
-/// The one bind mount a container may have: the app's volume, when the
-/// request asks for it and the helper found its source.
-fn volume_bind<'a>(req: &'a RunApp, source: Option<&'a str>) -> Option<(&'a str, &'a str)> {
-    Some((source?, req.volume.as_ref()?.as_str()))
-}
-
-/// The container definition. Everything security-relevant is fixed here.
+/// The container definition. Everything security-relevant is fixed here
+/// and in [`Spec::config`].
 pub fn container_config(req: &RunApp, volume_source: Option<&str>) -> Value {
     let port_key = format!("{}/tcp", req.container_port);
-    let env: Vec<String> = req
-        .env
-        .iter()
-        .map(|e| format!("{}={}", e.name.as_str(), e.value.expose()))
-        .collect();
-    let memory = i64::from(req.limits.memory_mib) * 1024 * 1024;
-    let nano_cpus = i64::from(req.limits.cpu_millis) * 1_000_000;
-    let network = network_name(&req.app);
-    let mounts: Vec<Value> = volume_bind(req, volume_source)
-        .map(|(source, target)| {
-            json!({
-                "Type": "bind",
-                "Source": source,
-                "Target": target,
-                "ReadOnly": false,
-                "BindOptions": { "Propagation": "rprivate", "NonRecursive": true },
-            })
-        })
-        .into_iter()
-        .collect();
-    json!({
-        "Image": run_image(req),
-        "Env": env,
-        "ExposedPorts": { &port_key: {} },
-        "Labels": {
-            MANAGED_LABEL: "true",
-            APP_LABEL: req.app.as_str(),
-            DEPLOYMENT_LABEL: req.deployment.to_string(),
-        },
-        "HostConfig": {
-            "NetworkMode": &network,
-            "PortBindings": { &port_key: [{ "HostIp": "127.0.0.1", "HostPort": req.host_port.to_string() }] },
-            "PublishAllPorts": false,
-            "Privileged": false,
-            "CapDrop": ["ALL"],
-            "CapAdd": [],
-            "SecurityOpt": ["no-new-privileges:true"],
-            "ReadonlyRootfs": true,
-            "Tmpfs": { "/tmp": "rw,noexec,nosuid,nodev,size=64m" },
-            "Binds": [],
-            "Mounts": mounts,
-            "Memory": memory,
-            "MemorySwap": memory,
-            "NanoCpus": nano_cpus,
-            "PidsLimit": req.limits.pids,
-            "IpcMode": "private",
-            "Init": true,
-            "LogConfig": { "Type": "local", "Config": { "max-size": "10m", "max-file": "3" } },
-            "RestartPolicy": { "Name": "unless-stopped" },
-        },
-        "NetworkingConfig": {
-            "EndpointsConfig": { &network: { "Aliases": [format!("kh-app-{}", req.app.as_str())] } }
-        },
-    })
+    let mut config = spec(req, volume_source).config();
+    config["Labels"][DEPLOYMENT_LABEL] = json!(req.deployment.to_string());
+    config["ExposedPorts"] = json!({ &port_key: {} });
+    config["HostConfig"]["PortBindings"] = json!({
+        &port_key: [{ "HostIp": "127.0.0.1", "HostPort": req.host_port.to_string() }]
+    });
+    config["HostConfig"]["RestartPolicy"] = json!({ "Name": "unless-stopped" });
+    config["NetworkingConfig"] = json!({
+        "EndpointsConfig": {
+            (network_name(&req.app)): { "Aliases": [format!("kh-app-{}", req.app.as_str())] }
+        }
+    });
+    config
 }
 
 /// Reads the created container back and checks the settings that matter,
@@ -780,70 +755,9 @@ pub fn verify_container(
     req: &RunApp,
     volume_source: Option<&str>,
 ) -> Result<(), DockerError> {
+    spec(req, volume_source).verify(info)?;
     let fail = |m: &str| Err(DockerError::VerifyFailed(m.to_owned()));
-    let hc = info.get("HostConfig").unwrap_or(&Value::Null);
-    if hc.get("Privileged").and_then(Value::as_bool) != Some(false) {
-        return fail("container is privileged");
-    }
-    if hc.get("ReadonlyRootfs").and_then(Value::as_bool) != Some(true) {
-        return fail("root filesystem is writable");
-    }
-    let cap_drop: Vec<&str> = hc
-        .get("CapDrop")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if !cap_drop.iter().any(|c| c.eq_ignore_ascii_case("ALL")) {
-        return fail("capabilities were not dropped");
-    }
-    let cap_add_empty = match hc.get("CapAdd") {
-        None | Some(Value::Null) => true,
-        Some(Value::Array(a)) => a.is_empty(),
-        _ => false,
-    };
-    if !cap_add_empty {
-        return fail("capabilities were added");
-    }
-    let nnp = hc
-        .get("SecurityOpt")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .any(|o| o == "no-new-privileges:true" || o == "no-new-privileges");
-    if !nnp {
-        return fail("no-new-privileges is not set");
-    }
-    if hc.get("NetworkMode").and_then(Value::as_str) != Some(network_name(&req.app).as_str()) {
-        return fail("container is not on its app network");
-    }
-    for key in ["PidMode", "UTSMode", "UsernsMode"] {
-        if hc
-            .get(key)
-            .and_then(Value::as_str)
-            .is_some_and(|v| v == "host")
-        {
-            return fail("container shares a host namespace");
-        }
-    }
-    let binds_empty = match hc.get("Binds") {
-        None | Some(Value::Null) => true,
-        Some(Value::Array(a)) => a.is_empty(),
-        _ => false,
-    };
-    if !binds_empty {
-        return fail("container has bind mounts");
-    }
-    if !mounts_match(hc, info, volume_bind(req, volume_source)) {
-        return fail("container has mounts other than its own volume");
-    }
-    let bindings = hc
-        .get("PortBindings")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let bindings = container::port_bindings(info);
     if bindings.len() != 1 {
         return fail("unexpected port bindings");
     }
@@ -856,58 +770,7 @@ pub fn verify_container(
             }
         }
     }
-    let memory = hc.get("Memory").and_then(Value::as_i64).unwrap_or(0);
-    if memory <= 0 || hc.get("PidsLimit").and_then(Value::as_i64).unwrap_or(0) <= 0 {
-        return fail("resource limits are missing");
-    }
-    if let Some(id) = req.image.digest().filter(|_| req.image.is_built())
-        && info.get("Image").and_then(Value::as_str) != Some(id.as_str())
-    {
-        return fail("container does not run the built image");
-    }
     Ok(())
-}
-
-/// `HostConfig.Mounts` must be exactly the expected volume (or nothing),
-/// and among the mounts Docker reports, the only bind mount may be that
-/// volume. Image `VOLUME`s show up as `volume` mounts and are allowed.
-fn mounts_match(hc: &Value, info: &Value, want: Option<(&str, &str)>) -> bool {
-    let requested: Vec<&Value> = match hc.get("Mounts") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().collect(),
-        _ => return false,
-    };
-    let requested_ok = match (want, requested.as_slice()) {
-        (None, []) => true,
-        (Some((source, target)), [m]) => {
-            m.get("Type").and_then(Value::as_str) == Some("bind")
-                && m.get("Source").and_then(Value::as_str) == Some(source)
-                && m.get("Target").and_then(Value::as_str) == Some(target)
-                && m.get("ReadOnly").and_then(Value::as_bool) != Some(true)
-        }
-        _ => false,
-    };
-    if !requested_ok {
-        return false;
-    }
-    let actual = match info.get("Mounts") {
-        None | Some(Value::Null) => return true,
-        Some(Value::Array(a)) => a,
-        _ => return false,
-    };
-    let binds: Vec<&Value> = actual
-        .iter()
-        .filter(|m| m.get("Type").and_then(Value::as_str) != Some("volume"))
-        .collect();
-    match (want, binds.as_slice()) {
-        (None, []) => true,
-        (Some((source, target)), [m]) => {
-            m.get("Type").and_then(Value::as_str) == Some("bind")
-                && m.get("Source").and_then(Value::as_str) == Some(source)
-                && m.get("Destination").and_then(Value::as_str) == Some(target)
-        }
-        _ => false,
-    }
 }
 
 pub fn parse_status(info: &Value) -> (ContainerState, u32, bool) {
@@ -936,6 +799,7 @@ pub fn parse_status(info: &Value) -> (ContainerState, u32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::container::run_image;
     use kh_protocol::{EnvName, EnvValue, EnvVar, Limits, MountPath};
 
     const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -1208,10 +1072,10 @@ mod tests {
     #[test]
     fn built_images_run_by_id_and_are_verified() {
         let mut r = run();
-        assert_eq!(run_image(&r), format!("nginx@{DIGEST}"));
+        assert_eq!(run_image(&r.image), format!("nginx@{DIGEST}"));
         let id = ImageDigest::parse(DIGEST).unwrap();
         r.image = ImageRef::built(&r.app, &id);
-        assert_eq!(run_image(&r), DIGEST);
+        assert_eq!(run_image(&r.image), DIGEST);
         assert_eq!(container_config(&r, None)["Image"], DIGEST);
         let mut info = inspected();
         info["Image"] = json!(DIGEST);

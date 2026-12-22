@@ -1,6 +1,9 @@
 // State of the static demo (ADR-0014) and what its handlers share.
 import type { Schemas } from '#lib/panel.svelte.ts';
-import { finishedDeployment, hex, initialState, MIB, now, replaced, type DemoState } from '#lib/demo/data.ts';
+import {
+	finishedDeployment, hex, initialState, MIB, nextRun, now, replaced, taskRun,
+	type DemoSchedule, type DemoState
+} from '#lib/demo/data.ts';
 
 export type Context = {
 	params: Record<string, string>;
@@ -14,6 +17,8 @@ const QUEUED_SECS = 2;
 const DEPLOY_SECS = 8;
 const CONTROL_SECS = 4;
 const BACKUP_SECS = 5;
+const TASK_SECS = 4;
+const AUTO_CHECK_SECS = 300;
 
 export const state: DemoState = initialState();
 /** The app that starts out broken, so the demo shows a failing check. */
@@ -61,6 +66,7 @@ export function advance(): void {
 			if (isControl(job)) finishControl(job, t);
 		}
 	}
+	advanceSchedules(t);
 	const run = state.backups.runs[0];
 	if (run?.state === 'running' && t - run.started_at >= BACKUP_SECS) {
 		Object.assign(run, {
@@ -72,6 +78,27 @@ export function advance(): void {
 		});
 		state.backups.last_success_at = t;
 		record('backup.succeeded', 'backups', run.snapshot_id!.slice(0, 8), 'system');
+	}
+}
+
+export function startRun(s: DemoSchedule, trigger: string, t: number): void {
+	const id = Math.max(0, ...state.schedules.flatMap((x) => x.runs.map((r) => r.id))) + 1;
+	s.runs.unshift({ id, trigger, state: 'running', started_at: t, lines: [], truncated: false });
+}
+
+function advanceSchedules(t: number): void {
+	for (const s of state.schedules) {
+		const last = s.runs[0];
+		if (last?.state === 'running' && t - last.started_at >= TASK_SECS) {
+			s.runs[0] = taskRun(last.id, s.command, last.trigger, last.started_at, TASK_SECS);
+		}
+		const app = findApp(s.app);
+		if (!app || !s.next_run_at || s.next_run_at > t) continue;
+		s.next_run_at = nextRun(s.cron, t);
+		if (live(app) && !app.stopped && s.runs[0]?.state !== 'running') startRun(s, 'schedule', t);
+	}
+	for (const { auto_deploy: auto } of state.apps) {
+		if (auto?.enabled && t - (auto.checked_at ?? 0) >= AUTO_CHECK_SECS) auto.checked_at = t;
 	}
 }
 

@@ -1,0 +1,145 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::Mutex;
+
+use kh_store::apps::{AppLimits, NewApp};
+
+use super::*;
+use crate::source::{FetchError, FetchRequest, Fetched};
+
+/// Answers with the commit it holds, or fails without one.
+struct Branch(Mutex<Option<&'static str>>);
+
+impl Fetcher for Arc<Branch> {
+    async fn fetch(&self, _: FetchRequest) -> Result<Fetched, FetchError> {
+        unreachable!("only the deploy itself clones")
+    }
+
+    async fn latest_commit(&self, url: &GitUrl, branch: &str) -> Result<String, FetchError> {
+        assert_eq!(
+            (url.as_str(), branch),
+            ("https://git.example.com/blog", "main")
+        );
+        let commit = *self.0.lock().unwrap();
+        commit
+            .map(str::to_owned)
+            .ok_or_else(|| FetchError::Git("unreachable".into()))
+    }
+}
+
+struct Setup {
+    auto: AutoDeploy<Arc<Branch>>,
+    store: Arc<Store>,
+    branch: Arc<Branch>,
+}
+
+const GIT: &str = r#"{"kind":"static_site","url":"https://git.example.com/blog","branch":"main"}"#;
+const IMAGE: &str = r#"{"kind":"oci_image","reference":"nginx:1.27"}"#;
+
+fn setup(source_json: &str) -> Setup {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let app = NewApp {
+        slug: "blog",
+        source_json,
+        internal_port: 8080,
+        limits: AppLimits::default(),
+        domains: &[],
+        volume: None,
+    };
+    store.create_app(&app, 1).unwrap();
+    store.set_auto_deploy("blog", true).unwrap();
+    let branch = Arc::new(Branch(Mutex::new(Some("aaa"))));
+    let auto = AutoDeploy {
+        store: store.clone(),
+        fetcher: branch.clone(),
+        jobs: Arc::new(Notify::new()),
+        clock: Arc::new(|| 100),
+    };
+    Setup {
+        auto,
+        store,
+        branch,
+    }
+}
+
+impl Setup {
+    async fn check(&self) -> Checked {
+        self.auto.check("blog").await.unwrap()
+    }
+
+    /// Plays the worker: ends the queued job, as a deploy of `commit`.
+    fn work(&self, commit: &str, ok: bool) -> i64 {
+        let job = self.store.claim_job(100).unwrap().expect("a queued job");
+        let id = self.store.create_deployment("blog", 100).unwrap();
+        self.store.start_build(id, commit).unwrap();
+        if !ok {
+            self.store.fail_deployment(id, "broken", 100).unwrap();
+        }
+        let state = if ok { "succeeded" } else { "failed" };
+        self.store.finish_job(job.id, state, None, 100).unwrap();
+        id
+    }
+}
+
+#[tokio::test]
+async fn each_commit_is_deployed_once_even_if_it_fails() {
+    let s = setup(GIT);
+    assert_eq!(s.check().await, Checked::Queued);
+    assert_eq!(s.check().await, Checked::Skipped, "the deploy still waits");
+    s.work("aaa", false);
+    assert_eq!(s.check().await, Checked::Unchanged);
+    *s.branch.0.lock().unwrap() = Some("bbb");
+    assert_eq!(s.check().await, Checked::Queued);
+    let events = s.store.audit_page(None, None, 10).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.action == "app.auto_deploy" && e.detail == "bbb" && e.actor == "system")
+    );
+}
+
+#[tokio::test]
+async fn a_rollback_is_not_undone() {
+    let s = setup(GIT);
+    s.check().await;
+    let first = s.work("aaa", true);
+    // The owner deploys the next commit by hand and goes back at once.
+    *s.branch.0.lock().unwrap() = Some("bbb");
+    let second = s.store.create_deployment("blog", 1).unwrap();
+    s.store.start_build(second, "bbb").unwrap();
+    s.store.create_rollback("blog", first, 1).unwrap();
+    assert_eq!(s.check().await, Checked::Unchanged);
+    assert_eq!(s.check().await, Checked::Unchanged);
+    // A branch that was moved back is a change like any other.
+    *s.branch.0.lock().unwrap() = Some("aaa");
+    assert_eq!(s.check().await, Checked::Queued);
+}
+
+#[tokio::test]
+async fn stopped_images_and_switched_off_apps_are_left_alone() {
+    let s = setup(IMAGE);
+    assert_eq!(s.check().await, Checked::Skipped);
+    let s = setup(GIT);
+    s.store.set_app_stopped("blog", true, 1).unwrap();
+    assert_eq!(s.check().await, Checked::Skipped);
+    // Started again, it catches up.
+    s.store.set_app_stopped("blog", false, 1).unwrap();
+    assert_eq!(s.check().await, Checked::Queued);
+    let s = setup(GIT);
+    s.store.set_auto_deploy("blog", false).unwrap();
+    assert_eq!(s.check().await, Checked::Skipped);
+    assert!(s.store.recent_jobs(None, 5).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_look_is_reported_and_tried_again() {
+    let s = setup(GIT);
+    *s.branch.0.lock().unwrap() = None;
+    assert_eq!(s.check().await, Checked::Failed);
+    let row = s.store.auto_deploy("blog").unwrap();
+    assert_eq!(row.error.as_deref(), Some("git failed: unreachable"));
+    assert_eq!(row.seen_commit, None);
+    *s.branch.0.lock().unwrap() = Some("aaa");
+    assert_eq!(s.check().await, Checked::Queued);
+    assert_eq!(s.store.auto_deploy("blog").unwrap().error, None);
+}

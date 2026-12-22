@@ -6,6 +6,10 @@ import {
 	type App, type Context, type Handler
 } from '#lib/demo/state.ts';
 
+/** Off for a new app; an image has nothing to follow. */
+const autoDeploy = (source: Schemas['SourceBody']): App['auto_deploy'] =>
+	source.kind === 'oci_image' ? null : { enabled: false, checked_at: null, error: null };
+
 function createApp({ body }: Context): Response {
 	const b = body as Schemas['CreateApp'];
 	if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(b.slug)) {
@@ -20,6 +24,7 @@ function createApp({ body }: Context): Response {
 		limits: b.limits ?? { cpu_millis: 1000, memory_mib: 512, pids: 256 },
 		volume: b.volume ?? null,
 		stopped: false,
+		auto_deploy: autoDeploy(b.source),
 		env: [],
 		deployments: []
 	};
@@ -39,6 +44,7 @@ function removeApp(app: App): Response {
 	}
 	state.apps = state.apps.filter((a) => a !== app);
 	state.alerts = state.alerts.filter((a) => a.subject !== app.slug);
+	state.schedules = state.schedules.filter((s) => s.app !== app.slug);
 	return ok(job, 202);
 }
 
@@ -98,6 +104,7 @@ function update(app: App, { body }: Context): Response {
 	app.source = b.source;
 	app.internal_port = b.source.kind === 'static_site' ? 8080 : (b.internal_port ?? app.internal_port);
 	app.limits = b.limits;
+	app.auto_deploy = b.source.kind === 'oci_image' ? null : (app.auto_deploy ?? autoDeploy(b.source));
 	record('app.update', app.slug);
 	return ok(view(app));
 }

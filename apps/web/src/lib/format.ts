@@ -31,6 +31,9 @@ export type Range = (typeof RANGES)[number];
 /** A version that was live and then replaced is stored as rolled_back. */
 export const deploymentState = (state: string) => (state === 'rolled_back' ? 'replaced' : state);
 
+/** How a task run or its schedule stands. */
+export const runState = (state: string) => state.charAt(0).toUpperCase() + state.slice(1);
+
 export function duration(d: { created_at: number; finished_at?: number | null }): string {
 	return d.finished_at == null ? '–' : `${d.finished_at - d.created_at}s`;
 }
