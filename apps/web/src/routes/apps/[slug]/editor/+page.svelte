@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
@@ -10,9 +11,11 @@
 	const name = $derived(path.slice(path.lastIndexOf('/') + 1));
 	const folder = $derived(path.slice(0, Math.max(0, path.lastIndexOf('/'))));
 	const back = $derived(resolve('/apps/[slug]', { slug }) + folderLink(folder));
+	let initialFolder = $state('');
 	let file = $state<Schemas['TextFile'] & { name: string }>();
 	let error = $state('');
-	$effect(() => {
+	onMount(() => {
+		initialFolder = folder;
 		file = undefined;
 		error = '';
 		if (!name) {
@@ -36,7 +39,7 @@
 <svelte:head><title>{name} · {slug} · Keelhost</title></svelte:head>
 {#if file}
 	{#key file}
-		<FileEditor full {file} {slug} {folder} onclose={() => goto(back)} />
+		<FileEditor full {file} {slug} folder={initialFolder} onclose={() => goto(back)} />
 	{/key}
 {:else}
 	<section class="card m-6">
