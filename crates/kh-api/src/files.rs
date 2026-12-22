@@ -214,11 +214,18 @@ async fn chunk(
     path: &VolumePath,
     offset: u64,
 ) -> ApiResult<Chunk> {
-    let op = FileOp::Read(ReadFile {
+    ask(access, read_op(app, path, offset)).await
+}
+
+fn read_op(app: &AppName, path: &VolumePath, offset: u64) -> FileOp {
+    FileOp::Read(ReadFile {
         app: app.clone(),
         path: path.clone(),
         offset,
-    });
+    })
+}
+
+async fn ask(access: &dyn FileAccess, op: FileOp) -> ApiResult<Chunk> {
     match run(access, op).await? {
         OkDetail::FileChunk {
             data,
@@ -233,24 +240,22 @@ async fn chunk(
     }
 }
 
-/// The file after `first`, piece by piece. Fails if the app changes the
-/// file meanwhile, so nobody gets a mix of two versions.
+/// The file after `first`, piece by piece. Fails if it changes meanwhile,
+/// so nobody gets a mix of two versions.
 fn rest(
     access: Arc<dyn FileAccess>,
-    app: AppName,
-    path: VolumePath,
+    op: impl Fn(u64) -> FileOp + Clone + Send + 'static,
     first: &Chunk,
 ) -> impl futures_util::Stream<Item = ApiResult<Bytes>> + Send + 'static {
     let (size, version) = (first.size, first.version.clone());
-    let start = first.data.len() as u64;
-    stream::try_unfold(start, move |offset| {
-        let (access, app, path) = (access.clone(), app.clone(), path.clone());
-        let version = version.clone();
+    stream::try_unfold(first.data.len() as u64, move |offset| {
+        let (access, version) = (access.clone(), version.clone());
+        let op = op(offset);
         async move {
             if offset >= size {
                 return Ok(None);
             }
-            let next = chunk(&*access, &app, &path, offset).await?;
+            let next = ask(&*access, op).await?;
             if next.version != version || next.data.is_empty() {
                 return Err(ApiError::Conflict(
                     "the file changed while it was read; try again".into(),
@@ -260,6 +265,32 @@ fn rest(
             Ok(Some((Bytes::from(next.data), end)))
         }
     })
+}
+
+/// Answers with a file as a download. `op` asks for the piece at an
+/// offset; `begun` runs once the first piece is there.
+pub(crate) async fn download(
+    access: Arc<dyn FileAccess>,
+    name: &str,
+    op: impl Fn(u64) -> FileOp + Clone + Send + Sync + 'static,
+    begun: impl FnOnce() -> ApiResult<()>,
+) -> ApiResult<Response> {
+    let first = ask(&*access, op(0)).await?;
+    begun()?;
+    // Files come from the app: always saved, never shown by the browser.
+    let headers: [(HeaderName, HeaderValue); 4] = [
+        (
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        ),
+        (CONTENT_DISPOSITION, attachment(name)),
+        (CONTENT_LENGTH, HeaderValue::from(first.size)),
+        (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+    ];
+    let more = rest(access, op, &first);
+    let start = stream::iter([Ok(Bytes::from(first.data))]);
+    let body = Body::from_stream(start.chain(more));
+    Ok((HeaderMap::from_iter(headers), body).into_response())
 }
 
 #[utoipa::path(get, path = "/api/apps/{slug}/files", tag = "files",
@@ -339,28 +370,18 @@ pub(crate) async fn download_file(
 ) -> ApiResult<Response> {
     let t = target(&state, &raw)?;
     let file = file_path(&q.path)?;
-    let first = chunk(&*t.files.access, &t.app, &file, 0).await?;
-    state.audit(
-        &auth.username,
-        "app.file.read",
-        t.app.as_str(),
-        file.as_str(),
-    )?;
-    let name = file.split_last().map_or("", |(_, name)| name);
-    // Files come from the app: always saved, never shown by the browser.
-    let headers: [(HeaderName, HeaderValue); 4] = [
-        (
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/octet-stream"),
-        ),
-        (CONTENT_DISPOSITION, attachment(name)),
-        (CONTENT_LENGTH, HeaderValue::from(first.size)),
-        (CACHE_CONTROL, HeaderValue::from_static("no-store")),
-    ];
-    let more = rest(t.files.access.clone(), t.app, file, &first);
-    let start = stream::iter([Ok(Bytes::from(first.data))]);
-    let body = Body::from_stream(start.chain(more));
-    Ok((HeaderMap::from_iter(headers), body).into_response())
+    let name = file.split_last().map_or("", |(_, name)| name).to_owned();
+    let (app, wanted) = (t.app.clone(), file.clone());
+    let op = move |offset| read_op(&app, &wanted, offset);
+    download(t.files.access.clone(), &name, op, || {
+        state.audit(
+            &auth.username,
+            "app.file.read",
+            t.app.as_str(),
+            file.as_str(),
+        )
+    })
+    .await
 }
 
 /// Sends the spooled upload to the helper.
@@ -452,7 +473,9 @@ pub(crate) async fn read_text(
         ));
     }
     let version = String::from(first.version.clone());
-    let more = rest(t.files.access.clone(), t.app.clone(), file.clone(), &first);
+    let (app, wanted) = (t.app.clone(), file.clone());
+    let op = move |offset| read_op(&app, &wanted, offset);
+    let more = rest(t.files.access.clone(), op, &first);
     let mut more = std::pin::pin!(more);
     let mut bytes = first.data;
     while let Some(part) = more.next().await {

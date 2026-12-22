@@ -6,6 +6,7 @@ mod app_edit;
 mod apps;
 mod auth;
 mod backups;
+mod databases;
 mod error;
 mod files;
 mod jobs;
@@ -56,6 +57,7 @@ async fn healthz() -> Json<Health> {
         (name = "auth", description = "Setup, login and step-up"),
         (name = "apps", description = "Apps, deploys and environment"),
         (name = "files", description = "Files in an app's volume"),
+        (name = "databases", description = "The PostgreSQL database of an app"),
         (name = "schedules", description = "Commands an app runs on a schedule"),
         (name = "jobs", description = "Background jobs"),
         (name = "settings", description = "Server settings and integrations"),
@@ -89,6 +91,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(runtime::stop_app))
         .routes(routes!(runtime::start_app))
         .routes(routes!(runtime::restart_app))
+        .routes(routes!(databases::put_database, databases::delete_database))
+        .routes(routes!(databases::make_dump, databases::download_dump))
         .routes(routes!(schedules::put_auto_deploy))
         .routes(routes!(
             schedules::list_schedules,

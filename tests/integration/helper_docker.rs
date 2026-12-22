@@ -14,8 +14,11 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use keelhost_helper::volume::{VolumeConfig, VolumeOwner};
 use keelhost_tests::{FAKE_DIGEST, Harness, current_uid};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, BuildImage, BuildLimits, ContainerState, ContextPath, EnvName,
@@ -25,6 +28,8 @@ use kh_protocol::{
 };
 use serde_json::json;
 
+#[path = "helper_docker/database.rs"]
+mod database;
 #[path = "helper_docker/tasks.rs"]
 mod tasks;
 
@@ -764,13 +769,10 @@ fn file_manager_shares_the_volume(h: &Harness, app: &AppName, data: &std::path::
 
 /// Mounts volume images the way `keelhost-volumes.service` does, until told
 /// to stop.
-fn mount_unit(
-    config: keelhost_helper::volume::VolumeConfig,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> std::thread::JoinHandle<()> {
+fn mount_unit(config: VolumeConfig, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let sync = keelhost_helper::volume::sync_path(&config.dir);
-        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) {
             if sync.exists() {
                 let failed = keelhost_helper::volume::mount_all(
                     &config,
@@ -795,64 +797,102 @@ fn wait_for(path: &std::path::Path, wait: Duration) -> bool {
     false
 }
 
+/// A helper with real volumes. Needs root, loop devices and mkfs.ext4.
+struct VolumeHost {
+    h: Harness,
+    volumes: VolumeConfig,
+    stop: Arc<AtomicBool>,
+    unit: std::cell::Cell<Option<std::thread::JoinHandle<()>>>,
+    _root: tempfile::TempDir,
+    /// One at a time: a helper removes tasks it does not know, and would
+    /// take those of another helper on the same daemon.
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+impl VolumeHost {
+    fn start() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let socket = std::env::var("KEELHOST_TEST_DOCKER").expect("KEELHOST_TEST_DOCKER");
+        assert_eq!(
+            std::env::var("KEELHOST_TEST_VOLUMES").as_deref(),
+            Ok("1"),
+            "set KEELHOST_TEST_VOLUMES=1: this test loop-mounts as root"
+        );
+        assert_eq!(current_uid(), 0, "loop mounts need root");
+
+        let root = tempfile::tempdir().unwrap();
+        // Like /var/lib: a remapped container root may walk through, not list.
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o711)).unwrap();
+        let dir = root.path().join("volumes");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
+        let mut volumes = VolumeConfig::new(dir.clone());
+        // With KEELHOST_TEST_USERNS=1 the daemon runs with `userns-remap:
+        // default` and `data/` belongs to dockremap's range, as in production;
+        // without it container root is uid 0.
+        if std::env::var("KEELHOST_TEST_USERNS").as_deref() != Ok("1") {
+            volumes.owner = VolumeOwner::Fixed { uid: 0, gid: 0 };
+        }
+        volumes.min_free_bytes = 0;
+        volumes.mount_timeout = Duration::from_secs(20);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let unit = mount_unit(volumes.clone(), stop.clone());
+        let h = Harness::start_with(Some(vec![current_uid()]), vec![], |c| {
+            c.docker_socket = socket.into();
+            c.io_timeout = Duration::from_secs(60);
+            c.volumes = Some(volumes.clone());
+        });
+        VolumeHost {
+            h,
+            volumes,
+            stop,
+            unit: std::cell::Cell::new(Some(unit)),
+            _root: root,
+            _turn: turn,
+        }
+    }
+
+    /// Stops mounting, so that volumes can be unmounted.
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(unit) = self.unit.take() {
+            unit.join().unwrap();
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs root, loop devices, mkfs.ext4, gcc and a Docker daemon; \
             set KEELHOST_TEST_DOCKER and KEELHOST_TEST_VOLUMES=1 and pass --ignored"]
 fn volume_is_mounted_bound_and_capped_against_real_docker() {
     use std::os::unix::fs::PermissionsExt;
 
-    use keelhost_helper::volume::{VolumeConfig, VolumeOwner};
-    use kh_protocol::{EnsureVolume, MountPath};
+    use kh_protocol::{EnsureVolume, MountPath, VolumeKind};
 
-    let socket = std::env::var("KEELHOST_TEST_DOCKER").expect("KEELHOST_TEST_DOCKER");
-    assert_eq!(
-        std::env::var("KEELHOST_TEST_VOLUMES").as_deref(),
-        Ok("1"),
-        "set KEELHOST_TEST_VOLUMES=1: this test loop-mounts as root"
-    );
-    assert_eq!(current_uid(), 0, "loop mounts need root");
-
-    let root = tempfile::tempdir().unwrap();
-    // Like /var/lib: a remapped container root may walk through, not list.
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o711)).unwrap();
-    let dir = root.path().join("volumes");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
-    let mut volumes = VolumeConfig::new(dir.clone());
-    // With KEELHOST_TEST_USERNS=1 the daemon runs with `userns-remap:
-    // default` and `data/` belongs to dockremap's range, as in production;
-    // without it container root is uid 0.
-    if std::env::var("KEELHOST_TEST_USERNS").as_deref() != Ok("1") {
-        volumes.owner = VolumeOwner::Fixed { uid: 0, gid: 0 };
-    }
-    volumes.min_free_bytes = 0;
-    volumes.mount_timeout = Duration::from_secs(20);
-
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let unit = mount_unit(volumes.clone(), stop.clone());
-    let h = Harness::start_with(Some(vec![current_uid()]), vec![], |c| {
-        c.docker_socket = socket.into();
-        c.io_timeout = Duration::from_secs(60);
-        c.volumes = Some(volumes.clone());
-    });
+    let env = VolumeHost::start();
+    let (h, volumes, dir) = (&env.h, &env.volumes, &env.volumes.dir);
     let app = format!("v{}", std::process::id());
     let name = AppName::parse(&app).unwrap();
     let ensure = || {
         Operation::VolumeEnsure(EnsureVolume {
             app: name.clone(),
+            kind: VolumeKind::App,
             size_mib: 64,
         })
     };
 
     assert_eq!(
-        ok(&h, ensure()),
+        ok(h, ensure()),
         OkDetail::VolumeReady {
             created: true,
             size_bytes: 64 * 1024 * 1024
         }
     );
     assert_eq!(
-        ok(&h, ensure()),
+        ok(h, ensure()),
         OkDetail::VolumeReady {
             created: false,
             size_bytes: 64 * 1024 * 1024
@@ -880,7 +920,7 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
     assert_eq!(meta.permissions().mode() & 0o7777, 0o1777);
 
     ok(
-        &h,
+        h,
         Operation::DockerEnsureNetwork(AppRef { app: name.clone() }),
     );
     let src = tempfile::tempdir().unwrap();
@@ -906,35 +946,34 @@ fn volume_is_mounted_bound_and_capped_against_real_docker() {
             ("probe", &std::fs::read(&bin).unwrap(), 0o755),
         ]),
     );
-    let OkDetail::ImageBuilt { image, .. } = ok(&h, build(&name, 1)) else {
+    let OkDetail::ImageBuilt { image, .. } = ok(h, build(&name, 1)) else {
         panic!("expected ImageBuilt");
     };
     let mut run = run_app(&app, image, 8080, 29873);
     run.volume = Some(MountPath::parse("/data").unwrap());
-    ok(&h, Operation::DockerRunApp(run.clone()));
+    ok(h, Operation::DockerRunApp(run.clone()));
 
     let data = mount.join("data");
     let finished = wait_for(&data.join("done"), Duration::from_secs(60));
     let read = |f: &str| std::fs::read_to_string(data.join(f)).unwrap_or_default();
     let (fill, hello, exec) = (read("fill.result"), read("hello"), read("exec.result"));
-    let listed = ok(&h, Operation::VolumeList);
+    let listed = ok(h, Operation::VolumeList);
 
-    file_manager_shares_the_volume(&h, &name, &data);
-    tasks::tasks_run_beside_the_app(&h, &run, &data);
+    file_manager_shares_the_volume(h, &name, &data);
+    tasks::tasks_run_beside_the_app(h, &run, &data);
 
     let target = AppDeployment {
         app: name.clone(),
         deployment: 1,
     };
     // A start accepts the app's own volume, and the app runs on it again.
-    ok(&h, Operation::DockerStopApp(target.clone()));
+    ok(h, Operation::DockerStopApp(target.clone()));
     std::fs::remove_file(data.join("done")).unwrap();
     let started = h.call(&Request::new(1, Operation::DockerStartApp(target.clone())));
     let ran_again = wait_for(&data.join("done"), Duration::from_secs(60));
 
-    ok(&h, Operation::DockerRemoveAppContainer(target));
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    unit.join().unwrap();
+    ok(h, Operation::DockerRemoveAppContainer(target));
+    env.stop();
     let umount = std::process::Command::new("umount")
         .arg(&mount)
         .status()

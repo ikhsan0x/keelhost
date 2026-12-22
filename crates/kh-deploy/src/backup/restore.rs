@@ -17,8 +17,8 @@ use kh_secrets::MasterKey;
 use kh_store::Store;
 
 use super::{
-    BACKUP_SCOPE, BackupError, KEY_FILE, MANIFEST_FILE, Manifest, PASSWORD_NAME, Repo,
-    ResticCommand, ResticRunner, STATE_FILE, Snapshot, is_snapshot_id, parse_snapshots,
+    BACKUP_SCOPE, BackupError, DATABASES_DIR, KEY_FILE, MANIFEST_FILE, Manifest, PASSWORD_NAME,
+    Repo, ResticCommand, ResticRunner, STATE_FILE, Snapshot, is_snapshot_id, parse_snapshots,
 };
 
 fn io(e: std::io::Error) -> BackupError {
@@ -199,6 +199,8 @@ pub fn verify(dir: &Path) -> Result<Verified, BackupError> {
 pub struct Installed {
     /// Where the replaced files went (`state.db.before-restore-<time>`).
     pub moved_aside: Vec<PathBuf>,
+    /// Where the database dumps of the snapshot are now, if it had any.
+    pub dumps: Option<PathBuf>,
 }
 
 /// Replaces `state_dir/state.db` with the verified copy. The current
@@ -230,5 +232,33 @@ pub fn install(verified: &Verified, state_dir: &Path, now: i64) -> Result<Instal
     }
     std::os::unix::fs::chown(&temp, Some(owner.uid()), Some(owner.gid())).map_err(io)?;
     std::fs::rename(&temp, state_dir.join(STATE_FILE)).map_err(io)?;
-    Ok(Installed { moved_aside })
+    let dumps = keep_dumps(
+        &verified.dir,
+        &state_dir.join(format!("restored-databases-{now}")),
+    )?;
+    Ok(Installed { moved_aside, dumps })
+}
+
+/// Copies the snapshot's database dumps to `dest`, which only root can
+/// enter. Loading them is left to the owner: the databases they belong to
+/// do not exist on this server yet.
+fn keep_dumps(dir: &Path, dest: &Path) -> Result<Option<PathBuf>, BackupError> {
+    let entries = match std::fs::read_dir(dir.join(DATABASES_DIR)) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(e)),
+    };
+    let mut any = false;
+    for entry in entries {
+        let entry = entry.map_err(io)?;
+        if !entry.file_type().map_err(io)?.is_file() {
+            continue;
+        }
+        if !any {
+            super::private_dir(dest)?;
+            any = true;
+        }
+        std::fs::copy(entry.path(), dest.join(entry.file_name())).map_err(io)?;
+    }
+    Ok(any.then(|| dest.to_path_buf()))
 }

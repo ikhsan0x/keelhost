@@ -9,9 +9,10 @@
 //! anyone else; checked before every use):
 //!
 //! ```text
-//! images/<app>.img      the filesystem image (0600)
+//! images/<app>.img      the filesystem image (0600); <app>.db.img for its database
 //! mnt/<app>/            its mount point
 //! mnt/<app>/data/       what the container sees, owned by the container's root
+//! dumps/<app>.dump      the newest dump of its database (see `dumps`)
 //! .sync                 written to ask `keelhost-volumes.service` to mount
 //! ```
 //!
@@ -35,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use kh_protocol::{AppName, VolumeInfo};
+use kh_protocol::{AppName, VolumeInfo, VolumeKind};
 use rustix::fs::{FallocateFlags, OFlags};
 
 use crate::invariants;
@@ -161,7 +162,48 @@ fn io(what: &str, e: impl std::fmt::Display) -> VolumeError {
     VolumeError::Io(format!("{what}: {e}"))
 }
 
-/// Paths of one app's volume. Derived here, never taken from a request.
+/// Names one volume: an app's own, or that of its database.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VolumeId {
+    pub app: AppName,
+    pub kind: VolumeKind,
+}
+
+/// Ends the name of a database's volume. App names have no dot, so it
+/// never looks like the volume of another app.
+const DATABASE_SUFFIX: &str = ".db";
+
+impl VolumeId {
+    pub fn new(app: &AppName, kind: VolumeKind) -> Self {
+        Self {
+            app: app.clone(),
+            kind,
+        }
+    }
+
+    /// What its files and directories are called.
+    pub fn name(&self) -> String {
+        let suffix = match self.kind {
+            VolumeKind::App => "",
+            VolumeKind::Database => DATABASE_SUFFIX,
+        };
+        format!("{}{suffix}", self.app.as_str())
+    }
+
+    /// Reads an image's file name back; `None` for anything else.
+    fn from_image(file: &str) -> Option<Self> {
+        let name = file.strip_suffix(".img")?;
+        let (app, kind) = match name.strip_suffix(DATABASE_SUFFIX) {
+            Some(app) => (app, VolumeKind::Database),
+            None => (name, VolumeKind::App),
+        };
+        let app = AppName::parse(app).ok()?;
+        invariants::check_app(&app).ok()?;
+        Some(Self { app, kind })
+    }
+}
+
+/// Paths of one volume. Derived here, never taken from a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VolumePaths {
     pub image: PathBuf,
@@ -169,10 +211,10 @@ pub struct VolumePaths {
     pub data: PathBuf,
 }
 
-pub fn paths(dir: &Path, app: &AppName) -> VolumePaths {
-    let mount = dir.join("mnt").join(app.as_str());
+pub fn paths(dir: &Path, id: &VolumeId) -> VolumePaths {
+    let mount = dir.join("mnt").join(id.name());
     VolumePaths {
-        image: dir.join("images").join(format!("{}.img", app.as_str())),
+        image: dir.join("images").join(format!("{}.img", id.name())),
         data: mount.join("data"),
         mount,
     }
@@ -229,13 +271,21 @@ fn create_dir_with_mode(path: &Path, mode: u32) -> std::io::Result<()> {
 }
 
 /// Creates `path` with `mode` if missing, then checks it like [`check_dir`].
-fn ensure_dir(path: &Path, mode: u32, owner: u32) -> Result<(), VolumeError> {
+pub(crate) fn ensure_dir(path: &Path, mode: u32, owner: u32) -> Result<(), VolumeError> {
     match create_dir_with_mode(path, mode) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io(&format!("creating {}", path.display()), e)),
     }
     check_dir(path, owner)
+}
+
+/// Free bytes on the disk of `dir`, and how many of them must stay free.
+pub(crate) fn free_and_reserve(dir: &Path, min_free: u64) -> Result<(u64, u64), VolumeError> {
+    let stat = rustix::fs::statvfs(dir).map_err(|e| io("statvfs", e))?;
+    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    let free = stat.f_bavail.saturating_mul(stat.f_frsize);
+    Ok((free, min_free.max(total / 20)))
 }
 
 /// Checks the volume directory and creates `images/` and `mnt/` in it.
@@ -340,8 +390,8 @@ impl Volumes {
 
     /// True when the app's image is mounted at its mount point through a
     /// loop device backed by that same image file.
-    pub fn is_mounted(&self, app: &AppName) -> Result<bool, VolumeError> {
-        let p = paths(&self.config.dir, app);
+    pub fn is_mounted(&self, id: &VolumeId) -> Result<bool, VolumeError> {
+        let p = paths(&self.config.dir, id);
         let table = std::fs::read_to_string(&self.config.mountinfo)
             .map_err(|e| io("reading the mount table", e))?;
         let Some(source) = mount_source(&table, &p.mount, FS_TYPE) else {
@@ -365,10 +415,10 @@ impl Volumes {
 
     /// Creates the volume if needed and waits until it is mounted.
     /// Returns whether it was created and its size in bytes.
-    pub fn ensure(&self, app: &AppName, size_mib: u32) -> Result<(bool, u64), VolumeError> {
+    pub fn ensure(&self, id: &VolumeId, size_mib: u32) -> Result<(bool, u64), VolumeError> {
         let dir = &self.config.dir;
         prepare(dir, self.config.dir_owner)?;
-        let p = paths(dir, app);
+        let p = paths(dir, id);
         let want = u64::from(size_mib) * MIB;
         let created = match std::fs::symlink_metadata(&p.image) {
             Ok(m) if m.file_type().is_file() => {
@@ -387,26 +437,23 @@ impl Volumes {
                 )));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.create(app, &p, want)?;
+                self.create(id, &p, want)?;
                 true
             }
             Err(e) => return Err(io("reading the volume image", e)),
         };
         ensure_dir(&p.mount, 0o755, self.config.dir_owner)?;
-        if !self.is_mounted(app)? {
+        if !self.is_mounted(id)? {
             self.request_sync()?;
-            self.wait_mounted(app)?;
+            self.wait_mounted(id)?;
         }
         self.check_data(&p)?;
         Ok((created, want))
     }
 
-    fn create(&self, app: &AppName, p: &VolumePaths, len: u64) -> Result<(), VolumeError> {
+    fn create(&self, id: &VolumeId, p: &VolumePaths, len: u64) -> Result<(), VolumeError> {
         let dir = &self.config.dir;
-        let stat = rustix::fs::statvfs(dir).map_err(|e| io("statvfs", e))?;
-        let avail = stat.f_bavail.saturating_mul(stat.f_frsize);
-        let total = stat.f_blocks.saturating_mul(stat.f_frsize);
-        let reserve = self.config.min_free_bytes.max(total / 20);
+        let (avail, reserve) = free_and_reserve(dir, self.config.min_free_bytes)?;
         if avail < len.saturating_add(reserve) {
             return Err(VolumeError::NoSpace { need: len, avail });
         }
@@ -415,7 +462,7 @@ impl Volumes {
         // `data/` is put into the image by mkfs itself (`-d`), owned by
         // the container's root, so nothing has to write into a mounted
         // volume before its app runs.
-        let stage = dir.join(format!(".stage-{}", app.as_str()));
+        let stage = dir.join(format!(".stage-{}", id.name()));
         let tmp = p.image.with_extension("img.tmp");
         let cleanup = || {
             let _ = std::fs::remove_dir_all(&stage);
@@ -508,16 +555,16 @@ impl Volumes {
         writeln!(file, "{now}").map_err(|e| io("writing the sync file", e))
     }
 
-    fn wait_mounted(&self, app: &AppName) -> Result<(), VolumeError> {
+    fn wait_mounted(&self, id: &VolumeId) -> Result<(), VolumeError> {
         let deadline = Instant::now() + self.config.mount_timeout;
         loop {
-            if self.is_mounted(app)? {
+            if self.is_mounted(id)? {
                 return Ok(());
             }
             if Instant::now() >= deadline {
                 return Err(VolumeError::NotMounted(format!(
                     "{} was not mounted within {} s; check keelhost-volumes.service",
-                    app.as_str(),
+                    id.name(),
                     self.config.mount_timeout.as_secs()
                 )));
             }
@@ -541,47 +588,49 @@ impl Volumes {
 
     /// The host directory to bind into the app's container. Fails unless
     /// the app's own image is mounted right now.
-    pub fn bind_source(&self, app: &AppName) -> Result<PathBuf, VolumeError> {
+    pub fn bind_source(&self, id: &VolumeId) -> Result<PathBuf, VolumeError> {
         check_dir(&self.config.dir, self.config.dir_owner)?;
-        if !self.is_mounted(app)? {
+        if !self.is_mounted(id)? {
             return Err(VolumeError::NotMounted(format!(
                 "{} has no mounted volume; deploy again to create it",
-                app.as_str()
+                id.name()
             )));
         }
-        let p = paths(&self.config.dir, app);
+        let p = paths(&self.config.dir, id);
         self.check_data(&p)?;
         Ok(p.data)
+    }
+
+    /// Size of the volume's image in bytes.
+    pub fn size(&self, id: &VolumeId) -> Result<u64, VolumeError> {
+        let p = paths(&self.config.dir, id);
+        std::fs::symlink_metadata(&p.image)
+            .map(|m| m.len())
+            .map_err(|e| io("reading the volume image", e))
     }
 
     /// Every volume image, with usage for the mounted ones.
     pub fn list(&self) -> Result<(Vec<VolumeInfo>, bool), VolumeError> {
         let dir = &self.config.dir;
         prepare(dir, self.config.dir_owner)?;
-        let mut apps: Vec<AppName> = std::fs::read_dir(dir.join("images"))
+        let mut ids: Vec<VolumeId> = std::fs::read_dir(dir.join("images"))
             .map_err(|e| io("listing volumes", e))?
             .filter_map(Result::ok)
-            .filter_map(|e| {
-                let name = e.file_name();
-                let stem = name.to_str()?.strip_suffix(".img")?;
-                let app = AppName::parse(stem).ok()?;
-                invariants::check_app(&app).ok()?;
-                Some(app)
-            })
+            .filter_map(|e| VolumeId::from_image(e.file_name().to_str()?))
             .collect();
-        apps.sort();
-        let truncated = apps.len() > VolumeInfo::MAX_PER_ANSWER;
-        apps.truncate(VolumeInfo::MAX_PER_ANSWER);
-        let mut out = Vec::with_capacity(apps.len());
-        for app in apps {
-            let p = paths(dir, &app);
+        ids.sort();
+        let truncated = ids.len() > VolumeInfo::MAX_PER_ANSWER;
+        ids.truncate(VolumeInfo::MAX_PER_ANSWER);
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let p = paths(dir, &id);
             let Ok(meta) = std::fs::symlink_metadata(&p.image) else {
                 continue;
             };
             if !meta.file_type().is_file() {
                 continue;
             }
-            let mounted = self.is_mounted(&app)?;
+            let mounted = self.is_mounted(&id)?;
             let usage = mounted
                 .then(|| rustix::fs::statvfs(&p.mount).ok())
                 .flatten()
@@ -593,7 +642,8 @@ impl Volumes {
                     (used, s.f_bavail.saturating_mul(s.f_frsize))
                 });
             out.push(VolumeInfo {
-                app,
+                app: id.app,
+                kind: id.kind,
                 size_bytes: meta.len(),
                 mounted,
                 used_bytes: usage.map(|u| u.0),
@@ -620,14 +670,10 @@ pub fn mount_all(config: &VolumeConfig, mount: &Path) -> Result<usize, VolumeErr
         .collect();
     names.sort();
     for name in names {
-        let Some(app) = name
-            .strip_suffix(".img")
-            .and_then(|s| AppName::parse(s).ok())
-            .filter(|a| invariants::check_app(a).is_ok())
-        else {
+        let Some(id) = VolumeId::from_image(&name) else {
             continue;
         };
-        let p = paths(dir, &app);
+        let p = paths(dir, &id);
         let ok = (|| {
             let meta = std::fs::symlink_metadata(&p.image).map_err(|e| io("image", e))?;
             if !meta.file_type().is_file() || meta.uid() != config.dir_owner {
@@ -638,7 +684,7 @@ pub fn mount_all(config: &VolumeConfig, mount: &Path) -> Result<usize, VolumeErr
                 )));
             }
             ensure_dir(&p.mount, 0o755, config.dir_owner)?;
-            if volumes.is_mounted(&app)? {
+            if volumes.is_mounted(&id)? {
                 return Ok(false);
             }
             let out = Command::new(mount)
@@ -659,13 +705,13 @@ pub fn mount_all(config: &VolumeConfig, mount: &Path) -> Result<usize, VolumeErr
             Ok(true)
         })();
         match ok {
-            Ok(true) => eprintln!("keelhost-helper: mounted the volume of {}", app.as_str()),
+            Ok(true) => eprintln!("keelhost-helper: mounted the volume of {}", id.name()),
             Ok(false) => {}
             Err(e) => {
                 failed += 1;
                 eprintln!(
                     "keelhost-helper: could not mount the volume of {}: {e}",
-                    app.as_str()
+                    id.name()
                 );
             }
         }
@@ -723,11 +769,26 @@ mod tests {
     #[test]
     fn paths_stay_under_the_volume_dir() {
         let app = AppName::parse("blog").unwrap();
-        let p = paths(Path::new("/v"), &app);
+        let p = paths(Path::new("/v"), &VolumeId::new(&app, VolumeKind::App));
         assert_eq!(p.image, Path::new("/v/images/blog.img"));
         assert_eq!(p.mount, Path::new("/v/mnt/blog"));
         assert_eq!(p.data, Path::new("/v/mnt/blog/data"));
         assert_eq!(sync_path(Path::new("/v")), Path::new("/v/.sync"));
+        let db = VolumeId::new(&app, VolumeKind::Database);
+        let p = paths(Path::new("/v"), &db);
+        assert_eq!(p.image, Path::new("/v/images/blog.db.img"));
+        assert_eq!(p.data, Path::new("/v/mnt/blog.db/data"));
+        assert_eq!(VolumeId::from_image("blog.db.img"), Some(db));
+        for bad in [
+            "blog",
+            "blog.db",
+            ".db.img",
+            "blog.db.db.img",
+            "caddy.db.img",
+            "blog.img.tmp",
+        ] {
+            assert_eq!(VolumeId::from_image(bad), None, "{bad}");
+        }
     }
 
     #[test]

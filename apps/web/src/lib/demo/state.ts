@@ -1,5 +1,6 @@
 // State of the static demo (ADR-0014) and what its handlers share.
 import type { Schemas } from '#lib/panel.svelte.ts';
+import { finishDatabaseJob } from '#lib/demo/databases.ts';
 import {
 	finishedDeployment, hex, initialState, MIB, nextRun, now, replaced, taskRun,
 	type DemoSchedule, type DemoState
@@ -60,10 +61,12 @@ export function advance(): void {
 			Object.assign(job, { state: 'running', attempts: 1, updated_at: t });
 			if (isDeploy(job) && deployment) deployment.state = 'starting';
 		}
-		if (job.state === 'running' && age >= (isControl(job) ? CONTROL_SECS : DEPLOY_SECS)) {
+		if (job.state === 'running' && age >= (isControl(job) || job.kind.endsWith('_database') ? CONTROL_SECS : DEPLOY_SECS)) {
 			Object.assign(job, { state: 'succeeded', updated_at: t });
 			if (isDeploy(job)) finishDeploy(job.app!, t);
 			if (isControl(job)) finishControl(job, t);
+			const app = findApp(job.app ?? '');
+			if (app) finishDatabaseJob(app, job.kind);
 		}
 	}
 	advanceSchedules(t);
@@ -144,7 +147,7 @@ function finishDeploy(slug: string, t: number): void {
 export const live = (app: App) => app.deployments.find((d) => d.state === 'live') ?? null;
 
 export function view(app: App): Schemas['AppView'] {
-	const { deployments: _deployments, env: _env, ...rest } = app;
+	const { deployments: _deployments, env: _env, database: _database, ...rest } = app;
 	return { ...rest, live: live(app) };
 }
 

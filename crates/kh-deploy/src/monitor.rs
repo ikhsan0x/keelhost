@@ -14,7 +14,10 @@ use kh_metrics::{
     ContainerRates, ContainerReading, Evaluator, HostCollector, ProbeResult, Signal, Thresholds,
     VolumeUsage,
 };
-use kh_protocol::{ContainerSample as Wire, ContainerState, ErrorCode, OkDetail, Operation};
+use kh_protocol::{
+    AppName, AppRef, ContainerSample as Wire, ContainerState, ErrorCode, OkDetail, Operation,
+    VolumeKind,
+};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 
@@ -136,8 +139,8 @@ impl<H, N> std::fmt::Debug for Monitor<H, N> {
     }
 }
 
-fn reading(w: Wire) -> ContainerReading {
-    let state = match w.state {
+fn state_name(state: ContainerState) -> &'static str {
+    match state {
         ContainerState::Created => "created",
         ContainerState::Running => "running",
         ContainerState::Restarting => "restarting",
@@ -146,7 +149,11 @@ fn reading(w: Wire) -> ContainerReading {
         ContainerState::Dead => "dead",
         ContainerState::Missing => "missing",
         ContainerState::Other => "other",
-    };
+    }
+}
+
+fn reading(w: Wire) -> ContainerReading {
+    let state = state_name(w.state);
     ContainerReading {
         app: w.app.as_str().to_owned(),
         deployment: w.deployment,
@@ -290,6 +297,46 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
         self.apply(signals).await
     }
 
+    /// Asks about every database that should run, except while a job for
+    /// its app may be replacing it.
+    pub async fn databases_tick(&mut self) -> Result<(), MonitorError> {
+        let slugs: BTreeSet<String> = self.store.started_databases()?.into_iter().collect();
+        let mut signals = self.eval.retain_databases(&slugs);
+        for slug in &slugs {
+            let Ok(app) = AppName::parse(slug) else {
+                continue;
+            };
+            if self.store.has_open_job(slug)? {
+                continue;
+            }
+            let status = self
+                .helper
+                .call(Operation::DatabaseStatus(AppRef { app }))
+                .await?;
+            let OkDetail::DatabaseStatus {
+                state,
+                ready,
+                oom_killed,
+                lines,
+            } = status
+            else {
+                return Err(MonitorError::UnexpectedAnswer("database.status"));
+            };
+            // Asked while a job began: a failure says nothing.
+            if !ready && self.store.has_open_job(slug)? {
+                continue;
+            }
+            let detail = if oom_killed {
+                "it ran out of memory".to_owned()
+            } else {
+                let last = lines.last().map_or("", |l| l.text.as_str());
+                format!("container {}: {last}", state_name(state))
+            };
+            signals.extend(self.eval.database(slug, ready, &detail));
+        }
+        self.apply(signals).await
+    }
+
     /// Stores the usage of every app volume and checks it against the
     /// volume alert. A helper without a volume directory is not an error.
     pub async fn volumes_tick(&mut self) -> Result<(), MonitorError> {
@@ -311,6 +358,7 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
             .into_iter()
             .map(|v| VolumeUsage {
                 app: v.app.as_str().to_owned(),
+                database: v.kind == VolumeKind::Database,
                 size_bytes: v.size_bytes,
                 mounted: v.mounted,
                 used_bytes: v.used_bytes,
@@ -332,12 +380,14 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
         let mut host = interval(self.config.host_every);
         let mut containers = interval(self.config.containers_every);
         let mut probes = interval(self.config.probes_every);
+        let mut databases = interval(self.config.probes_every);
         let mut volumes = interval(self.config.volumes_every);
         let mut prune = interval(self.config.prune_every);
         for t in [
             &mut host,
             &mut containers,
             &mut probes,
+            &mut databases,
             &mut volumes,
             &mut prune,
         ] {
@@ -350,6 +400,7 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
                 _ = host.tick() => ("host", self.host_tick().await),
                 _ = containers.tick() => ("containers", self.containers_tick().await),
                 _ = probes.tick() => ("probes", self.probes_tick().await),
+                _ = databases.tick() => ("databases", self.databases_tick().await),
                 _ = volumes.tick() => ("volumes", self.volumes_tick().await),
                 _ = prune.tick() => ("prune", self.prune().map(|_| ())),
             };

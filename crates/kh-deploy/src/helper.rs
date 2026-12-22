@@ -109,6 +109,8 @@ impl Helper for HelperClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let timeout = match op {
             Operation::DockerBuildImage(_) => self.build_timeout,
+            // A dump may take the helper up to an hour.
+            Operation::DatabaseDump(_) => self.timeout + Duration::from_secs(3600),
             // The helper ends the task; this only covers what comes on top.
             Operation::DockerRunTask(ref t) => {
                 self.timeout + Duration::from_secs(u64::from(t.timeout_secs))

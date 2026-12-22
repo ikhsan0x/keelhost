@@ -28,10 +28,13 @@ pub struct ProbeResult {
     pub error: Option<String>,
 }
 
-/// One app volume as the helper last reported it (ADR-0012).
+/// One volume as the helper last reported it (ADR-0012).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VolumeUsage {
     pub app: String,
+    /// The volume of the app's database, not the app's own.
+    #[serde(default)]
+    pub database: bool,
     pub size_bytes: u64,
     pub mounted: bool,
     /// Bytes in use, when the volume is mounted.

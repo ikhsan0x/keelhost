@@ -34,7 +34,7 @@ impl DockerApi {
 
     /// Sends `POST` to a container. Returns false when Docker answers 304:
     /// the container already is in that state.
-    fn change(&self, path: &str, timeout: Duration) -> Result<bool, DockerError> {
+    pub(crate) fn change(&self, path: &str, timeout: Duration) -> Result<bool, DockerError> {
         let resp = self.raw("POST", path, None, timeout, http1::MAX_RESPONSE_BYTES)?;
         match resp.status {
             304 => Ok(false),

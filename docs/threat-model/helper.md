@@ -59,6 +59,10 @@ app container ──(no access to /run/keelhost, not mounted)
 | Tasks pile up and exhaust the server | At most two at once and one per schedule, held by the helper itself; the app's limits; stopped at the time limit (at most 1 hour); always removed, and leftovers swept at start and before each task | Done + tests (fake; real Docker 29) |
 | Task output carries secrets | Redacted by the helper like runtime logs before it leaves; the last 30 runs are stored in the panel's database, never sent to the AI | Done + tests; values under 6 bytes are not redacted |
 | A pushed commit deploys malicious code by itself | Off by default; the owner turns it on per app and trusts the branch; the build and the container have the usual limits | By design (ADR-0018) |
+| A compromised panel runs something else as a database (`database.run`) | Only the official `postgres` image, pinned; user, paths, options and mounts fixed in the helper; app hardening, checked as Docker created it before it starts | Done + tests (fake; real Docker 29 with production settings) + fuzz |
+| Another app or the internet reaches a database | Only on the app's own network, no published port, SCRAM passwords of 192 random bits | Done + tests |
+| A dump leaks or fills the disk | Written by the helper to a root-only file with a name it derives; fixed `pg_dump` command; the disk's reserve stays free; complete or not at all; reading it through the panel is audited | Done + tests |
+| An attacker in an app takes over its database server | Not prevented: the app's user is a superuser. The container holds only that app's data, cannot run files from its volume and has no capabilities | Residual risk (ADR-0019) |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Host SSH (`keel ssh`, ADR-0013)

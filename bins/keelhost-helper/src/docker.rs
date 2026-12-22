@@ -23,7 +23,7 @@ use crate::invariants::{
 };
 
 /// Engine API version. Docker 25+ supports it; Docker 29 dropped older ones.
-pub const API_VERSION: &str = "v1.44";
+pub(crate) const API_VERSION: &str = "v1.44";
 
 /// Image pulls stream progress; cap how much of it the helper buffers.
 pub const MAX_PULL_STREAM_BYTES: u64 = 32 * 1024 * 1024;
@@ -102,7 +102,7 @@ pub(crate) fn error_message(body: &[u8]) -> String {
 }
 
 /// Docker Hub names appear with and without `docker.io/` and `library/`.
-fn normalize_repo(name: &str) -> &str {
+pub(crate) fn normalize_repo(name: &str) -> &str {
     let name = name.strip_prefix("docker.io/").unwrap_or(name);
     name.strip_prefix("library/").unwrap_or(name)
 }
@@ -114,6 +114,10 @@ impl DockerApi {
             timeout,
             pull_timeout,
         }
+    }
+
+    pub(crate) fn socket(&self) -> &Path {
+        &self.socket
     }
 
     pub(crate) fn timeout(&self) -> Duration {

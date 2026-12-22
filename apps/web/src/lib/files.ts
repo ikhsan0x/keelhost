@@ -58,24 +58,39 @@ function saveAs(href: string, name: string): void {
 	link.click();
 }
 
-export async function download(slug: string, path: string, name: string, size: number): Promise<void> {
-	if (size > MAX_UPLOAD) {
-		// Too much to hold in memory: the browser saves it directly.
-		const url = `/api/apps/${encodeURIComponent(slug)}/files/content?path=${encodeURIComponent(path)}`;
-		return saveAs(url, name);
-	}
+type Read = () => Promise<{ data?: Blob; error?: unknown; response: Response }>;
+
+/** Saves what `read` answers with; `url` is the same thing for the browser. */
+async function save(url: string, name: string, size: number, read: Read): Promise<void> {
+	// Too much to hold in memory: the browser saves it directly.
+	if (size > MAX_UPLOAD) return saveAs(url, name);
 	try {
-		const { data, error, response } = await api.GET('/api/apps/{slug}/files/content', {
-			params: { path: { slug }, query: { path } },
-			parseAs: 'blob'
-		});
+		const { data, error, response } = await read();
 		if (!response.ok) return toasts.error(message(error));
 		// An empty file has no body at all.
-		const url = URL.createObjectURL(data ?? new Blob());
-		saveAs(url, name);
-		setTimeout(() => URL.revokeObjectURL(url), 60_000);
+		const blob = URL.createObjectURL(data ?? new Blob());
+		saveAs(blob, name);
+		setTimeout(() => URL.revokeObjectURL(blob), 60_000);
 	} catch {
 		// The panel broke off, because the file changed or the app went away.
 		toasts.error(`${name} could not be read completely. Try again.`);
 	}
 }
+
+export const download = (slug: string, path: string, name: string, size: number): Promise<void> =>
+	save(
+		`/api/apps/${encodeURIComponent(slug)}/files/content?path=${encodeURIComponent(path)}`,
+		name,
+		size,
+		() =>
+			api.GET('/api/apps/{slug}/files/content', {
+				params: { path: { slug }, query: { path } },
+				parseAs: 'blob'
+			})
+	);
+
+/** The newest dump of the app's database. */
+export const downloadDump = (slug: string, size: number): Promise<void> =>
+	save(`/api/apps/${encodeURIComponent(slug)}/database/dump`, `${slug}.dump`, size, () =>
+		api.GET('/api/apps/{slug}/database/dump', { params: { path: { slug } }, parseAs: 'blob' })
+	);
