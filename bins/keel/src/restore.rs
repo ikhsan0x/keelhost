@@ -211,6 +211,12 @@ pub(crate) async fn restore(settings: &Settings, wanted: &str, apply: bool) -> a
     {
         eprintln!("  kept the previous file as {}", p.display());
     }
+    if let Some(dir) = &installed.dumps {
+        eprintln!(
+            "  database dumps are in {}; docs/runbooks/databases.md says how to load them",
+            dir.display()
+        );
+    }
     eprintln!(
         "Next: systemctl start keelhost, sign in, then redeploy each app (images and volumes are not in this backup)."
     );

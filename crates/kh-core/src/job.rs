@@ -32,6 +32,17 @@ pub enum JobKind {
     Restart {
         app: AppSlug,
     },
+    /// Creates the app's database, or restarts it with new settings.
+    ApplyDatabase {
+        app: AppSlug,
+    },
+    DumpDatabase {
+        app: AppSlug,
+    },
+    /// Removes the database's container and keeps its volume.
+    RemoveDatabase {
+        app: AppSlug,
+    },
     /// Removes the app's route and containers, then its records.
     RemoveApp {
         app: AppSlug,
@@ -48,6 +59,9 @@ impl JobKind {
             | JobKind::Stop { app }
             | JobKind::Start { app }
             | JobKind::Restart { app }
+            | JobKind::ApplyDatabase { app }
+            | JobKind::DumpDatabase { app }
+            | JobKind::RemoveDatabase { app }
             | JobKind::RemoveApp { app } => app,
         }
     }

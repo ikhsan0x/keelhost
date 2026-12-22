@@ -10,12 +10,15 @@
 //! This crate is pure (no I/O, no Tokio). Callers own the socket; this
 //! crate only turns bytes into messages and back.
 
+mod database;
 mod error;
 mod files;
 mod frame;
 mod message;
+mod task;
 mod types;
 
+pub use database::{DbPassword, ReadDump, RunDatabase};
 pub use error::ProtocolError;
 pub use files::{
     FileEntry, FileKind, FileVersion, HexBytes, ListDir, MakeDir, ReadFile, RemovePath, RenamePath,
@@ -25,8 +28,10 @@ pub use frame::{FRAME_HEADER_LEN, MAX_FRAME_LEN, decode_len, encode_frame};
 pub use message::{
     AppDeployment, AppRef, ApplyRoute, BuildImage, ContainerSample, ContainerState, EnsureVolume,
     ErrorCode, LogLine, LogStream, OkDetail, Operation, Outcome, PROTOCOL_VERSION, PullImage,
-    ReadLogs, Request, Response, RouteChange, RunApp, VolumeInfo, decode_request, decode_response,
+    ReadLogs, Request, Response, RouteChange, RunApp, VolumeInfo, VolumeKind, decode_request,
+    decode_response,
 };
+pub use task::{RunTask, TaskCommand};
 pub use types::{
     AppName, BUILT_IMAGE_REGISTRY, BuildLimits, ContextPath, EnvName, EnvValue, EnvVar, Hostname,
     ImageDigest, ImageRef, Limits, MountPath, Upstream,

@@ -9,7 +9,12 @@ use kh_store::apps::{AppLimits, NewApp};
 use super::*;
 
 /// Container stats, and volumes (`None`: the helper has no volume dir).
-struct StatsHelper(Mutex<Vec<Wire>>, Mutex<Option<Vec<VolumeInfo>>>);
+struct StatsHelper(
+    Mutex<Vec<Wire>>,
+    Mutex<Option<Vec<VolumeInfo>>>,
+    /// Whether databases are ready.
+    Mutex<bool>,
+);
 
 impl Helper for StatsHelper {
     async fn call(&self, op: Operation) -> Result<OkDetail, HelperError> {
@@ -29,6 +34,12 @@ impl Helper for StatsHelper {
                     message: "volumes are not set up".into(),
                 }),
             },
+            Operation::DatabaseStatus(_) => Ok(OkDetail::DatabaseStatus {
+                state: ContainerState::Exited,
+                ready: *self.2.lock().unwrap(),
+                oom_killed: false,
+                lines: vec![],
+            }),
             other => panic!("the monitor only reads, not {other:?}"),
         }
     }
@@ -102,6 +113,7 @@ fn setup(disk_full: bool) -> Setup {
     let helper = Arc::new(StatsHelper(
         Mutex::new(vec![wire(0, 0, false)]),
         Mutex::new(None),
+        Mutex::new(true),
     ));
     let notes = Arc::new(Recorder::default());
     let now = Arc::new(AtomicI64::new(1000));
@@ -232,6 +244,7 @@ async fn prune_keeps_the_retention_window() {
 
 fn volume(used: Option<u64>) -> VolumeInfo {
     VolumeInfo {
+        kind: VolumeKind::App,
         app: AppName::parse("blog").unwrap(),
         size_bytes: 1 << 30,
         mounted: used.is_some(),
@@ -290,4 +303,32 @@ async fn a_stopped_app_raises_no_alert_and_resolves_the_open_one() {
             ("app_down:blog".to_owned(), false)
         ]
     );
+}
+
+#[tokio::test]
+async fn a_database_that_is_down_alerts_until_it_is_back_or_gone() {
+    let mut s = setup(false);
+    s.store.put_database("blog", 1024, 256, 1).unwrap();
+    let count = |s: &Setup| s.notes.0.lock().unwrap().len();
+    *s.helper.2.lock().unwrap() = false;
+    for _ in 0..5 {
+        s.monitor.databases_tick().await.unwrap();
+    }
+    assert_eq!(count(&s), 0, "it was never started");
+    s.store.set_database_started("blog", 1).unwrap();
+    let job = s.store.enqueue_job("{}", Some("blog"), 1).unwrap();
+    for _ in 0..5 {
+        s.monitor.databases_tick().await.unwrap();
+    }
+    assert_eq!(count(&s), 0, "a job may be replacing it");
+    s.store.claim_job(1).unwrap();
+    s.store.finish_job(job, "succeeded", None, 1).unwrap();
+    for _ in 0..5 {
+        s.monitor.databases_tick().await.unwrap();
+    }
+    let key = "database_down:blog".to_owned();
+    assert_eq!(*s.notes.0.lock().unwrap(), [(key.clone(), true)]);
+    s.store.delete_database("blog").unwrap();
+    s.monitor.databases_tick().await.unwrap();
+    assert_eq!(s.notes.0.lock().unwrap()[1], (key, false));
 }

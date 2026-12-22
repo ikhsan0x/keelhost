@@ -10,6 +10,12 @@ export const now = () => Math.floor(Date.now() / 1000);
 
 type App = Omit<Schemas['AppDetail'], 'live' | 'jobs'>;
 
+export type DemoSchedule = Omit<Schemas['TaskScheduleView'], 'last_run'> & {
+	app: string;
+	/** Newest first. */
+	runs: Schemas['TaskRunOutput'][];
+};
+
 /** What the demo server keeps in memory; a page reload starts over. */
 export type DemoState = {
 	me: Schemas['Me'] | null;
@@ -19,8 +25,9 @@ export type DemoState = {
 	audit: Schemas['AuditEventView'][];
 	settings: Schemas['Settings'];
 	backups: Omit<Schemas['BackupOverview'], 'running'>;
+	schedules: DemoSchedule[];
 	/** Volumes whose app was deleted. */
-	leftovers: { app: string; size_bytes: number; used_bytes: number }[];
+	leftovers: { app: string; database: boolean; size_bytes: number; used_bytes: number }[];
 };
 
 /** Stable pseudo-random hex, so ids look real but never change. */
@@ -63,6 +70,101 @@ export const replaced = (d: Schemas['DeploymentView']): Schemas['DeploymentView'
 	can_roll_back: true
 });
 
+/** A small cron reader for the demo: the next time in UTC, or null if it is not valid. */
+export function nextRun(cron: string, after: number): number | null {
+	const LIMITS = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]] as const;
+	const fields = cron.trim().split(/\s+/);
+	if (fields.length !== 5) return null;
+	const sets = fields.map((field, i) => {
+		const [min, max] = LIMITS[i]!;
+		const values = new Set<number>();
+		for (const part of field.split(',')) {
+			const m = /^(?:(\*)|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+			if (!m) return null;
+			const from = m[1] ? min : Number(m[2]);
+			const to = m[1] ? max : Number(m[3] ?? m[2]);
+			const step = Number(m[4] ?? 1);
+			if (from < min || to > max || from > to || step < 1) return null;
+			for (let v = from; v <= to; v += step) values.add(v);
+		}
+		return values;
+	});
+	if (sets.some((s) => !s)) return null;
+	const [minute, hour, day, month, weekday] = sets as Set<number>[];
+	if (weekday!.has(7)) weekday!.add(0);
+	const bothDays = !fields[2]!.startsWith('*') && !fields[4]!.startsWith('*');
+	const end = after + 366 * DAY;
+	for (let t = (Math.floor(after / 60) + 1) * 60; t < end; t += 60) {
+		const d = new Date(t * 1000);
+		if (!minute!.has(d.getUTCMinutes()) || !hour!.has(d.getUTCHours()) || !month!.has(d.getUTCMonth() + 1)) continue;
+		const inMonth = day!.has(d.getUTCDate());
+		const inWeek = weekday!.has(d.getUTCDay());
+		if (bothDays ? inMonth || inWeek : inMonth && inWeek) return t;
+	}
+	return null;
+}
+
+/** A finished run and what it printed. */
+export function taskRun(
+	id: number,
+	command: string[],
+	trigger: string,
+	started_at: number,
+	seconds: number,
+	error?: string
+): Schemas['TaskRunOutput'] {
+	const line = (after: number, text: string, stderr = false) => ({
+		at: new Date((started_at + after) * 1000).toISOString(),
+		stderr,
+		text
+	});
+	return {
+		id,
+		trigger,
+		state: error ? 'failed' : 'succeeded',
+		started_at,
+		finished_at: started_at + seconds,
+		exit_code: error ? 1 : 0,
+		error: error ?? null,
+		lines: [
+			line(0, `Starting ${command.at(-1)}`),
+			line(1, 'Connected to [DATABASE_URL]'),
+			error ? line(seconds, 'Error: the mail server refused the connection', true) : line(seconds, 'Finished without errors')
+		],
+		truncated: false
+	};
+}
+
+function schedules(t: number): DemoSchedule[] {
+	const cleanup = ['node', 'scripts/cleanup.js', '--older-than=30d'];
+	const digest = ['node', 'scripts/send-digest.js'];
+	const daily = nextRun('0 3 * * *', t)!;
+	return [
+		{
+			id: 1,
+			app: 'blog',
+			name: 'Clean up old sessions',
+			cron: '0 3 * * *',
+			command: cleanup,
+			timeout_secs: 300,
+			enabled: true,
+			next_run_at: daily,
+			runs: [1, 2, 3, 4].map((n) => taskRun(13 - n, cleanup, 'schedule', daily - n * DAY, 3 + n))
+		},
+		{
+			id: 2,
+			app: 'blog',
+			name: 'Weekly digest',
+			cron: '30 6 * * 1-5',
+			command: digest,
+			timeout_secs: 900,
+			enabled: false,
+			next_run_at: null,
+			runs: [taskRun(8, digest, 'manual', t - 5 * DAY, 11, 'ended with exit code 1')]
+		}
+	];
+}
+
 function apps(t: number): App[] {
 	return [
 		{
@@ -73,7 +175,17 @@ function apps(t: number): App[] {
 			limits: { cpu_millis: 1000, memory_mib: 1024, pids: 256 },
 			volume: { path: '/data', size_mib: 5120, used_bytes: 1.9 * GIB, mounted: true },
 			stopped: false,
-			env: ['DATABASE_URL', 'SESSION_SECRET', 'SMTP_HOST'],
+			auto_deploy: { enabled: true, checked_at: t - 130, error: null },
+			database: {
+				size_mib: 2048,
+				memory_mib: 256,
+				started_at: t - 4 * DAY,
+				down: null,
+				used_bytes: 312 * MIB,
+				dump: { at: t - 7 * HOUR, bytes: 34 * MIB },
+				dump_error: null
+			},
+			env: ['SESSION_SECRET', 'SMTP_HOST'],
 			deployments: [
 				finishedDeployment(48, t - 2 * HOUR, 74, true),
 				finishedDeployment(46, t - 26 * HOUR, 31, true, 'build failed: npm run build exited with status 1'),
@@ -88,6 +200,7 @@ function apps(t: number): App[] {
 			limits: { cpu_millis: 500, memory_mib: 256, pids: 128 },
 			volume: null,
 			stopped: false,
+			auto_deploy: { enabled: false, checked_at: null, error: null },
 			env: [],
 			deployments: [finishedDeployment(47, t - 9 * HOUR, 12, true), replaced(finishedDeployment(39, t - 6 * DAY, 14, true))]
 		},
@@ -201,6 +314,7 @@ export function initialState(): DemoState {
 			{ id: 7, kind: 'memory_high', subject: 'host', message: 'Memory stayed above 90%.', opened_at: t - 31 * HOUR, resolved_at: t - 30 * HOUR },
 			{ id: 6, kind: 'backup_failed', subject: 'backups', message: 'The bucket did not answer in time.', opened_at: t - 79 * HOUR, resolved_at: t - 55 * HOUR }
 		],
+		schedules: schedules(t),
 		audit: audit(t),
 		settings: {
 			public_ipv4: '203.0.113.10',
@@ -209,7 +323,7 @@ export function initialState(): DemoState {
 			alerts_webhook_configured: true
 		},
 		backups: backups(t),
-		leftovers: [{ app: 'old-wiki', size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
+		leftovers: [{ app: 'old-wiki', database: false, size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
 	};
 }
 

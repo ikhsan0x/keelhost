@@ -7,7 +7,9 @@
 //! anything fails before the switch, the new container is removed and the
 //! old one keeps serving.
 
+pub mod auto_deploy;
 pub mod backup;
+mod database;
 mod dns;
 mod files;
 mod helper;
@@ -16,14 +18,18 @@ pub mod monitor;
 pub mod notify;
 mod probe;
 pub mod source;
+pub mod tasks;
 mod workflow;
 
+pub use auto_deploy::AutoDeploy;
+pub use database::{DumpAll, Dumper, db_scope};
 pub use dns::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, CloudflareDns, Dns, DnsError, NoDns};
 pub use files::{FileAccess, FileOp, FileResult};
 pub use helper::{Helper, HelperClient, HelperError};
 pub use logs::{LogReader, LogTail};
 pub use monitor::{Monitor, MonitorConfig, Notifier, WEBHOOK_NAME, WEBHOOK_SCOPE, WebhookNotifier};
 pub use probe::{HttpProbe, Probe, check_once};
+pub use tasks::{TaskError, TaskStarter, Tasks};
 pub use workflow::{Deployer, DeployerConfig, env_scope, settings};
 
 use kh_core::AppSlug;

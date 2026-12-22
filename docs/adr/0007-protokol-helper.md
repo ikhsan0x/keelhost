@@ -163,3 +163,30 @@ following links or leaving the volume.
 | `volume.remove` | `app`, `path`, `recursive` | Removes a file or an empty directory, or a tree when `recursive` is set. |
 
 A path that does not exist gives the new error code `not_found`.
+
+## Update: protocol v8 (scheduled tasks)
+
+A v7 peer gets `unsupported_version`. See ADR-0018 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `docker.run_task` | `app`, `schedule` (number), `image` (pinned), `command` (1 to 32 arguments, 8 KiB in all, the first a program name), `timeout_secs` (10 to 3600), `limits`, `env`, `volume` | Removes ended leftovers, creates `kh-task-<app>-s<schedule>` with the same hardening as an app container but without ports or restarts, checks it as Docker created it, starts it, waits, stops it at the time limit, and returns the exit code and the last 200 output lines, redacted like `docker.app_logs`. The container is always removed. At most two tasks run at once, and never one schedule twice (`conflict`). |
+
+The connection stays open while the task runs. The operations lock is held
+only until the container has started, so other operations go on meanwhile.
+
+## Update: protocol v9 (databases)
+
+A v8 peer gets `unsupported_version`. See ADR-0019 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `database.run` | `app`, `image` (the official `postgres`, pinned), `password` (32 to 64 hex digits), `memory_mib` (128 to 16384) | Stops and removes the app's database container if there is one, creates `kh-db-<app>` with the hardening of an app container, on the app's network as `db`, with the volume `<app>.db` and no ports, checks it as Docker created it and starts it. |
+| `database.status` | `app` | Reads the state and whether PostgreSQL answers; if not, also its last 5 log lines, redacted. |
+| `database.remove` | `app` | Stops and removes the container and deletes the dump. Never the volume. |
+| `database.dump` | `app` | Runs a fixed `pg_dump` in the container and stores the output as `dumps/<app>.dump` under the volume directory (root, 0600). Replaces the last dump only when it is complete; stops before the disk's reserve is used. |
+| `database.read_dump` | `app`, `offset` | Returns up to 28 KiB of that file, with its size and version. |
+
+`volume.ensure` takes a `kind` (`app` or `database`), and `volume.list`
+reports it. Dumps have a lock of their own, so a long one does not hold up
+other operations.

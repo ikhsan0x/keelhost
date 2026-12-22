@@ -28,8 +28,8 @@
 
 <h1>Volumes</h1>
 <p class="muted">
-	Data that apps keep across deploys. Deleting an app keeps its volume, and a new app with the same name gets
-	the data back. Add a volume from an app's Storage tab.
+	Data that apps keep across deploys. Deleting an app keeps its volume, and a new app with the same name gets the
+	data back. Add a volume from an app's Storage tab. A database has a volume of its own.
 </p>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if list?.volumes.length}
@@ -39,20 +39,21 @@
 				<table class="responsive">
 					<thead><tr><th>Volume</th><th>App</th><th>Used</th><th>Size</th><th>Status</th></tr></thead>
 					<tbody>
-						{#each rows as v (v.app)}
+						{#each rows as v (`${v.app}:${v.database}`)}
 							{@const used = v.used_bytes == null ? null : share(v.used_bytes, v.size_bytes)}
 							<tr>
-								<td data-label="Volume"><code>{v.app}</code></td>
+								<td data-label="Volume"><code>{v.app}</code>{v.database ? ' (database)' : ''}</td>
 								<td data-label="App">
-									{#if v.has_app}<a href={resolve('/apps/[slug]?tab=storage', { slug: v.app })}>{v.app}</a>
-									{:else}<span class="muted">App deleted, data kept</span>{/if}
+									{#if v.has_app}
+										<a href={resolve(`/apps/[slug]?tab=${v.database ? 'database' : 'storage'}`, { slug: v.app })}>{v.app}</a>
+									{:else}<span class="muted">{v.database ? 'Database' : 'App'} deleted, data kept</span>{/if}
 								</td>
 								<td data-label="Used">
 									<div class="grid gap-1.5 w-full max-w-48">
 										<span>{bytes(v.used_bytes)}{used == null ? '' : ` (${pct(used)})`}</span>
 										{#if used != null}
 											<meter
-												aria-label={`${v.app} usage`}
+												aria-label={`${v.app}${v.database ? ' database' : ''} usage`}
 												min="0"
 												max="100"
 												high={ALMOST_FULL_PCT}

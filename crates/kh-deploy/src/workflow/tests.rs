@@ -22,6 +22,8 @@ struct FakeHelper {
     /// Whether the build context existed when the build was asked for.
     context_seen: Mutex<Option<bool>>,
     build_dir: Mutex<Option<std::path::PathBuf>>,
+    /// How many looks a database takes to get ready.
+    not_ready: Mutex<u32>,
 }
 
 impl FakeHelper {
@@ -86,6 +88,27 @@ impl Helper for FakeHelper {
                 created: true,
                 size_bytes: u64::from(v.size_mib) << 20,
             },
+            Operation::DatabaseRun(_) => OkDetail::AppStarted {
+                container: "kh-db-blog".into(),
+                container_id: "c".into(),
+            },
+            Operation::DatabaseStatus(_) => {
+                let mut left = self.not_ready.lock().unwrap();
+                let ready = *left == 0;
+                *left = left.saturating_sub(1);
+                OkDetail::DatabaseStatus {
+                    state: kh_protocol::ContainerState::Running,
+                    ready,
+                    oom_killed: false,
+                    lines: vec![kh_protocol::LogLine {
+                        stream: kh_protocol::LogStream::Stderr,
+                        at: String::new(),
+                        text: "still starting".into(),
+                    }],
+                }
+            }
+            Operation::DatabaseDump(_) => OkDetail::DatabaseDumped { size: 9 },
+            Operation::DatabaseRemove(_) => OkDetail::AppRemoved { existed: true },
             _ => OkDetail::Pong,
         })
     }
@@ -132,6 +155,10 @@ impl Fetcher for FakeFetcher {
             },
         })
     }
+
+    async fn latest_commit(&self, _: &GitUrl, _: &str) -> Result<String, FetchError> {
+        unreachable!("a deploy clones; it does not ask for the commit first")
+    }
 }
 
 type TestDeployer = Deployer<FakeHelper, NoDns, FixedProbe, Arc<FakeFetcher>>;
@@ -139,6 +166,10 @@ type TestDeployer = Deployer<FakeHelper, NoDns, FixedProbe, Arc<FakeFetcher>>;
 impl Fetcher for Arc<FakeFetcher> {
     async fn fetch(&self, req: FetchRequest) -> Result<Fetched, FetchError> {
         self.as_ref().fetch(req).await
+    }
+
+    async fn latest_commit(&self, url: &GitUrl, branch: &str) -> Result<String, FetchError> {
+        self.as_ref().latest_commit(url, branch).await
     }
 }
 
@@ -694,4 +725,83 @@ async fn an_app_that_does_not_answer_after_a_start_is_still_wanted() {
         .unwrap_err();
     assert!(err.message.contains("did not answer"));
     assert!(!store.app("blog").unwrap().unwrap().stopped);
+}
+
+fn database_job(kind: fn(AppSlug) -> JobKind) -> JobRow {
+    job(&kind(AppSlug::parse("blog").unwrap()))
+}
+
+#[tokio::test]
+async fn a_database_is_made_dumped_and_removed_with_the_app() {
+    let (d, store, helper) = setup(true);
+    let apply = database_job(|app| JobKind::ApplyDatabase { app });
+    let err = d.run(&apply).await.unwrap_err();
+    assert!(err.message.contains("no database"), "{}", err.message);
+    store.put_database("blog", 1024, 256, 1).unwrap();
+    *helper.not_ready.lock().unwrap() = 1;
+    d.run(&apply).await.unwrap();
+    assert_eq!(
+        helper.names()[..5],
+        [
+            "docker.ensure_network",
+            "volume.ensure",
+            "docker.pull_image",
+            "database.run",
+            "database.status"
+        ]
+    );
+    let password = {
+        let ops = helper.ops.lock().unwrap();
+        let Operation::VolumeEnsure(volume) = &ops[1] else {
+            panic!("expected volume.ensure")
+        };
+        assert_eq!(volume.kind, VolumeKind::Database);
+        let Operation::DatabaseRun(run) = &ops[3] else {
+            panic!("expected database.run")
+        };
+        assert!(run.image.is_pinned());
+        assert_eq!(run.memory_mib, 256);
+        run.password.expose().to_owned()
+    };
+
+    // The next deploy tells the app where it is.
+    helper.ops.lock().unwrap().clear();
+    d.run(&deploy()).await.unwrap();
+    {
+        let ops = helper.ops.lock().unwrap();
+        let Some(Operation::DockerRunApp(run)) = ops.iter().find(|o| o.name() == "docker.run_app")
+        else {
+            panic!("expected run_app")
+        };
+        let url = run.env.iter().find(|e| e.name.as_str() == "DATABASE_URL");
+        assert!(url.unwrap().value.expose().contains(&password));
+    }
+
+    d.run(&database_job(|app| JobKind::DumpDatabase { app }))
+        .await
+        .unwrap();
+    let row = store.database("blog").unwrap().unwrap();
+    assert_eq!((row.dumped_at, row.dump_bytes), (Some(100), Some(9)));
+
+    helper.ops.lock().unwrap().clear();
+    d.run(&database_job(|app| JobKind::RemoveApp { app }))
+        .await
+        .unwrap();
+    assert_eq!(helper.names().last(), Some(&"database.remove"));
+    assert!(store.app("blog").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_database_that_never_answers_fails_with_its_last_words() {
+    let (mut d, store, helper) = setup(true);
+    d.config.database_deadline = Duration::ZERO;
+    store.put_database("blog", 1024, 256, 1).unwrap();
+    *helper.not_ready.lock().unwrap() = u32::MAX;
+    let err = d
+        .run(&database_job(|app| JobKind::ApplyDatabase { app }))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("still starting"), "{}", err.message);
+    assert!(!err.retryable);
+    assert!(store.started_databases().unwrap().is_empty());
 }
