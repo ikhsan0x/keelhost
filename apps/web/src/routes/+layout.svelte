@@ -162,7 +162,7 @@
 		</div>
 	</div>
 {/snippet}
-{#if demo}<DemoBanner />{/if}
+{#if demo && page.route.id !== '/apps/[slug]/editor'}<DemoBanner />{/if}
 {#if offline}
 	<div class="card m-8">Panel unavailable. <button onclick={() => retry++}>Retry</button></div>
 {:else if session.loaded && open}
@@ -171,6 +171,11 @@
 			<div class="text-white mx-auto"><Brand /></div>
 			{@render children()}
 		</div>
+	</main>
+{:else if session.me && page.route.id === '/apps/[slug]/editor'}
+	<main class="flex flex-col h-dvh">
+		{#if demo}<DemoBanner />{/if}
+		{@render children()}
 	</main>
 {:else if session.me}
 	<aside class="hidden lg:block fixed inset-y-0 w-[230px]">{@render sidebar()}</aside>
@@ -196,9 +201,7 @@
 			<a class="max-sm:ml-auto" aria-label="Alerts" href={resolve('/alerts')}><Bell size={18} /></a>
 		</header>
 		<main class="max-w-[1450px] mx-auto px-4 md:px-[3.3%] py-6 md:py-8 stack">
-			{#if server.failed}<p role="alert" class="error">
-					Server metrics unavailable. Retrying…
-				</p>{/if}
+			{#if server.failed}<p role="alert" class="error">Server metrics unavailable. Retrying…</p>{/if}
 			{@render children()}
 		</main>
 	</div>

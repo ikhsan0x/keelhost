@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Paged from '#lib/components/Paged.svelte';
 	import { resolve } from '$app/paths';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { api, message, when, type Schemas } from '#lib/panel.svelte.ts';
@@ -53,33 +54,39 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if visible.length}
 	<div class="sheet">
-		<table class="responsive">
-			<thead>
-				<tr><th>#</th><th>Job</th><th>App</th><th>State</th><th>Attempts</th><th>Updated</th><th>Error</th></tr>
-			</thead>
-			<tbody>
-				{#each visible as j (j.id)}
-					<tr>
-						<td data-label="#">{j.id}</td>
-						<td data-label="Job">{KINDS[j.kind] ?? j.kind}</td>
-						<td data-label="App">
-							{#if j.app && j.kind !== 'remove_app'}
-								<a href={resolve('/apps/[slug]', { slug: j.app })}>{j.app}</a>
-							{:else}{j.app ?? '–'}{/if}
-						</td>
-						<td data-label="State">
-							<StatusBadge
-								label={j.state}
-								ok={j.state === 'succeeded' ? true : j.state === 'failed' ? false : null}
-							/>
-						</td>
-						<td data-label="Attempts">{j.attempts}</td>
-						<td data-label="Updated">{when(j.updated_at)}</td>
-						<td data-label="Error">{j.last_error ?? ''}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
+		<Paged items={visible} label="Jobs" reset={filter}>
+			{#snippet children(rows)}
+				<table class="responsive">
+					<thead>
+						<tr>
+							<th>#</th><th>Job</th><th>App</th><th>State</th><th>Attempts</th><th>Updated</th><th>Error</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each rows as j (j.id)}
+							<tr>
+								<td data-label="#">{j.id}</td>
+								<td data-label="Job">{KINDS[j.kind] ?? j.kind}</td>
+								<td data-label="App">
+									{#if j.app && j.kind !== 'remove_app'}
+										<a href={resolve('/apps/[slug]', { slug: j.app })}>{j.app}</a>
+									{:else}{j.app ?? '–'}{/if}
+								</td>
+								<td data-label="State">
+									<StatusBadge
+										label={j.state}
+										ok={j.state === 'succeeded' ? true : j.state === 'failed' ? false : null}
+									/>
+								</td>
+								<td data-label="Attempts">{j.attempts}</td>
+								<td data-label="Updated">{when(j.updated_at)}</td>
+								<td data-label="Error">{j.last_error ?? ''}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/snippet}
+		</Paged>
 	</div>
 {:else if jobs}<p class="card muted">{jobs.length ? 'No matching jobs.' : 'No jobs yet.'}</p>
 {:else if !error}<div class="placeholder" role="status">Loading jobs…</div>{/if}

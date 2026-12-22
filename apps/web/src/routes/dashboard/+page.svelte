@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Paged from '#lib/components/Paged.svelte';
 	import { resolve } from '$app/paths';
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
@@ -137,32 +138,36 @@
 		<a class="text-xs" href={resolve('/')}>View all apps →</a>
 	</div>
 	{#if overview?.apps.length}
-		<table class="responsive">
-			<thead>
-				<tr><th>App</th><th>Health</th><th>CPU</th><th>Memory</th><th>Restarts</th><th>Response</th></tr>
-			</thead>
-			<tbody>
-				{#each overview.apps as a (a.slug)}
-					{@const h = health(a)}
-					<tr>
-						<td data-label="App">
-							<a href={resolve('/apps/[slug]', { slug: a.slug })} class="flex gap-2 items-center">
-								<span class="chip"><Box size={17} /></span>{a.slug}
-							</a>
-						</td>
-						<td data-label="Health"><StatusBadge label={h.label} ok={h.ok} /></td>
-						<td data-label="CPU">{pct(a.cpu_pct, 1)}</td>
-						<td data-label="Memory">
-							{bytes(a.mem_bytes)}{a.mem_limit_bytes ? ` / ${bytes(a.mem_limit_bytes)}` : ''}
-						</td>
-						<td data-label="Restarts">{a.restart_count ?? '–'}</td>
-						<td data-label="Response">
-							{a.latency_ms !== null && a.latency_ms !== undefined ? `${a.latency_ms} ms` : '–'}
-						</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
+		<Paged items={overview.apps} label="Applications">
+			{#snippet children(rows)}
+				<table class="responsive">
+					<thead>
+						<tr><th>App</th><th>Health</th><th>CPU</th><th>Memory</th><th>Restarts</th><th>Response</th></tr>
+					</thead>
+					<tbody>
+						{#each rows as a (a.slug)}
+							{@const h = health(a)}
+							<tr>
+								<td data-label="App">
+									<a href={resolve('/apps/[slug]', { slug: a.slug })} class="flex gap-2 items-center">
+										<span class="chip"><Box size={17} /></span>{a.slug}
+									</a>
+								</td>
+								<td data-label="Health"><StatusBadge label={h.label} ok={h.ok} /></td>
+								<td data-label="CPU">{pct(a.cpu_pct, 1)}</td>
+								<td data-label="Memory">
+									{bytes(a.mem_bytes)}{a.mem_limit_bytes ? ` / ${bytes(a.mem_limit_bytes)}` : ''}
+								</td>
+								<td data-label="Restarts">{a.restart_count ?? '–'}</td>
+								<td data-label="Response">
+									{a.latency_ms !== null && a.latency_ms !== undefined ? `${a.latency_ms} ms` : '–'}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/snippet}
+		</Paged>
 	{:else}
 		<p class="muted p-4">No apps yet.</p>
 	{/if}

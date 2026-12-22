@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Info from '@lucide/svelte/icons/info';
@@ -24,7 +25,14 @@
 	});
 </script>
 
-<div bind:this={region} popover="manual" class="toaster" role="region" aria-label="Notifications">
+<div
+	bind:this={region}
+	popover="manual"
+	class="toaster"
+	class:editor={page.route.id === '/apps/[slug]/editor'}
+	role="region"
+	aria-label="Notifications"
+>
 	{#each toasts.items as toast (toast.id)}
 		{@const Icon = ICONS[toast.kind]}
 		<div
@@ -43,3 +51,10 @@
 		</div>
 	{/each}
 </div>
+
+<style>
+	.toaster.editor {
+		top: auto;
+		bottom: 3.5rem;
+	}
+</style>
