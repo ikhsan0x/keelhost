@@ -77,6 +77,8 @@ while IFS= read -r f; do
       ;;
     # Nightly fuzz workflow and the optional local commit-msg hook.
     fuzz/* | scripts/git-hooks/*) ;;
+    # The landing page and the logo: static files that no job builds.
+    brand/* | landing/*) ;;
     *)
       echo "unknown path, running every job: $f" >&2
       all=true
