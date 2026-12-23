@@ -27,3 +27,6 @@ apps/web/build-demo/
 .env.*
 *.pem
 *.key
+
+# Built landing page (node landing/build.mjs)
+landing/dist/
