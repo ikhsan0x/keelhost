@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Keelhost"><title>Keelhost</title><style>
+.boat{transform-origin:32px 49px;animation:rock 5s ease-in-out 1.6s infinite}
+.hull{animation:rise .7s cubic-bezier(.2,.8,.2,1) both}
+.keel{transform-box:fill-box;transform-origin:50% 0;animation:drop .5s cubic-bezier(.2,.8,.2,1.3) .45s both}
+.sail{transform-box:fill-box;transform-origin:50% 100%;animation:hoist .7s cubic-bezier(.2,.8,.2,1.2) both}
+.main{animation-delay:.7s}.jib{animation-delay:.9s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes drop{from{transform:scaleY(0)}to{transform:none}}
+@keyframes hoist{from{opacity:0;transform:scaleY(0)}to{opacity:1;transform:none}}
+@keyframes rock{0%,100%{transform:rotate(0)}25%{transform:rotate(-3deg)}75%{transform:rotate(3deg)}}
+@media (prefers-reduced-motion:reduce){.boat,.hull,.keel,.sail{animation:none}}
+</style><g class="boat"><path class="sail main" fill="#C4F889" d="M30 7L30 37L7.5 37Z"/><path class="sail jib" fill="#7FE0C4" d="M34 13L34 37L52 37Z"/><path class="keel" fill="#FFB547" d="M26 49L38 49L32 57Z"/><path class="hull" fill="#C4F889" d="M6 41L58 41L50 49L14 49Z"/></g></svg>
