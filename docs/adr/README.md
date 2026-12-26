@@ -26,6 +26,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0019](0019-databases.md) | A PostgreSQL database per app | proposed |
 | [0020](0020-private-repositories.md) | Access to private Git repositories | proposed |
 | [0021](0021-passkeys-and-account-recovery.md) | Passkeys, managing two-factor, and account recovery | proposed |
+| [0024](0024-releases-and-updates.md) | Signed releases and updating a server | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.
