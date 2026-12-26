@@ -4,21 +4,23 @@ const repo = "https://github.com/ikhsan0x/keelhost";
 const doc = (p) => `${repo}/blob/main/${p}`;
 const demo = "https://ikhsan0x.github.io/keelhost/dashboard";
 
-const build = `git clone https://github.com/ikhsan0x/keelhost.git
-cd keelhost
-cargo build --release -p keelhost -p keelhost-helper -p keel
-(cd apps/web && bun install --frozen-lockfile && bun run build)
-packaging/caddy/build-caddy.sh dist/
-cp target/release/{keelhost,keelhost-helper,keel} dist/
-cp -R apps/web/build dist/web`;
-const install = `# on your computer, in the repository
-rsync -a packaging dist you@server:keelhost/
-
-# on the server: preview every change, then install
-cd ~/keelhost
-sudo packaging/installer/install.sh --bundle dist --dry-run
-sudo packaging/installer/install.sh --bundle dist`;
-const keel = `sudo keel ssh status              # who can log in with a key
+const version = "0.1.0";
+const download = `# on the server
+v=${version}
+base=${repo}/releases/download/v$v
+curl -fLO "$base/keelhost-$v-linux-amd64.tar.gz" \\
+  -fLO "$base/SHA256SUMS" -fLO "$base/SHA256SUMS.sig"
+curl -fLO https://raw.githubusercontent.com/ikhsan0x/keelhost/main/packaging/release/release-keys
+ssh-keygen -Y verify -f release-keys -I keelhost-release \\
+  -n keelhost-release -s SHA256SUMS.sig < SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf "keelhost-$v-linux-amd64.tar.gz"`;
+const install = `# preview every change, then install
+cd "keelhost-$v"
+sudo packaging/installer/install.sh --dry-run
+sudo packaging/installer/install.sh`;
+const keel = `sudo keel update                  # install the newest release
+sudo keel ssh status              # who can log in with a key
 sudo keel ssh harden --dry-run    # what would change
 keel snapshots                    # backups in the bucket
 keel restore latest               # download and check only`;
@@ -27,7 +29,7 @@ export default {
   name: "Keelhost",
   url: "https://ikhsan0x.github.io/keelhost",
   repo,
-  version: "0.1.0",
+  version,
   license: "https://www.gnu.org/licenses/gpl-3.0.html",
   category: "DeveloperApplication",
   os: "Ubuntu 24.04, Debian 12",
@@ -127,7 +129,7 @@ export default {
       {
         type: "code", id: "install", alt: true, kicker: "Install",
         title: "From a fresh VPS to your first app",
-        lead: "There are no release downloads yet: build the bundle on a Linux machine with the same OS and CPU as your server, then install.",
+        lead: "Download the signed release on your server, check it, then install.",
         points: [
           "Ubuntu 24.04 or Debian 12 with systemd 250 or newer",
           "At least 1 GB RAM and 5 GB free on <code>/var</code>",
@@ -135,7 +137,7 @@ export default {
           "Ports 22, 80 and 443 open, nothing else",
         ],
         tabs: [
-          { label: "1. Build", code: build, note: "Needs Rust 1.97.0, Bun and Go (to build Caddy with xcaddy)." },
+          { label: "1. Download", code: download, note: `Go on only when ssh-keygen prints <code>Good "keelhost-release" signature</code> and sha256sum prints <code>OK</code>. You can also <a href="${doc("README.md#1-get-keelhost")}">build it yourself</a>.` },
           { label: "2. Install", code: install, note: `The installer prints a setup token valid for 30 minutes. Every step: <a href="${doc("packaging/installer/README.md")}">installer README</a>.` },
           { label: "keel", code: keel, note: "The admin command you run on the server over SSH. <code>keel help</code> lists them all." },
         ],
@@ -143,7 +145,7 @@ export default {
       {
         type: "notice", id: "alpha",
         title: "Alpha: use a fresh, disposable VPS",
-        text: "Nobody has run the whole installer on a real VPS yet, and there are no release builds. Please don't use it on a server you care about yet, and tell us what happened if you try it.",
+        text: "The installer has passed on real Ubuntu 24.04 servers, but Debian 12 and the newest features have not been tried on one yet. Please don't use it on a server you care about yet, and tell us what happened if you try it.",
       },
       {
         type: "faq", id: "faq", kicker: "FAQ",
@@ -249,7 +251,7 @@ export default {
       {
         type: "code", id: "install", alt: true, kicker: "Instalasi",
         title: "Dari VPS baru sampai aplikasi pertamamu",
-        lead: "Belum ada file rilis untuk diunduh: build bundle di mesin Linux dengan OS dan CPU yang sama dengan servermu, lalu install.",
+        lead: "Unduh rilis yang sudah ditandatangani di servermu, periksa, lalu install.",
         points: [
           "Ubuntu 24.04 atau Debian 12 dengan systemd 250 atau lebih baru",
           "RAM minimal 1 GB dan ruang kosong 5 GB di <code>/var</code>",
@@ -257,7 +259,7 @@ export default {
           "Port 22, 80 dan 443 terbuka, selain itu tidak perlu",
         ],
         tabs: [
-          { label: "1. Build", code: build, note: "Butuh Rust 1.97.0, Bun dan Go (untuk build Caddy dengan xcaddy)." },
+          { label: "1. Unduh", code: download, note: `Lanjutkan hanya kalau ssh-keygen menampilkan <code>Good "keelhost-release" signature</code> dan sha256sum menampilkan <code>OK</code>. Kamu juga bisa <a href="${doc("README.md#1-get-keelhost")}">build sendiri</a>.` },
           { label: "2. Install", code: install, note: `Installer mencetak setup token yang berlaku 30 menit. Semua langkahnya: <a href="${doc("packaging/installer/README.md")}">README installer</a>.` },
           { label: "keel", code: keel, note: "Perintah admin yang dijalankan di server lewat SSH. <code>keel help</code> menampilkan semuanya." },
         ],
@@ -265,7 +267,7 @@ export default {
       {
         type: "notice", id: "alpha",
         title: "Alpha: pakai VPS baru yang siap dibuang",
-        text: "Belum ada yang menjalankan seluruh installer di VPS sungguhan, dan belum ada build rilis. Jangan dulu dipakai di server yang penting, dan kabari hasilnya kalau kamu mencobanya.",
+        text: "Installer sudah lulus di server Ubuntu 24.04 sungguhan, tetapi Debian 12 dan fitur-fitur terbaru belum pernah dicoba di server sungguhan. Jangan dulu dipakai di server yang penting, dan kabari hasilnya kalau kamu mencobanya.",
       },
       {
         type: "faq", id: "faq", kicker: "FAQ",

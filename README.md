@@ -11,10 +11,11 @@ built to stay small on a 1 GB server.
 > against the real tools (Caddy 2.11.9, Docker 29.10.1, restic 0.16.4 with a
 > local S3 server, OpenSSH 9.6). The installer, HTTPS with Let's Encrypt and
 > the web UI also [passed on real Ubuntu 24.04 servers](docs/runbooks/e2e-vultr.md)
-> in December 2026. These have not been tried for real: Cloudflare DNS,
-> Cloudflare R2 or AWS S3, and Debian 12. The first release is not out yet,
-> so for now you build it yourself. If you try it, use a fresh, disposable
-> VPS, and please report what happened.
+> in December 2026. These have not been tried on a real server yet: the host
+> firewall and SSH blocks, app volumes in backups, app templates, the
+> assistant, `keel update`, Cloudflare DNS, Cloudflare R2 or AWS S3, and
+> Debian 12. If you try it, use a fresh, disposable VPS, and please report
+> what happened.
 
 **[Try the live demo](https://ikhsan0x.github.io/keelhost/dashboard)** (sample data, runs only in
 your browser) or [browse all eleven pages on desktop and mobile](screenshots/README.md).
@@ -144,8 +145,8 @@ start; it has more detail and the full list of checks.
 
 ### 1. Get Keelhost
 
-**Download a release.** The first one is not out yet; it will appear on the
-[Releases page](https://github.com/ikhsan0x/keelhost/releases). On the
+**Download a release.** The [Releases
+page](https://github.com/ikhsan0x/keelhost/releases) lists them all. On the
 server, with the version you want:
 
 ```sh
