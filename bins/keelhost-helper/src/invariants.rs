@@ -10,7 +10,7 @@ use std::ops::RangeInclusive;
 use kh_protocol::{
     AllowRule, AppName, ApplyRoute, BuildImage, EnsureVolume, EnvVar, FirewallRules, ImageRef,
     IpNet, Limits, ListDir, MountPath, PortRange, ReadDump, ReadLogs, RenamePath, RunApp,
-    RunDatabase, RunTask, Upstream, VolumePath, WriteFile,
+    RunDatabase, RunTask, Upstream, VolumePath, WebProtection, WriteFile,
 };
 
 use crate::docker::normalize_repo;
@@ -85,6 +85,12 @@ pub fn check_apply_route(
     }
     if !allow_wildcard_hosts && req.hosts.iter().any(|h| h.is_wildcard()) {
         return violation("wildcard hosts need the DNS-01 Caddy build, which is not enabled");
+    }
+    if req.protection.allow_from.len() > WebProtection::MAX_FROM {
+        return violation(format!(
+            "at most {} addresses may be named for an app",
+            WebProtection::MAX_FROM
+        ));
     }
     match req.upstream {
         Upstream::Loopback { port } => {
@@ -530,6 +536,7 @@ mod tests {
             app: AppName::parse(app).unwrap(),
             hosts: hosts.iter().map(|h| Hostname::parse(h).unwrap()).collect(),
             upstream,
+            protection: WebProtection::default(),
         }
     }
 

@@ -611,6 +611,7 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/volume",
         "/api/apps/{slug}/volume/restore",
         "/api/apps/{slug}/domains",
+        "/api/apps/{slug}/web-protection",
         "/api/apps/{slug}/logs",
         "/api/apps/{slug}/files",
         "/api/apps/{slug}/files/content",
@@ -1410,6 +1411,39 @@ async fn domains_can_be_changed_and_stay_unique() {
         r.body["domains"],
         json!(["new.example.com", "www.example.com"])
     );
+    h.advance(10 * 60);
+    let r = h.call("PUT", uri, Some(body)).await;
+    assert_eq!(r.body["error"], "step_up_required");
+}
+
+#[tokio::test]
+async fn web_protection_is_on_and_can_be_changed() {
+    let mut h = two_apps().await;
+    let uri = "/api/apps/blog/web-protection";
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    let default = json!({"enabled": true, "allow_from": []});
+    assert_eq!(r.body["web_protection"], default);
+    for bad in [json!(["example.com"]), json!(vec!["203.0.113.7"; 33])] {
+        let body = json!({"enabled": true, "allow_from": bad});
+        let r = h.call("PUT", uri, Some(body)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    }
+    let from = json!([" 203.0.113.9/24", "203.0.113.0/24", "2001:DB8::1"]);
+    let body = json!({"enabled": false, "allow_from": from});
+    let r = h.call("PUT", uri, Some(body.clone())).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    assert_eq!(r.body["kind"], "apply_route");
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(
+        r.body["web_protection"],
+        json!({"enabled": false, "allow_from": ["203.0.113.0/24", "2001:db8::1"]})
+    );
+    // The other app keeps its own.
+    let r = h.call("GET", "/api/apps/other", None).await;
+    assert_eq!(r.body["web_protection"], default, "{:?}", r.body);
+    let uri_missing = "/api/apps/nope/web-protection";
+    let r = h.call("PUT", uri_missing, Some(body.clone())).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
     h.advance(10 * 60);
     let r = h.call("PUT", uri, Some(body)).await;
     assert_eq!(r.body["error"], "step_up_required");

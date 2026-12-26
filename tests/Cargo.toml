@@ -15,6 +15,10 @@ name = "helper_caddy"
 path = "integration/helper_caddy.rs"
 
 [[test]]
+name = "real_caddy"
+path = "integration/real_caddy.rs"
+
+[[test]]
 name = "helper_docker"
 path = "integration/helper_docker.rs"
 

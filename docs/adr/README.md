@@ -30,6 +30,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0023](0023-volume-backups.md) | App volumes in backups | proposed |
 | [0024](0024-releases-and-updates.md) | Signed releases and updating a server | proposed |
 | [0028](0028-ssh-login-guard.md) | Blocking addresses that guess SSH passwords | proposed |
+| [0029](0029-web-protection.md) | Protecting apps before a request reaches them | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.

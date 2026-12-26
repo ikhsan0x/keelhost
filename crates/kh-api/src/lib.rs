@@ -27,6 +27,7 @@ mod ssh_guard;
 mod state;
 mod throttle;
 mod uploads;
+mod web_protection;
 
 use std::future::Future;
 
@@ -91,6 +92,7 @@ fn api() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(apps::deploy_app))
         .routes(routes!(app_edit::put_domains))
+        .routes(routes!(web_protection::put_web_protection))
         .routes(routes!(app_edit::roll_back))
         .routes(routes!(runtime::runtime_logs))
         .routes(routes!(runtime::stop_app))

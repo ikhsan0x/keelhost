@@ -43,7 +43,8 @@ UDP, for everyone or for up to 8 addresses.
 A blocked address or network (`203.0.113.7`, `198.51.100.0/24`,
 `2001:db8::/32`) cannot reach your apps or the ports you opened. It can
 still try SSH: the panel can never close SSH, so that no mistake locks you
-out. Failed logins are blocked by themselves (see below), and
+out. To let only some addresses open one app, see
+[web-protection.md](web-protection.md). Failed logins are blocked by themselves (see below), and
 [`keel ssh harden`](ssh.md) turns passwords off altogether.
 
 If your domains go through Cloudflare's proxy (orange cloud), the server

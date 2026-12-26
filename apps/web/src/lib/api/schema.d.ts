@@ -608,6 +608,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/web-protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_web_protection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audit": {
         parameters: {
             query?: never;
@@ -1242,6 +1258,7 @@ export interface components {
             git_access?: components["schemas"]["GitAccessView"] | null;
             /** @description Recent jobs for this app, newest first. */
             jobs: components["schemas"]["JobView"][];
+            web_protection: components["schemas"]["AppWebProtection"];
         };
         AppHealth: {
             /** Format: double */
@@ -1291,6 +1308,18 @@ export interface components {
             /** @description The owner stopped the app; it stays down until started or deployed. */
             stopped: boolean;
             volume?: components["schemas"]["VolumeView"] | null;
+        };
+        AppWebProtection: {
+            /**
+             * @description Addresses or networks that may open the app, at most 32; empty means
+             *     everyone.
+             */
+            allow_from: string[];
+            /**
+             * @description Hides files such as `.env` and `.git`, and adds security headers the
+             *     app does not send itself.
+             */
+            enabled: boolean;
         };
         AuditEventView: {
             action: string;
@@ -4444,6 +4473,58 @@ export interface operations {
             };
             /** @description The app has no volume, or a backup or another restore is running */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_web_protection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppWebProtection"];
+            };
+        };
+        responses: {
+            /** @description Saved; the job updates the route */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

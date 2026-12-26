@@ -148,12 +148,24 @@ function finishDeploy(slug: string, t: number): void {
 export const live = (app: App) => app.deployments.find((d) => d.state === 'live') ?? null;
 
 export function view(app: App): Schemas['AppView'] {
-	const { deployments: _deployments, env: _env, database: _database, git_access: _access, ...rest } = app;
+	const {
+		deployments: _deployments,
+		env: _env,
+		database: _database,
+		git_access: _access,
+		web_protection: _web,
+		...rest
+	} = app;
 	return { ...rest, live: live(app) };
 }
 
 export function detail(app: App): Schemas['AppDetail'] {
-	return { ...app, live: live(app), jobs: state.jobs.filter((j) => j.app === app.slug).slice(0, 10) };
+	return {
+		...app,
+		web_protection: app.web_protection ?? { enabled: true, allow_from: [] },
+		live: live(app),
+		jobs: state.jobs.filter((j) => j.app === app.slug).slice(0, 10)
+	};
 }
 
 /** Wraps a change that the panel allows only after a fresh second factor. */
