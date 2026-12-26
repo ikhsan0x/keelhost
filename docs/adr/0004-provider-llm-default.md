@@ -23,6 +23,8 @@ Option 1 for the MVP (the blueprint recommendation). The default model is
 chosen from runbook eval results (an incident set: 502 from Caddy, restart
 loop, disk > 85%, failed certificate, OOM) and recorded here once decided.
 
+Option 1 is built (ADR-0025), without a default model: the owner enters one.
+
 Limits that apply whatever the provider: custom base URLs are validated
 against SSRF, logs are sanitized (max. 200 lines, secret scanner), 20 tool
 calls / 120 seconds per run, a daily token budget, and `keel ai off`.

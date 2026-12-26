@@ -68,16 +68,19 @@ Working now (alpha):
 - **Monitoring**: host and container charts, alerts (disk full, memory or
   CPU high, app down, restart loop, out of memory, volume almost full,
   database down, backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
+- **Assistant**: finds known causes (crashes, out of memory, wrong port,
+  failed deploys, full disks, missing DNS) without any AI, and proposes plans
+  that run only after you approve them. Optionally ask questions to an AI
+  model of your choice, with your own key; app logs stay on the server unless
+  you share them.
 - **Security**: password plus authenticator-app login with recovery codes,
   a fresh second factor for risky actions, a hash-chained audit log, secrets
   sealed with a master key kept in `systemd-creds`, a firewall that keeps
   containers away from the host and cloud metadata, key-only SSH with
   automatic rollback, and automatic security updates.
 
-Planned, not built yet: the AI operations layer and MCP server (AI may only
-propose plans that you approve), `keel recover`, `keel lockdown` and
-`keel ai off`, remote nodes, app volumes in backups, and signed release
-builds. Architecture decisions are in [docs/adr/](docs/adr/README.md).
+Planned, not built yet: an MCP server, `keel recover`, `keel lockdown`,
+remote nodes, app volumes in backups, and signed release builds. Architecture decisions are in [docs/adr/](docs/adr/README.md).
 
 ## How it works
 
@@ -342,9 +345,10 @@ Run on the server over SSH. `keel help` prints the same list.
 | `keel ssh harden [--root-login no\|prohibit-password] [--minutes N] [--dry-run]` | Key-only SSH logins, rolled back after N minutes (default 10) unless confirmed (root). |
 | `keel ssh confirm` | Keep the hardened settings. Run it from a new SSH login (root). |
 | `keel ssh rollback` | Remove the Keelhost SSH settings (root). |
+| `keel ai off\|on\|status` | Turn every AI feature off at once, on again, or show its state. Run as `sudo -u keelhost`. |
 
-`keel recover`, `keel lockdown` and `keel ai off` appear in `keel help` but
-are not implemented yet.
+`keel recover` and `keel lockdown` appear in `keel help` but are not
+implemented yet.
 
 `snapshots` and `restore` read the repository from `KEELHOST_BACKUP_ENDPOINT`,
 `KEELHOST_BACKUP_BUCKET`, `KEELHOST_BACKUP_PREFIX`, `KEELHOST_BACKUP_REGION`,
@@ -354,8 +358,8 @@ are not implemented yet.
 ## Documentation
 
 - [docs/runbooks/](docs/runbooks/README.md): install, monitoring and alerts,
-  Git builds, backups and restore, volumes, SSH, and the Caddy and port-scan
-  spikes. Each one says what has and has not been tested.
+  the assistant, Git builds, backups and restore, volumes, SSH, and the Caddy
+  and port-scan spikes. Each one says what has and has not been tested.
 - [docs/adr/](docs/adr/README.md): architecture decisions. Most are still
   `proposed`.
 - [docs/threat-model/helper.md](docs/threat-model/helper.md): the root
