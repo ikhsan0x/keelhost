@@ -208,5 +208,7 @@ use it with the API directly, outside the limits on this page. Prefer SSH.
   the panel's address, and the official MCP client library through a real SSH
   server with the restricted key, in the current and the earlier protocol. The
   key gave no shell and no port.
+- In Chrome, in CI: a plan proposed through `keel mcp` shows up under
+  **Assistant** and can be dismissed.
 - Not yet: a conversation in which Claude uses the tools, Claude Desktop, a
   real server with real deploys, and Windows.

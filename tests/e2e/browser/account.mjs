@@ -1,6 +1,7 @@
 // Signing in and account security in a real browser (ADR-0021): setup, a
 // passkey on a virtual device, step-up, a new authenticator, sessions, API
-// tokens (ADR-0034) and `keel recover`. run.sh starts the panel and sets the environment:
+// tokens (ADR-0034), a plan from an AI app over MCP (ADR-0036) and `keel
+// recover`. run.sh starts the panel and sets the environment:
 //
 //   PANEL_URL    http://localhost:<port>
 //   SETUP_TOKEN  from `keel bootstrap-token`
@@ -10,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import { authenticator } from '../lib/totp.mjs';
 
@@ -206,6 +207,32 @@ await step('make an API token and use it in a script', async () => {
 	await page.getByText(/^last used /).waitFor();
 	assert.ok(!(await page.content()).includes(apiToken));
 	await look('tokens');
+});
+
+await step('an AI app proposes a plan, and the owner dismisses it', async () => {
+	const app = { slug: 'blog', source: { kind: 'oci_image', image: 'ghcr.io/acme/blog:1' }, internal_port: 8080 };
+	const made = await page.request.post('/api/apps', { headers: { Origin: PANEL_URL }, data: { ...app, domains: [] } });
+	assert.equal(made.status(), 201, await made.text());
+
+	const env = { ...process.env, KEELHOST_MCP_TOKEN_FILE: join(dirname(STATE_DB), 'mcp', 'token') };
+	const keel = (args, input) =>
+		execFileSync(KEEL, args, { env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
+	keel(['mcp', 'token'], apiToken);
+	const plan = { summary: 'There is <b>newer</b> code', steps: [{ action: 'redeploy', app: 'blog' }] };
+	const params = { name: 'propose_plan', arguments: plan };
+	const { result } = JSON.parse(
+		keel(['mcp'], `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params })}\n`)
+	);
+	assert.equal(result.isError, false, result.content[0].text);
+
+	await page.goto('/assistant');
+	await page.getByRole('heading', { name: 'Proposal · blog' }).waitFor();
+	await page.getByText('over MCP with the API token nightly check').waitFor();
+	await page.getByText('There is <b>newer</b> code').waitFor();
+	await look('proposal');
+	await button('Dismiss').click();
+	await toast('Plan dismissed.');
+	await page.getByText('Dismissed', { exact: true }).waitFor();
 });
 
 await step('keel recover replaces every way in', async () => {
