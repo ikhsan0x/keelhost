@@ -8,7 +8,7 @@ use kh_store::apps::{AppLimits, AppVolume, NewApp};
 
 use super::*;
 use crate::NoDns;
-use crate::source::Fetched;
+use crate::source::{Fetched, RepoAccess};
 
 const DIGEST: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 const BUILT: &str = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
@@ -156,7 +156,12 @@ impl Fetcher for FakeFetcher {
         })
     }
 
-    async fn latest_commit(&self, _: &GitUrl, _: &str) -> Result<String, FetchError> {
+    async fn latest_commit(
+        &self,
+        _: &GitUrl,
+        _: &str,
+        _: Option<&RepoAccess>,
+    ) -> Result<String, FetchError> {
         unreachable!("a deploy clones; it does not ask for the commit first")
     }
 }
@@ -168,8 +173,13 @@ impl Fetcher for Arc<FakeFetcher> {
         self.as_ref().fetch(req).await
     }
 
-    async fn latest_commit(&self, url: &GitUrl, branch: &str) -> Result<String, FetchError> {
-        self.as_ref().latest_commit(url, branch).await
+    async fn latest_commit(
+        &self,
+        url: &GitUrl,
+        branch: &str,
+        access: Option<&RepoAccess>,
+    ) -> Result<String, FetchError> {
+        self.as_ref().latest_commit(url, branch, access).await
     }
 }
 
@@ -453,6 +463,45 @@ async fn fetch_errors_stop_before_the_helper_builds() {
     );
     *fetcher.fail.lock().unwrap() = Some(FetchError::Timeout(Duration::from_secs(1)));
     assert!(d.run(&deploy()).await.unwrap_err().retryable);
+}
+
+#[tokio::test]
+async fn a_private_repository_is_cloned_with_its_token() {
+    let (d, store, _, fetcher, _builds) = setup_with(true, GIT_SOURCE);
+    let source: Source = serde_json::from_str(GIT_SOURCE).unwrap();
+    let (url, _) = source.repository().unwrap();
+    d.run(&deploy()).await.unwrap();
+    let token = RepoAccess::parse(&url, None, "a-good-token").unwrap();
+    access::save(&store, &d.key, "blog", &url, &token, 1).unwrap();
+    d.run(&deploy()).await.unwrap();
+    let with_token: Vec<bool> = fetcher
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.access.is_some())
+        .collect();
+    assert_eq!(with_token, [false, true]);
+
+    // The host's refusal reaches the deployment and is not tried again.
+    *fetcher.fail.lock().unwrap() = Some(FetchError::Access {
+        host: "git.example.com".into(),
+        with_token: true,
+    });
+    let err = d.run(&deploy()).await.unwrap_err();
+    assert!(!err.retryable);
+    let row = &store.deployments("blog", 1).unwrap()[0];
+    let shown = row.error.as_deref().unwrap();
+    assert!(shown.contains("did not accept the access token"), "{shown}");
+
+    // The token goes with the app.
+    store.delete_app("blog").unwrap();
+    assert!(
+        store
+            .secret_names(&access::git_scope("blog"))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

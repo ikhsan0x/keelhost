@@ -35,6 +35,15 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// (name, last change) pairs for a scope, without the sealed values.
+    pub fn secret_names(&self, scope: &str) -> Result<Vec<(String, i64)>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT name, updated_at FROM secrets WHERE scope = ?1 ORDER BY name")?;
+        let rows = stmt.query_map([scope], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn delete_secret(&self, scope: &str, name: &str) -> Result<bool> {
         Ok(self.conn().execute(
             "DELETE FROM secrets WHERE scope = ?1 AND name = ?2",
@@ -83,6 +92,10 @@ mod tests {
                 ("A".to_owned(), b"z".to_vec()),
                 ("B".to_owned(), b"x".to_vec())
             ]
+        );
+        assert_eq!(
+            s.secret_names("app:blog").unwrap(),
+            [("A".to_owned(), 2), ("B".to_owned(), 1)]
         );
         assert!(s.delete_secret("app:blog", "A").unwrap());
         assert_eq!(s.secret("app:blog", "A").unwrap(), None);

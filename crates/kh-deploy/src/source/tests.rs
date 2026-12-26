@@ -58,6 +58,7 @@ fn request(work: &Path, kind: ContextKind) -> FetchRequest {
     FetchRequest {
         url: GitUrl::parse("https://git.example.com/a/b.git").unwrap(),
         branch: "main".into(),
+        access: None,
         kind,
         dest: work.join("builds/blog/3.tar"),
     }
@@ -140,6 +141,46 @@ async fn dockerfile_repository_is_packed_with_its_commit() {
             .count(),
         0
     );
+}
+
+#[tokio::test]
+async fn a_token_leaves_no_trace_in_the_checkout_or_the_build() {
+    let src = repo();
+    let work = tempfile::tempdir().unwrap();
+    let f = fetcher(work.path());
+    let mut req = request(work.path(), ContextKind::StaticSite);
+    let token = "s3cret-token-value";
+    req.access = Some(RepoAccess::parse(&req.url, None, token).unwrap());
+    let kept = work.path().join("kept");
+    let clone = local_clone(src.path())(&kept);
+    let remote = Remote::new(&req.url, req.access.as_ref());
+    f.git(&clone, work.path(), Some(remote)).await.unwrap();
+    let encoded = req.access.as_ref().unwrap().env(req.url.as_str())[2]
+        .1
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_owned();
+    f.clone_and_pack(&req, local_clone(src.path()))
+        .await
+        .unwrap();
+    let mut files = vec![kept];
+    let mut looked = 0;
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if path.symlink_metadata().unwrap().is_file() {
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            assert!(
+                !text.contains(token) && !text.contains(&encoded),
+                "{path:?}"
+            );
+            looked += 1;
+        }
+    }
+    assert!(looked > 5, "looked at {looked} files");
+    let tar = String::from_utf8_lossy(&std::fs::read(&req.dest).unwrap()).into_owned();
+    assert!(!tar.contains(token) && !tar.contains(&encoded));
 }
 
 #[tokio::test]
@@ -294,19 +335,19 @@ async fn the_newest_commit_of_a_branch_is_read_without_a_clone() {
         args
     };
     let nowhere = Path::new("/nonexistent");
-    let out = f.git(&ask("main"), nowhere).await.unwrap();
+    let out = f.git(&ask("main"), nowhere, None).await.unwrap();
     assert_eq!(out.lines().count(), 2, "{out}");
     let first = parse_ls_remote(&out, "main").unwrap();
 
     std::fs::write(src.path().join("new"), "1").unwrap();
     git(src.path(), &["add", "-A"]);
     git(src.path(), &["commit", "-q", "-m", "next"]);
-    let out = f.git(&ask("main"), nowhere).await.unwrap();
+    let out = f.git(&ask("main"), nowhere, None).await.unwrap();
     let second = parse_ls_remote(&out, "main").unwrap();
     assert_ne!(first, second);
     assert!(!work.path().join("checkouts").exists());
 
-    let out = f.git(&ask("gone"), nowhere).await.unwrap();
+    let out = f.git(&ask("gone"), nowhere, None).await.unwrap();
     let e = parse_ls_remote(&out, "gone").unwrap_err();
     assert!(!e.is_transient(), "{e}");
     assert!(parse_ls_remote("not-a-commit\trefs/heads/main\n", "main").is_err());

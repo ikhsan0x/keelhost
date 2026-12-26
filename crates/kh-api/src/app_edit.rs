@@ -12,6 +12,7 @@ use crate::apps::{
     AppView, Limits, SourceBody, container_port, load, slug, validate_domains, view,
 };
 use crate::error::ErrorBody;
+use crate::git_access::drop_unused;
 use crate::jobs::{JobView, enqueue};
 use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
@@ -74,6 +75,7 @@ pub(crate) async fn update_app(
             limits.memory_mib, limits.cpu_millis, limits.pids
         ),
     )?;
+    drop_unused(&state, &auth, &row.slug, &source)?;
     Ok(Json(view(&state, load(&state, &raw)?)?))
 }
 

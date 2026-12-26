@@ -23,6 +23,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 mod databases;
 #[path = "api/files.rs"]
 mod files;
+#[path = "api/git_access.rs"]
+mod git_access;
 #[path = "api/schedules.rs"]
 mod schedules;
 
@@ -111,6 +113,7 @@ impl Harness {
         );
         state = state.with_logs(Arc::new(LogHelper));
         state = state.with_tasks(schedules::tasks(&store, &key, &clock));
+        state = state.with_repos(Arc::new(git_access::FakeHost::default()));
         let volume = files::FakeVolume::new();
         state = state.with_files(volume.clone(), volume.uploads()).unwrap();
         let mut staging = None;
@@ -578,6 +581,7 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/restart",
         "/api/apps/{slug}/deployments/{id}/rollback",
         "/api/apps/{slug}/auto-deploy",
+        "/api/apps/{slug}/git-access",
         "/api/apps/{slug}/database",
         "/api/apps/{slug}/database/dump",
         "/api/apps/{slug}/schedules",
@@ -868,6 +872,7 @@ async fn git_and_static_sources_are_checked() {
     let bad_sources = [
         json!({"kind": "git_dockerfile", "url": "http://github.com/acme/api", "branch": "main"}),
         json!({"kind": "git_dockerfile", "url": "https://user:pw@github.com/acme/api", "branch": "main"}),
+        json!({"kind": "static_site", "url": "https://u:x/pw@github.com/acme/api", "branch": "main"}),
         json!({"kind": "git_dockerfile", "url": "ssh://git@github.com/acme/api", "branch": "main"}),
         json!({"kind": "git_dockerfile", "url": "https://127.0.0.1/acme/api", "branch": "main"}),
         json!({"kind": "git_dockerfile", "url": "https://github.com/acme/api", "branch": "--upload-pack=x"}),

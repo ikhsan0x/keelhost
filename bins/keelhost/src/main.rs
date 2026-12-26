@@ -133,10 +133,12 @@ async fn main() -> anyhow::Result<()> {
     });
     let auto_deploy = AutoDeploy {
         store: store.clone(),
+        key: key.clone(),
         fetcher: fetcher.clone(),
         jobs: jobs.clone(),
         clock: clock(),
     };
+    let repos = Arc::new(fetcher.clone());
     let deployer = Deployer {
         store: store.clone(),
         key: key.clone(),
@@ -208,6 +210,7 @@ async fn main() -> anyhow::Result<()> {
         .with_backups(backups.clone())
         .with_logs(helper.clone())
         .with_tasks(Arc::new(tasks.clone()))
+        .with_repos(repos)
         .with_files(helper, cfg.state_dir.join("uploads"))
         .context("preparing the upload directory")?;
 

@@ -95,6 +95,16 @@ impl Source {
     pub fn is_git(&self) -> bool {
         !matches!(self, Source::OciImage { .. })
     }
+
+    /// The repository and branch of a source that comes from Git.
+    pub fn repository(&self) -> Option<(crate::source::GitUrl, &str)> {
+        match self {
+            Source::GitDockerfile { url, branch, .. } | Source::StaticSite { url, branch } => {
+                Some((crate::source::GitUrl::parse(url).ok()?, branch))
+            }
+            Source::OciImage { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

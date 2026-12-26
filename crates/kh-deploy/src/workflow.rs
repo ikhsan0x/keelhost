@@ -18,6 +18,7 @@ use kh_store::apps::{AppRow, Placement, state};
 use kh_store::jobs::JobRow;
 use kh_store::{Store, StoreError};
 
+use crate::source::access::{self, AccessError};
 use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
 
@@ -108,6 +109,13 @@ fn fetch_fail(e: FetchError) -> Failure {
         Failure::transient(format!("source: {e}"))
     } else {
         Failure::permanent(format!("source: {e}"))
+    }
+}
+
+fn access_fail(e: AccessError) -> Failure {
+    match e {
+        AccessError::Store(e) => store_fail(e),
+        e => Failure::permanent(format!("source: {e}")),
     }
 }
 
@@ -364,11 +372,13 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             .build_dir
             .join(t.name.as_str())
             .join(format!("{build}.tar"));
+        let access = access::load(&self.store, &self.key, &t.row.slug, url).map_err(access_fail)?;
         let fetched = self
             .fetcher
             .fetch(FetchRequest {
                 url: url.clone(),
                 branch: branch.to_owned(),
+                access,
                 kind,
                 dest: dest.clone(),
             })

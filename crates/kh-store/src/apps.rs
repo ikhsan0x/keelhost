@@ -237,8 +237,8 @@ impl Store {
     pub fn delete_app(&self, slug: &str) -> Result<bool> {
         let conn = self.conn();
         conn.execute(
-            "DELETE FROM secrets WHERE scope = ?1",
-            [format!("app:{slug}")],
+            "DELETE FROM secrets WHERE scope IN (?1, ?2)",
+            [format!("app:{slug}"), format!("git:{slug}")],
         )?;
         Ok(conn.execute("DELETE FROM apps WHERE slug = ?1", [slug])? == 1)
     }

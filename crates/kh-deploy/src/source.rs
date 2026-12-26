@@ -8,7 +8,8 @@
 //!   connection is pinned to the address that was checked, so a second
 //!   DNS answer cannot point it somewhere else;
 //! - no redirects, no other protocols, no submodules, no LFS, no tags,
-//!   no credentials and no system or user Git configuration;
+//!   and no system or user Git configuration;
+//! - no credentials but the app's own token for this host ([`access`]);
 //! - a shallow clone of one branch with a time limit.
 //!
 //! The checkout is then packed into a tar ([`tarball`]) under the build
@@ -16,6 +17,7 @@
 //! Dockerfile is checked first ([`lint`]); a static site gets a generated
 //! Dockerfile that serves its files.
 
+pub mod access;
 pub mod lint;
 pub mod tarball;
 
@@ -31,6 +33,7 @@ use kh_core::source::GitUrl;
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 
+pub use access::RepoAccess;
 pub use tarball::Packed;
 
 /// How long a Git host may take to name a branch's commit.
@@ -69,6 +72,8 @@ pub enum ContextKind {
 pub struct FetchRequest {
     pub url: GitUrl,
     pub branch: String,
+    /// The token for a private repository.
+    pub access: Option<RepoAccess>,
     pub kind: ContextKind,
     /// The tar to write; its parent directory is created if missing.
     pub dest: PathBuf,
@@ -92,6 +97,17 @@ pub enum FetchError {
         "{host} resolves to a private or reserved address ({ip}); only public hosts can be cloned"
     )]
     NotPublic { host: String, ip: IpAddr },
+    /// The host asked for a sign-in, refused the token or hides the
+    /// repository. Hosts answer the same for a repository that is not there.
+    #[error("{}", refusal(host, *with_token))]
+    Access { host: String, with_token: bool },
+    /// Redirects are not followed: they could lead to an address that was
+    /// not checked, and would take the token along.
+    #[error(
+        "{host} redirects this URL, which is not followed; use the exact clone URL \
+         (GitLab's ends in .git)"
+    )]
+    Redirect { host: String },
     #[error("git failed: {0}")]
     Git(String),
     #[error("git took longer than {0:?}")]
@@ -101,6 +117,20 @@ pub enum FetchError {
     Source(String),
     #[error("could not write the build context: {0}")]
     Io(String),
+}
+
+fn refusal(host: &str, with_token: bool) -> String {
+    if with_token {
+        format!(
+            "{host} did not accept the access token for this repository; it may have expired, \
+             or it may not cover this repository"
+        )
+    } else {
+        format!(
+            "{host} did not let Keelhost read the repository; check the URL, or save an access \
+             token if the repository is private"
+        )
+    }
 }
 
 impl FetchError {
@@ -124,6 +154,7 @@ pub trait Fetcher: Send + Sync + 'static {
         &self,
         url: &GitUrl,
         branch: &str,
+        access: Option<&RepoAccess>,
     ) -> impl Future<Output = Result<String, FetchError>> + Send;
 }
 
@@ -248,6 +279,27 @@ pub fn clone_args(url: &GitUrl, ip: IpAddr, branch: &str, dest: &Path) -> Vec<Os
     args
 }
 
+/// The HTTP status Git gave up on.
+fn http_status(stderr: &str) -> Option<&str> {
+    stderr
+        .lines()
+        .filter(|l| l.starts_with("fatal: unable to access '"))
+        .find_map(|l| l.rsplit_once("returned error: "))
+        .map(|(_, status)| status.trim())
+}
+
+/// Whether Git's error output says that the host did not let it read the
+/// repository. Text from the host itself starts with `remote:`.
+fn access_refused(stderr: &str) -> bool {
+    matches!(http_status(stderr), Some("401" | "403"))
+        || stderr.lines().any(|l| {
+            l.starts_with("fatal: could not read Username for ")
+                || l.starts_with("fatal: could not read Password for ")
+                || l.starts_with("fatal: Authentication failed for ")
+                || (l.starts_with("fatal: repository '") && l.ends_with("' not found"))
+        })
+}
+
 /// Configuration for every `git` call: nothing from the system or the
 /// user, no other transport, no redirects, no hooks, no credentials.
 fn locked_config() -> Vec<String> {
@@ -267,6 +319,24 @@ fn locked_config() -> Vec<String> {
     .into_iter()
     .flat_map(|c| ["-c".to_owned(), c.to_owned()])
     .collect()
+}
+
+/// The far side of a `git` call.
+#[derive(Clone, Copy)]
+struct Remote<'a> {
+    host: &'a str,
+    url: &'a str,
+    access: Option<&'a RepoAccess>,
+}
+
+impl<'a> Remote<'a> {
+    fn new(url: &'a GitUrl, access: Option<&'a RepoAccess>) -> Self {
+        Self {
+            host: url.host(),
+            url: url.as_str(),
+            access,
+        }
+    }
 }
 
 impl GitFetcher {
@@ -310,10 +380,29 @@ impl GitFetcher {
     }
 
     /// Runs git and returns its stdout. Output is read with a cap, and
-    /// the error keeps only the end of stderr.
-    async fn git(&self, args: &[OsString], home: &Path) -> Result<String, FetchError> {
-        let mut child = self
-            .command(args, home)
+    /// the error keeps only the end of stderr. Only a call with a `remote`
+    /// can see the token.
+    async fn git(
+        &self,
+        args: &[OsString],
+        home: &Path,
+        remote: Option<Remote<'_>>,
+    ) -> Result<String, FetchError> {
+        let mut command = self.command(args, home);
+        if let Some(Remote {
+            url,
+            access: Some(access),
+            ..
+        }) = remote
+        {
+            command.envs(
+                access
+                    .env(url)
+                    .iter()
+                    .map(|(name, value)| (*name, value.as_str())),
+            );
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| FetchError::Io(format!("cannot run git: {e}")))?;
         let mut stdout = child.stdout.take();
@@ -335,7 +424,7 @@ impl GitFetcher {
             .map_err(|_| FetchError::Timeout(self.config.clone_timeout))?;
         let status = status.map_err(|e| FetchError::Io(format!("git: {e}")))?;
         if !status.success() {
-            return Err(FetchError::Git(tail(&String::from_utf8_lossy(&err))));
+            return Err(git_error(&String::from_utf8_lossy(&err), remote));
         }
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
@@ -354,7 +443,9 @@ impl GitFetcher {
             .tempdir_in(&self.config.work_dir)
             .map_err(io)?;
         let checkout = scratch.path().join("src");
-        self.git(&args(&checkout), scratch.path()).await?;
+        let remote = Remote::new(&req.url, req.access.as_ref());
+        self.git(&args(&checkout), scratch.path(), Some(remote))
+            .await?;
         let mut rev_parse: Vec<OsString> =
             locked_config().into_iter().map(OsString::from).collect();
         for a in [
@@ -365,7 +456,7 @@ impl GitFetcher {
         ] {
             rev_parse.push(a.to_owned());
         }
-        let commit = check_commit(self.git(&rev_parse, scratch.path()).await?.trim())?;
+        let commit = check_commit(self.git(&rev_parse, scratch.path(), None).await?.trim())?;
         let kind = req.kind.clone();
         let dest = req.dest.clone();
         let config = self.config.clone();
@@ -390,11 +481,17 @@ impl Fetcher for GitFetcher {
             .await
     }
 
-    async fn latest_commit(&self, url: &GitUrl, branch: &str) -> Result<String, FetchError> {
+    async fn latest_commit(
+        &self,
+        url: &GitUrl,
+        branch: &str,
+        access: Option<&RepoAccess>,
+    ) -> Result<String, FetchError> {
         let ip = self.resolve(url).await?;
         let args = ls_remote_args(url, ip, branch);
         // Git needs no home for this, and must not find one.
-        let ask = self.git(&args, Path::new("/nonexistent"));
+        let remote = Remote::new(url, access);
+        let ask = self.git(&args, Path::new("/nonexistent"), Some(remote));
         let out = tokio::time::timeout(LS_REMOTE_TIMEOUT, ask)
             .await
             .map_err(|_| FetchError::Timeout(LS_REMOTE_TIMEOUT))??;
@@ -488,6 +585,25 @@ fn read_in_tree(root: &Path, rel: &str) -> Result<String, FetchError> {
         .and_then(|f| f.take(lint::MAX_DOCKERFILE_BYTES).read_to_string(&mut text))
         .map_err(|_| FetchError::Source(format!("{rel} is not a UTF-8 text file")))?;
     Ok(text)
+}
+
+/// What a failed `git` call comes to, without the token.
+fn git_error(stderr: &str, remote: Option<Remote<'_>>) -> FetchError {
+    let Some(remote) = remote else {
+        return FetchError::Git(tail(stderr));
+    };
+    let host = remote.host.to_owned();
+    if access_refused(stderr) {
+        let with_token = remote.access.is_some();
+        return FetchError::Access { host, with_token };
+    }
+    if http_status(stderr).is_some_and(|s| s.starts_with('3')) {
+        return FetchError::Redirect { host };
+    }
+    FetchError::Git(match remote.access {
+        Some(a) => tail(&a.redact(stderr)),
+        None => tail(stderr),
+    })
 }
 
 /// The last few lines of git's error output, without control characters.

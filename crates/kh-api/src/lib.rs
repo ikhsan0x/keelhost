@@ -9,6 +9,7 @@ mod backups;
 mod databases;
 mod error;
 mod files;
+mod git_access;
 mod jobs;
 mod monitoring;
 mod runtime;
@@ -107,6 +108,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(schedules::get_run))
         .routes(routes!(apps::build_log))
         .routes(routes!(apps::put_env, apps::delete_env))
+        .routes(routes!(
+            git_access::put_git_access,
+            git_access::delete_git_access
+        ))
         .routes(routes!(apps::put_volume))
         .routes(routes!(apps::list_volumes))
         .routes(routes!(files::list_files, files::remove_file))
