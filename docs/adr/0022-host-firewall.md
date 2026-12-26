@@ -76,9 +76,11 @@ over SSH through a port that stays open.
 
 **Installer.** A first install turns the firewall on, unless ufw is on or
 `--no-firewall` is given. An update never changes it: a server that already
-runs other programs keeps them reachable until the owner decides.
+runs other programs keeps them reachable until the owner decides. `keel
+update rollback` to a version without the firewall takes the rules out of the
+kernel, since that version could neither change nor remove them.
 
-A change needs a fresh code from the authenticator app (ADR-0009); undoing
+A change needs a fresh second factor (ADR-0009, ADR-0021); undoing
 and confirming do not. Every change is in the audit log.
 
 ## Decision

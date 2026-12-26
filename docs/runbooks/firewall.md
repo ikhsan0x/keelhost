@@ -15,7 +15,8 @@ A first install does this for you, unless ufw was on or you used
 
 1. Open **Firewall** in the panel. The list at the bottom shows which ports
    are in use now. Ports you still need: **Keep open**.
-2. Press **Turn on** and enter a code from your authenticator app.
+2. Press **Turn on** and confirm with a passkey or a code from your
+   authenticator app.
 3. Check what else connects to this server (monitoring, a VPN, a database
    client). Then press **Keep the new rules**.
 
