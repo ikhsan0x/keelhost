@@ -29,6 +29,8 @@ use super::saved::{
 /// rollback is finished, so an interrupted update is noticed.
 pub(super) const PENDING: &str = "update.pending";
 const UNITS: &str = "/etc/systemd/system/";
+/// Comes with the first version that has the host firewall (ADR-0022).
+const FIREWALL_UNIT: &str = "keelhost-hostfw.service";
 
 /// Stopped for the update, in this order.
 pub(super) const PANEL_UNITS: [&str; 2] = ["keelhost.service", "keelhost-helper.service"];
@@ -252,6 +254,21 @@ fn remove_new_units(host: &impl Host, info: &Info) {
             && let Err(e) = host.systemctl(&["disable", "--now", unit])
         {
             host.out(&format!("Could not turn off {unit}: {e:#}"));
+        }
+        // Stopping the unit keeps the rules, and the old version could
+        // neither change nor remove them.
+        if unit == Some(FIREWALL_UNIT) {
+            match host.unload_firewall() {
+                Ok(false) => {}
+                Ok(true) => host.out(
+                    "The host firewall is off: the old version does not have it. \
+                     Its rules come back with the next update.",
+                ),
+                Err(e) => host.out(&format!(
+                    "Could not turn off the host firewall: {e:#}. \
+                     Run: sudo nft delete table inet keelhost"
+                )),
+            }
         }
     }
 }

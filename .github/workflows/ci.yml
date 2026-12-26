@@ -72,6 +72,14 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The host firewall against the kernel's own nftables, as root in an
+      # empty network namespace: the runner's network is not touched.
+      - run: |
+          command -v nft || { sudo apt-get update -q && sudo apt-get install -y -q nftables; }
+          cargo test -p keelhost-tests --locked --test firewall_network -- --ignored
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E env PATH=/usr/sbin:/usr/bin:/sbin:/bin unshare --net
+          KEELHOST_TEST_IPV6: "1"
 
   # The architecture lint has its own job so a web-only change, which it
   # scans for raw fetch( calls, does not pay for the full Rust build.

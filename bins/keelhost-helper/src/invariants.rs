@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use kh_protocol::{
-    AppName, ApplyRoute, BuildImage, EnsureVolume, EnvVar, ImageRef, Limits, ListDir, MountPath,
-    ReadDump, ReadLogs, RenamePath, RunApp, RunCache, RunDatabase, RunTask, Upstream, VolumePath,
-    WriteFile,
+    AllowRule, AppName, ApplyRoute, BuildImage, EnsureVolume, EnvVar, FirewallRules, ImageRef,
+    IpNet, Limits, ListDir, MountPath, PortRange, ReadDump, ReadLogs, RenamePath, RunApp, RunCache,
+    RunDatabase, RunTask, Upstream, VolumePath, WriteFile,
 };
 
 use crate::docker::normalize_repo;
@@ -299,6 +299,150 @@ pub fn check_run_database(req: &RunDatabase) -> Result<(), Violation> {
 
 pub fn check_read_dump(req: &ReadDump) -> Result<(), Violation> {
     check_app(&req.app)
+}
+
+/// Ports that never open to the outside, whoever asks: the Caddy admin
+/// API, the Docker API and the panel itself. App ports are refused too;
+/// apps are reached through Caddy.
+pub const CLOSED_PORTS: &[(u16, &str)] = &[
+    (2019, "Caddy's admin API"),
+    (2375, "the Docker API"),
+    (2376, "the Docker API"),
+    (8470, "the Keelhost panel"),
+];
+
+/// Services that are taken over within hours when the whole internet can
+/// reach them. They only open to addresses the owner names.
+pub const PRIVATE_PORTS: &[(u16, &str)] = &[
+    (111, "rpcbind"),
+    (445, "SMB"),
+    (1433, "SQL Server"),
+    (2049, "NFS"),
+    (2379, "etcd"),
+    (3306, "MySQL"),
+    (5432, "PostgreSQL"),
+    (5984, "CouchDB"),
+    (6379, "Redis"),
+    (9200, "Elasticsearch"),
+    (11211, "Memcached"),
+    (27017, "MongoDB"),
+];
+
+/// The widest network a rule may name. A wider one is a mistake, or a way
+/// around the rules above.
+pub const WIDEST_IPV4: u8 = 8;
+pub const WIDEST_IPV6: u8 = 16;
+
+/// `firewall.status` takes no arguments and only reads.
+pub fn check_firewall_status() {}
+
+/// `ssh_guard.status` and `ssh_guard.set` have no way to name an address,
+/// least of all one to block.
+pub fn check_ssh_guard() {}
+
+/// Lifts one block at a time: an IPv4 address, or an IPv6 address or /64.
+pub fn check_ssh_release(net: &IpNet) -> Result<(), Violation> {
+    if net.prefix() < if net.is_ipv4() { 32 } else { 64 } {
+        return violation(format!("{net} is more than one blocked address"));
+    }
+    Ok(())
+}
+
+/// Rules that are switched off are checked like the others, so nothing
+/// waits in the file for the day the firewall is turned on.
+pub fn check_firewall(
+    rules: &FirewallRules,
+    app_ports: &RangeInclusive<u16>,
+) -> Result<(), Violation> {
+    if rules.allow.len() > FirewallRules::MAX_ALLOW {
+        return violation(format!(
+            "at most {} open ports or port ranges",
+            FirewallRules::MAX_ALLOW
+        ));
+    }
+    if rules.block.len() > FirewallRules::MAX_BLOCK {
+        return violation(format!(
+            "at most {} blocked addresses",
+            FirewallRules::MAX_BLOCK
+        ));
+    }
+    for (i, rule) in rules.allow.iter().enumerate() {
+        check_allow(rule, app_ports)?;
+        let same = |r: &AllowRule| r.transport == rule.transport && r.ports == rule.ports;
+        if rules.allow[..i].iter().any(same) {
+            return violation(format!(
+                "{} {} is listed twice",
+                rule.transport.as_str(),
+                rule.ports
+            ));
+        }
+    }
+    for (i, rule) in rules.block.iter().enumerate() {
+        check_net(&rule.net)?;
+        if rules.block[..i].iter().any(|b| b.net == rule.net) {
+            return violation(format!("{} is blocked twice", rule.net));
+        }
+    }
+    Ok(())
+}
+
+fn check_allow(rule: &AllowRule, app_ports: &RangeInclusive<u16>) -> Result<(), Violation> {
+    let PortRange { first, last } = rule.ports;
+    if first == 0 || last < first {
+        return violation(format!("{first}-{last} is not a port range"));
+    }
+    if first <= *app_ports.end() && last >= *app_ports.start() {
+        return violation(format!(
+            "ports {}-{} belong to apps, which are reached through their domains",
+            app_ports.start(),
+            app_ports.end()
+        ));
+    }
+    if let Some((port, what)) = CLOSED_PORTS.iter().find(|(p, _)| rule.ports.contains(*p)) {
+        return violation(format!("port {port} is {what} and stays closed"));
+    }
+    if rule.from.len() > AllowRule::MAX_FROM {
+        return violation(format!(
+            "at most {} addresses per open port",
+            AllowRule::MAX_FROM
+        ));
+    }
+    rule.from.iter().try_for_each(check_net)?;
+    if rule.from.is_empty()
+        && let Some((port, what)) = PRIVATE_PORTS.iter().find(|(p, _)| rule.ports.contains(*p))
+    {
+        return violation(format!(
+            "port {port} is {what}; name the addresses that may reach it"
+        ));
+    }
+    Ok(())
+}
+
+fn check_net(net: &IpNet) -> Result<(), Violation> {
+    let widest = if net.is_ipv4() {
+        WIDEST_IPV4
+    } else {
+        WIDEST_IPV6
+    };
+    if net.prefix() < widest {
+        return violation(format!("{net} covers too much of the internet"));
+    }
+    let special = match net.addr() {
+        std::net::IpAddr::V4(a) => {
+            a.octets()[0] == 0
+                || a.is_loopback()
+                || a.is_link_local()
+                || a.is_multicast()
+                || a.is_broadcast()
+        }
+        std::net::IpAddr::V6(a) => {
+            a.is_unspecified() || a.is_loopback() || a.is_unicast_link_local() || a.is_multicast()
+        }
+    };
+    if special {
+        return violation(format!("{net} is not an address of another machine"));
+    }
+    Ok(())
 }
 
 /// What holds for every container the helper starts.

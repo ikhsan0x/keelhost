@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppName, BuildLimits, ContextPath, EnvVar, FileEntry, FileVersion, HexBytes, Hostname,
-    ImageDigest, ImageRef, Limits, ListDir, MakeDir, MountPath, ProtocolError, ReadDump, ReadFile,
-    RemovePath, RenamePath, RunCache, RunDatabase, RunTask, Upstream, WriteFile,
+    AppName, ApplyFirewall, BuildLimits, ContextPath, EnvVar, FileEntry, FileVersion,
+    FirewallState, HexBytes, Hostname, ImageDigest, ImageRef, Limits, ListDir, MakeDir, MountPath,
+    ProtocolError, ReadDump, ReadFile, ReleaseSsh, RemovePath, RenamePath, RunCache, RunDatabase,
+    RunTask, SetSshGuard, SshGuardState, TrialRef, Upstream, WriteFile,
 };
 
 /// Bumped on any incompatible change. Both sides must match exactly.
@@ -117,6 +118,27 @@ pub enum Operation {
     /// A piece of that file. Read-only.
     #[serde(rename = "database.read_dump")]
     DatabaseReadDump(ReadDump),
+    /// The host firewall's rules and what listens on the server. Read-only.
+    #[serde(rename = "firewall.status")]
+    FirewallStatus,
+    /// Use new host firewall rules, on trial until they are confirmed.
+    #[serde(rename = "firewall.apply")]
+    FirewallApply(ApplyFirewall),
+    /// Keep the rules that are on trial.
+    #[serde(rename = "firewall.confirm")]
+    FirewallConfirm(TrialRef),
+    /// Go back to the saved rules now.
+    #[serde(rename = "firewall.revert")]
+    FirewallRevert(TrialRef),
+    /// Addresses blocked after failed SSH logins. Read-only.
+    #[serde(rename = "ssh_guard.status")]
+    SshGuardStatus,
+    /// Turn the blocking of such addresses on or off.
+    #[serde(rename = "ssh_guard.set")]
+    SshGuardSet(SetSshGuard),
+    /// Lift the block of one address.
+    #[serde(rename = "ssh_guard.release")]
+    SshGuardRelease(ReleaseSsh),
     /// Start the app's Redis, in place of an earlier one.
     #[serde(rename = "cache.run")]
     CacheRun(RunCache),
@@ -158,6 +180,13 @@ impl Operation {
             Operation::DatabaseRemove(_) => "database.remove",
             Operation::DatabaseDump(_) => "database.dump",
             Operation::DatabaseReadDump(_) => "database.read_dump",
+            Operation::FirewallStatus => "firewall.status",
+            Operation::FirewallApply(_) => "firewall.apply",
+            Operation::FirewallConfirm(_) => "firewall.confirm",
+            Operation::FirewallRevert(_) => "firewall.revert",
+            Operation::SshGuardStatus => "ssh_guard.status",
+            Operation::SshGuardSet(_) => "ssh_guard.set",
+            Operation::SshGuardRelease(_) => "ssh_guard.release",
             Operation::CacheRun(_) => "cache.run",
             Operation::CacheStatus(_) => "cache.status",
             Operation::CacheRemove(_) => "cache.remove",
@@ -510,6 +539,14 @@ pub enum OkDetail {
     },
     /// Made, renamed or removed.
     PathChanged,
+    /// The answer to every `firewall.*` operation.
+    Firewall {
+        state: Box<FirewallState>,
+    },
+    /// The answer to every `ssh_guard.*` operation.
+    SshGuard {
+        state: SshGuardState,
+    },
 }
 
 impl OkDetail {
@@ -811,6 +848,130 @@ mod tests {
                 truncated: true,
             },
         );
+        let frame = encode_frame(&resp).unwrap();
+        assert_eq!(decode_response(&frame[FRAME_HEADER_LEN..]).unwrap(), resp);
+    }
+
+    #[test]
+    fn firewall_rules_have_no_field_for_ssh_or_raw_code() {
+        let wrap = |rules: &str| {
+            format!(
+                r#"{{"version":14,"id":1,"op":{{"name":"firewall.apply","args":{{"base":0,"rules":{rules}}}}}}}"#
+            )
+        };
+        let ok = r#"{"enabled":true,"allow":[{"transport":"udp","ports":{"first":51820,"last":51820},"from":["203.0.113.0/24"],"note":"vpn"}],"block":[{"net":"198.51.100.7","note":""}]}"#;
+        let req = decode_request(wrap(ok).as_bytes()).unwrap();
+        assert!(matches!(req.op, Operation::FirewallApply(_)));
+        for bad in [
+            ok.replace(r#""enabled":true"#, r#""enabled":true,"ssh":false"#),
+            ok.replace(
+                r#""enabled":true"#,
+                r#""enabled":true,"raw":"flush ruleset""#,
+            ),
+            ok.replace(r#""udp""#, r#""udp accept; tcp""#),
+            ok.replace(r#""first":51820"#, r#""first":"51820""#),
+            ok.replace(r#""first":51820"#, r#""first":99999"#),
+            ok.replace("203.0.113.0/24", "any"),
+            ok.replace("198.51.100.7", "198.51.100.7 } accept"),
+            ok.replace(r#""note":"vpn""#, r#""note":"a\nb""#),
+        ] {
+            assert!(decode_request(wrap(&bad).as_bytes()).is_err(), "{bad}");
+        }
+        let extra = br#"{"version":14,"id":1,"op":{"name":"firewall.status","args":{"all":1}}}"#;
+        assert!(decode_request(extra).is_err());
+    }
+
+    #[test]
+    fn firewall_answer_for_the_maximum_fits_one_frame() {
+        use crate::{
+            AllowRule, BlockRule, FirewallRules, IpNet, Listening, PortRange, RuleNote, Transport,
+            Trial,
+        };
+        let net = IpNet::parse("2001:db8:1111:2222:3333:4444:5555:6660/127").unwrap();
+        // Quotes double in JSON, the worst case for a printable note.
+        let note = RuleNote::parse(&"\"".repeat(RuleNote::MAX_LEN)).unwrap();
+        let state = FirewallState {
+            revision: u64::MAX,
+            rules: FirewallRules {
+                enabled: true,
+                allow: vec![
+                    AllowRule {
+                        transport: Transport::Tcp,
+                        ports: PortRange {
+                            first: 60_000,
+                            last: 65_535
+                        },
+                        from: vec![net; AllowRule::MAX_FROM],
+                        note: note.clone(),
+                    };
+                    FirewallRules::MAX_ALLOW
+                ],
+                block: vec![BlockRule { net, note }; FirewallRules::MAX_BLOCK],
+            },
+            trial: Some(Trial {
+                trial: u64::MAX,
+                seconds_left: u32::MAX,
+            }),
+            loaded: false,
+            ssh_ports: vec![65_535; FirewallState::MAX_SSH_PORTS],
+            listening: vec![
+                Listening {
+                    transport: Transport::Tcp,
+                    port: 65_535
+                };
+                FirewallState::MAX_LISTENING
+            ],
+            ufw: false,
+        };
+        let request = Request::new(
+            u64::MAX,
+            Operation::FirewallApply(ApplyFirewall {
+                base: u64::MAX,
+                rules: state.rules.clone(),
+            }),
+        );
+        let frame = encode_frame(&request).unwrap();
+        assert_eq!(decode_request(&frame[FRAME_HEADER_LEN..]).unwrap(), request);
+        let resp = Response::ok(
+            u64::MAX,
+            OkDetail::Firewall {
+                state: Box::new(state),
+            },
+        );
+        let frame = encode_frame(&resp).unwrap();
+        assert_eq!(decode_response(&frame[FRAME_HEADER_LEN..]).unwrap(), resp);
+    }
+
+    #[test]
+    fn nothing_on_the_wire_can_block_an_ssh_address() {
+        let wrap = |op: &str| format!(r#"{{"version":14,"id":1,"op":{op}}}"#);
+        for ok in [
+            r#"{"name":"ssh_guard.status"}"#,
+            r#"{"name":"ssh_guard.set","args":{"enabled":false}}"#,
+            r#"{"name":"ssh_guard.release","args":{"net":"203.0.113.9"}}"#,
+        ] {
+            assert!(decode_request(wrap(ok).as_bytes()).is_ok(), "{ok}");
+        }
+        for bad in [
+            r#"{"name":"ssh_guard.block","args":{"net":"203.0.113.9"}}"#,
+            r#"{"name":"ssh_guard.set","args":{"enabled":true,"blocked":["203.0.113.9"]}}"#,
+            r#"{"name":"ssh_guard.release","args":{"net":"203.0.113.9","block":true}}"#,
+            r#"{"name":"ssh_guard.release","args":{"net":"203.0.113.9 timeout 1s"}}"#,
+        ] {
+            assert!(decode_request(wrap(bad).as_bytes()).is_err(), "{bad}");
+        }
+        let net = crate::IpNet::parse("2001:db8:1111:2222::/64").unwrap();
+        let block = crate::SshBlock {
+            net,
+            seconds_left: u32::MAX,
+        };
+        let state = SshGuardState {
+            enabled: true,
+            watching: false,
+            blocked: vec![block; SshGuardState::MAX_LISTED],
+            total: u32::MAX,
+        };
+        let resp = Response::ok(u64::MAX, OkDetail::SshGuard { state });
         let frame = encode_frame(&resp).unwrap();
         assert_eq!(decode_response(&frame[FRAME_HEADER_LEN..]).unwrap(), resp);
     }

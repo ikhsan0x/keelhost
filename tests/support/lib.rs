@@ -19,8 +19,10 @@ use kh_protocol::{FRAME_HEADER_LEN, Request, Response, decode_len, decode_respon
 use serde_json::{Value, json};
 
 mod fake_docker;
+mod firewall_env;
 mod volume_env;
 pub use fake_docker::{DockerState, FAKE_BUILD_ID, FAKE_DIGEST, FakeDocker, decode};
+pub use firewall_env::{FirewallEnv, fake_firewall, sshd_says, wrong_passwords};
 pub use volume_env::VolumeEnv;
 
 /// One request the fake Caddy received.
@@ -224,6 +226,10 @@ impl Harness {
         adjust(&mut config);
         let server = std::sync::Arc::new(Server::new(config));
         let listener = server.bind().unwrap();
+        let watcher = Arc::clone(&server);
+        thread::spawn(move || watcher.watch_firewall());
+        let watcher = Arc::clone(&server);
+        thread::spawn(move || watcher.watch_ssh());
         thread::spawn(move || server.serve(&listener));
         Harness {
             dir,

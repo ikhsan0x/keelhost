@@ -10,7 +10,9 @@
 //! separate unit mounts (protocol v5, ADR-0012), and stopping, starting and
 //! reading the logs of an app container (protocol v6, ADR-0016), and
 //! the files inside an app's volume (protocol v7, ADR-0017), and one-shot
-//! task containers for schedules (protocol v8, ADR-0018).
+//! task containers for schedules (protocol v8, ADR-0018), and each app's
+//! database (protocol v9, ADR-0019), and the server's own firewall
+//! (protocol v10, ADR-0022) with the SSH guard (v12, ADR-0028).
 
 pub mod cache;
 pub mod caddy;
@@ -21,6 +23,7 @@ pub mod database;
 pub mod docker;
 pub mod dumps;
 pub mod files;
+pub mod firewall;
 pub mod http1;
 pub mod invariants;
 pub mod lifecycle;

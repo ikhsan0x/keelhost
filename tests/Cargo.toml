@@ -23,6 +23,18 @@ name = "helper_database"
 path = "security/helper_database.rs"
 
 [[test]]
+name = "helper_firewall"
+path = "security/helper_firewall.rs"
+
+[[test]]
+name = "helper_ssh_guard"
+path = "security/helper_ssh_guard.rs"
+
+[[test]]
+name = "firewall_network"
+path = "integration/firewall_network.rs"
+
+[[test]]
 name = "helper_files"
 path = "security/helper_files.rs"
 

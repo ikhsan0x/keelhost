@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use kh_deploy::backup::Backups;
 use kh_deploy::source::access::RepoCheck;
-use kh_deploy::{FileAccess, LogReader, TaskStarter, WebhookNotifier};
+use kh_deploy::{FileAccess, FirewallAccess, LogReader, TaskStarter, WebhookNotifier};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
@@ -56,6 +56,8 @@ pub struct Inner {
     pub(crate) tasks: Option<Arc<dyn TaskStarter>>,
     /// Tries tokens of private repositories; `None` without Git.
     pub(crate) repos: Option<Arc<dyn RepoCheck>>,
+    /// The host firewall; `None` when there is no helper.
+    pub(crate) firewall: Option<Arc<dyn FirewallAccess>>,
 }
 
 #[derive(Clone)]
@@ -104,6 +106,7 @@ impl AppState {
             files: None,
             tasks: None,
             repos: None,
+            firewall: None,
         }))
     }
 
@@ -163,6 +166,21 @@ impl AppState {
             }
             Err(shared) => {
                 tracing::error!("repos were added after the state was shared; they stay off");
+                Self(shared)
+            }
+        }
+    }
+
+    /// Adds the host firewall. Call right after [`AppState::new`].
+    #[must_use]
+    pub fn with_firewall(self, firewall: Arc<dyn FirewallAccess>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.firewall = Some(firewall);
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!("the firewall was added after the state was shared; it stays off");
                 Self(shared)
             }
         }

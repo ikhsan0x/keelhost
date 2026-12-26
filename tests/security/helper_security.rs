@@ -169,7 +169,7 @@ fn malformed_and_foreign_requests_are_rejected() {
             ErrorCode::Malformed,
         ),
         (
-            frame(r#"{"version":10,"id":1,"op":{"name":"helper.ping"}}"#),
+            frame(r#"{"version":13,"id":1,"op":{"name":"helper.ping"}}"#),
             ErrorCode::UnsupportedVersion,
         ),
         // An older panel talking to a v3 helper gets a clear answer.

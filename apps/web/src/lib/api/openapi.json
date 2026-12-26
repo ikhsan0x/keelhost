@@ -3580,6 +3580,370 @@
         }
       }
     },
+    "/api/firewall": {
+      "get": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "get_firewall",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The helper runs without a firewall",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "put_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "In use, on trial until it is confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A rule the helper does not allow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is waiting, or the settings changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/confirm": {
+      "post": {
+        "tags": [
+          "firewall"
+        ],
+        "summary": "No step-up: the change it keeps already had one, and a confirmation\nthat waits for a code may come too late.",
+        "operationId": "confirm_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallTrialRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Too late; the earlier rules are back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/revert": {
+      "post": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "revert_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallTrialRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The earlier rules are back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/ssh": {
+      "get": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "get_ssh_guard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The helper runs without a firewall",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "put_ssh_guard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshGuardChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/ssh/unblock": {
+      "post": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "unblock_ssh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshUnblock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/healthz": {
       "get": {
         "tags": [
@@ -4817,6 +5181,23 @@
           }
         }
       },
+      "BlockedAddress": {
+        "type": "object",
+        "required": [
+          "address",
+          "note"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "An IP address or a network such as `203.0.113.0/24`."
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "BuildLog": {
         "type": "object",
         "required": [
@@ -5310,6 +5691,153 @@
           }
         }
       },
+      "FirewallChange": {
+        "type": "object",
+        "required": [
+          "base",
+          "settings"
+        ],
+        "properties": {
+          "base": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`revision` of the settings that were edited.",
+            "minimum": 0
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FirewallSettings"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FirewallSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "allow",
+          "block"
+        ],
+        "properties": {
+          "allow": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenPort"
+            }
+          },
+          "block": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockedAddress"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FirewallTrial": {
+        "type": "object",
+        "required": [
+          "trial",
+          "seconds_left"
+        ],
+        "properties": {
+          "seconds_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "After this the helper goes back to the earlier rules by itself.",
+            "minimum": 0
+          },
+          "trial": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Send this back to keep or undo the change.",
+            "minimum": 0
+          }
+        }
+      },
+      "FirewallTrialRef": {
+        "type": "object",
+        "required": [
+          "trial"
+        ],
+        "properties": {
+          "trial": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "FirewallView": {
+        "type": "object",
+        "required": [
+          "revision",
+          "settings",
+          "loaded",
+          "ssh_ports",
+          "web_ports",
+          "listening",
+          "ufw"
+        ],
+        "properties": {
+          "listening": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListeningPort"
+            },
+            "description": "Ports that programs on the server listen on beyond loopback."
+          },
+          "loaded": {
+            "type": "boolean",
+            "description": "False when the kernel does not have these rules right now."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Send this as `base` with a change.",
+            "minimum": 0
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FirewallSettings",
+            "description": "The rules in use, confirmed or on trial."
+          },
+          "ssh_ports": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Always open while the firewall is on, for every address."
+          },
+          "trial": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FirewallTrial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ufw": {
+            "type": "boolean",
+            "description": "ufw is on too, so an open port also needs a ufw rule."
+          },
+          "web_ports": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Always open while the firewall is on, except for blocked addresses."
+          }
+        }
+      },
       "GitAccessBody": {
         "type": "object",
         "required": [
@@ -5548,6 +6076,23 @@
         },
         "additionalProperties": false
       },
+      "ListeningPort": {
+        "type": "object",
+        "required": [
+          "transport",
+          "port"
+        ],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "transport": {
+            "$ref": "#/components/schemas/PortTransport"
+          }
+        }
+      },
       "LogLineView": {
         "type": "object",
         "required": [
@@ -5645,6 +6190,43 @@
         "properties": {
           "path": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenPort": {
+        "type": "object",
+        "required": [
+          "transport",
+          "first",
+          "last",
+          "from",
+          "note"
+        ],
+        "properties": {
+          "first": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses or networks that may connect; empty means everyone."
+          },
+          "last": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The same as `first` for a single port.",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/PortTransport"
           }
         },
         "additionalProperties": false
@@ -5907,6 +6489,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "PortTransport": {
+        "type": "string",
+        "enum": [
+          "tcp",
+          "udp"
+        ]
       },
       "RecoverBegin": {
         "type": "object",
@@ -6438,6 +7027,79 @@
         ],
         "description": "Where an app's code comes from."
       },
+      "SshBlocked": {
+        "type": "object",
+        "required": [
+          "address",
+          "seconds_left"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "An IPv4 address, or an IPv6 network of the size one server gets."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "SshGuardChange": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SshGuardView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "watching",
+          "blocked",
+          "total"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshBlocked"
+            },
+            "description": "The longest blocks first; `total` counts those left out here too."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "watching": {
+            "type": "boolean",
+            "description": "False when it is on, but the server's SSH log cannot be read."
+          }
+        }
+      },
+      "SshUnblock": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "As in `blocked`, or one address in it."
+          }
+        },
+        "additionalProperties": false
+      },
       "StepUp": {
         "type": "object",
         "properties": {
@@ -6936,6 +7598,10 @@
     {
       "name": "monitoring",
       "description": "Metrics, alerts and the audit log"
+    },
+    {
+      "name": "firewall",
+      "description": "The server's own inbound firewall"
     },
     {
       "name": "backups",
