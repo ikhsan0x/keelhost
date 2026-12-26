@@ -100,6 +100,8 @@ jobs:
       # shellcheck ships with the ubuntu-24.04 runner image.
       - run: shellcheck --version && git ls-files '*.sh' | xargs shellcheck
       - run: scripts/ci/changed-areas.test.sh
+      # Every file the installer writes must be one `keel update` can put back.
+      - run: packaging/installer/managed-paths.test.sh
 
   web:
     needs: changes
