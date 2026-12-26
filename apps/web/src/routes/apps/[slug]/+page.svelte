@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import Cache from '#lib/components/app/Cache.svelte';
 	import BuildLogs from '#lib/components/app/BuildLogs.svelte';
 	import Controls from '#lib/components/app/Controls.svelte';
 	import Database from '#lib/components/app/Database.svelte';
@@ -18,6 +19,7 @@
 	import { bytes, deploymentState, duration, pct } from '#lib/format.ts';
 	import { api, server, message, when, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
+	import { sourceText } from '#lib/source.ts';
 	import Cpu from '@lucide/svelte/icons/cpu';
 	import MemoryStick from '@lucide/svelte/icons/memory-stick';
 	import Timer from '@lucide/svelte/icons/timer';
@@ -56,7 +58,10 @@
 	];
 	const tab = $derived(tabs.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? 'overview');
 	const runtime = $derived(server.overview?.apps.find((a) => a.slug === slug));
-	const builds = $derived(app?.deployments.filter((d) => d.source_commit && !d.rollback_of) ?? []);
+	/** Whether this deployment built an image here: from Git, or a template. */
+	const built = (d: Schemas['DeploymentView']) =>
+		!d.rollback_of && (!!d.source_commit || app?.source.kind === 'template');
+	const builds = $derived(app?.deployments.filter(built) ?? []);
 	const logId = $derived(
 		builds.find((d) => String(d.id) === page.url.searchParams.get('deployment'))?.id ?? builds[0]?.id
 	);
@@ -155,16 +160,6 @@
 
 	function openLog(id: number) {
 		void goto('?tab=logs&deployment=' + id);
-	}
-	function sourceText(s: Schemas['SourceBody']): string {
-		switch (s.kind) {
-			case 'oci_image':
-				return s.image;
-			case 'git_dockerfile':
-				return `${s.url} (${s.branch}, ${s.dockerfile ?? 'Dockerfile'})`;
-			case 'static_site':
-				return `${s.url} (${s.branch}, static site)`;
-		}
 	}
 
 	async function remove() {
@@ -279,7 +274,7 @@
 						</div>
 						<code class="hidden sm:block text-xs">{d.source_commit?.slice(0, 8)}</code>
 						<small>{duration(d)}</small>
-						{#if d.source_commit && !d.rollback_of}<button class="plain" onclick={() => openLog(d.id)}>
+						{#if built(d)}<button class="plain" onclick={() => openLog(d.id)}>
 								Logs <ChevronRight size={14} />
 							</button>{/if}
 					</div>
@@ -315,11 +310,12 @@
 	{:else if tab === 'files'}
 		<Files {slug} volume={app.volume} folder={page.url.searchParams.get('path') ?? ''} />
 	{:else if tab === 'storage'}
-		<Storage {slug} volume={app.volume} onchange={load} />
+		<Storage {slug} volume={app.volume} fixed={app.source.kind === 'template'} onchange={load} />
 	{:else if tab === 'environment'}
 		<Environment {slug} names={app.env} onchange={load} />
 	{:else if tab === 'database'}
 		<Database {app} onchange={load} />
+		<Cache {app} onchange={load} />
 	{:else if tab === 'schedule'}
 		<Schedule {slug} live={!!app.live} stopped={app.stopped} />
 	{:else if tab === 'settings'}

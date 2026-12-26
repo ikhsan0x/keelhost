@@ -7,8 +7,15 @@
 	let {
 		slug,
 		volume,
+		fixed = false,
 		onchange
-	}: { slug: string; volume?: Schemas['VolumeView'] | null; onchange: () => Promise<void> } = $props();
+	}: {
+		slug: string;
+		volume?: Schemas['VolumeView'] | null;
+		/** A template decides where its volume goes. */
+		fixed?: boolean;
+		onchange: () => Promise<void>;
+	} = $props();
 	let volumePath = $state('/data');
 	let volumeMib = $state(1024);
 	let busy = $state(false);
@@ -52,16 +59,18 @@
 			across deploys.
 		</p>
 	{/if}
-	<form class="card" onsubmit={save}>
-		<label>Path inside the container <input bind:value={volumePath} required /></label>
-		{#if !volume}
-			<label>
-				Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required />
-			</label>
-		{/if}
-		<p class="muted">
-			Applies on the next deploy. The size is the disk quota and cannot be changed later from the panel.
-		</p>
-		<button type="submit" disabled={busy}>{volume ? 'Change path' : 'Add volume'}</button>
-	</form>
+	{#if !fixed}
+		<form class="card" onsubmit={save}>
+			<label>Path inside the container <input bind:value={volumePath} required /></label>
+			{#if !volume}
+				<label>
+					Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required />
+				</label>
+			{/if}
+			<p class="muted">
+				Applies on the next deploy. The size is the disk quota and cannot be changed later from the panel.
+			</p>
+			<button type="submit" disabled={busy}>{volume ? 'Change path' : 'Add volume'}</button>
+		</form>
+	{/if}
 </section>

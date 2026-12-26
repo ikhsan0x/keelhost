@@ -1,6 +1,7 @@
 import type { Schemas } from '#lib/panel.svelte.ts';
 
-type Source = Schemas['SourceBody'];
+/** A source the user can choose; a template keeps the one it came with. */
+type Source = Exclude<Schemas['SourceBody'], { kind: 'template' }>;
 
 /** Form values for an app's source; fields of the other kinds are kept. */
 export type SourceForm = {
@@ -42,3 +43,17 @@ export const tokenBody = ({ username, token }: TokenForm): Schemas['GitAccessBod
 
 /** Splits a comma or space separated list of domains. */
 export const splitDomains = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+
+/** Where an app comes from, in one line. */
+export function sourceText(s: Schemas['SourceBody']): string {
+	switch (s.kind) {
+		case 'oci_image':
+			return s.image;
+		case 'git_dockerfile':
+			return `${s.url} (${s.branch}, ${s.dockerfile ?? 'Dockerfile'})`;
+		case 'static_site':
+			return `${s.url} (${s.branch}, static site)`;
+		case 'template':
+			return 'WordPress (template)';
+	}
+}

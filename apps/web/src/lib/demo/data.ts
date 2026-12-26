@@ -177,6 +177,7 @@ function apps(t: number): App[] {
 			stopped: false,
 			auto_deploy: { enabled: true, checked_at: t - 130, error: null },
 			database: {
+				engine: 'postgres',
 				size_mib: 2048,
 				memory_mib: 256,
 				started_at: t - 4 * DAY,
@@ -185,6 +186,7 @@ function apps(t: number): App[] {
 				dump: { at: t - 7 * HOUR, bytes: 34 * MIB },
 				dump_error: null
 			},
+			cache: { memory_mib: 64, started_at: t - 4 * DAY, down: null },
 			env: ['SESSION_SECRET', 'SMTP_HOST'],
 			deployments: [
 				finishedDeployment(48, t - 2 * HOUR, 74, true),
@@ -328,6 +330,13 @@ export function initialState(): DemoState {
 }
 
 export function buildLog(slug: string, d: Schemas['DeploymentView']): string {
+	const wordpress = [
+		'#1 [internal] load build definition from Dockerfile',
+		'#2 [1/4] FROM docker.io/library/wordpress:php8.4-apache',
+		'#3 [2/4] COPY keelhost /opt/keelhost'
+	];
+	// Only a template is built without a commit.
+	if (!d.source_commit) return (d.finished_at ? [...wordpress, `Built ${d.image_digest}`] : wordpress).join('\n');
 	const lines = [
 		`Cloning https://github.com/acme/${slug}.git (main)`,
 		`Checked out ${d.source_commit}`,
