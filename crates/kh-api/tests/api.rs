@@ -624,6 +624,8 @@ async fn openapi_lists_every_route() {
         "/api/firewall",
         "/api/firewall/confirm",
         "/api/firewall/revert",
+        "/api/firewall/ssh",
+        "/api/firewall/ssh/unblock",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }

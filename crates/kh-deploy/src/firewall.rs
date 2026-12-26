@@ -3,7 +3,10 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use kh_protocol::{ApplyFirewall, FirewallState, OkDetail, Operation, TrialRef};
+use kh_protocol::{
+    ApplyFirewall, FirewallState, OkDetail, Operation, ReleaseSsh, SetSshGuard, SshGuardState,
+    TrialRef,
+};
 
 use crate::{Helper, HelperError};
 
@@ -28,21 +31,51 @@ impl From<FirewallOp> for Operation {
     }
 }
 
-pub type FirewallResult = Result<FirewallState, HelperError>;
+/// The operations of the guard against guessed SSH passwords (ADR-0028).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshGuardOp {
+    Status,
+    Set(SetSshGuard),
+    Release(ReleaseSsh),
+}
+
+impl From<SshGuardOp> for Operation {
+    fn from(op: SshGuardOp) -> Self {
+        match op {
+            SshGuardOp::Status => Operation::SshGuardStatus,
+            SshGuardOp::Set(a) => Operation::SshGuardSet(a),
+            SshGuardOp::Release(a) => Operation::SshGuardRelease(a),
+        }
+    }
+}
+
+type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, HelperError>> + Send + 'a>>;
 
 pub trait FirewallAccess: Send + Sync {
-    fn run(&self, op: FirewallOp) -> Pin<Box<dyn Future<Output = FirewallResult> + Send + '_>>;
+    fn run(&self, op: FirewallOp) -> Answer<'_, FirewallState>;
+    fn guard(&self, op: SshGuardOp) -> Answer<'_, SshGuardState>;
 }
 
 impl<H: Helper> FirewallAccess for H {
-    fn run(&self, op: FirewallOp) -> Pin<Box<dyn Future<Output = FirewallResult> + Send + '_>> {
+    fn run(&self, op: FirewallOp) -> Answer<'_, FirewallState> {
         Box::pin(async move {
             match self.call(op.into()).await? {
                 OkDetail::Firewall { state } => Ok(*state),
-                _ => Err(HelperError::Protocol(
-                    "unexpected answer to a firewall operation".into(),
-                )),
+                _ => Err(unexpected()),
             }
         })
     }
+
+    fn guard(&self, op: SshGuardOp) -> Answer<'_, SshGuardState> {
+        Box::pin(async move {
+            match self.call(op.into()).await? {
+                OkDetail::SshGuard { state } => Ok(state),
+                _ => Err(unexpected()),
+            }
+        })
+    }
+}
+
+fn unexpected() -> HelperError {
+    HelperError::Protocol("unexpected answer to a firewall operation".into())
 }
