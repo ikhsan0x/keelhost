@@ -23,6 +23,7 @@ Scheduled commands:
 New commits:
 
 1. **Webhooks.** The panel would have to be reachable from the internet.
+   ADR-0035 adds them later without that; option 2 stays underneath.
 2. **Asking the Git host now and then.**
 
 ## Recommendation

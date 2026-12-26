@@ -54,8 +54,10 @@ Working now (alpha):
   a read-only access token. Each app gets
   its own Docker network, memory and CPU limits, a health check before
   traffic switches, and build logs for Git builds. Runtime logs, stop, start
-  and restart from the app page. Optionally, new commits deploy by themselves
-  within about 5 minutes.
+  and restart from the app page. Optionally, new commits deploy by themselves:
+  within about 5 minutes, or right after a push with a webhook from GitHub,
+  GitLab, Forgejo, Gitea or Bitbucket
+  ([guide](docs/runbooks/deploy-on-push.md)).
 - **Scheduled tasks**: run a command of an app on a cron schedule, in its own
   container with a time limit, with history, output and an alert on failure.
 - **HTTPS** through Caddy. With a Cloudflare API token, deploys also create
@@ -117,7 +119,9 @@ releases for arm64. Architecture decisions are in [docs/adr/](docs/adr/README.md
 - Caddy serves the apps on ports 80 and 443. Apps listen on 127.0.0.1 only.
 
 The panel itself is never exposed to the internet: you reach it through an
-SSH tunnel.
+SSH tunnel. If you open a public address for webhooks, Caddy passes on three
+kinds of requests to a separate, much smaller listener, and nothing else
+([ADR-0035](docs/adr/0035-deploy-on-push.md)).
 
 ## Requirements
 
@@ -244,6 +248,9 @@ Open **Settings**:
   Keelhost checks it with Cloudflare, then stores it encrypted.
 - **Alert webhook** (optional): an HTTPS URL for Slack or Discord. Press
   **Send a test** to check it.
+- **Public address** (optional): one name, such as `hooks.example.com`, where
+  Git hosts and CI jobs can start a deploy. The panel itself stays closed to
+  the internet.
 
 Without a Cloudflare token, point an A record (and AAAA) for each domain at
 the server before you deploy, so Caddy can get the certificate.

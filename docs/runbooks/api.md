@@ -42,6 +42,11 @@ The panel listens on `127.0.0.1:8470` of the server only.
   Whoever has that key reaches the panel's sign-in page and API, but gets no
   shell and no other port.
 
+- **From anywhere, to deploy**: open the public address
+  ([deploy-on-push.md](deploy-on-push.md)). Then `POST /api/apps/{slug}/deploy`
+  and `GET /api/jobs/{id}` also work at `https://<that name>/api/...`, and
+  nothing else does.
+
 ## Call it
 
 Send the token in the `Authorization` header. This says what it may do:
