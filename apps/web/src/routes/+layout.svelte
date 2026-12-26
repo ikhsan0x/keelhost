@@ -39,7 +39,7 @@
 		links.find((l) => l.route === page.route.id || (l.route === '/' && page.params.slug))
 	);
 	// Route ids do not change with the base path the panel is served under.
-	const signedOutPage = (id: string | null) => id === '/setup' || id === '/login';
+	const signedOutPage = (id: string | null) => id === '/setup' || id === '/login' || id === '/recover';
 	const open = $derived(signedOutPage(page.route.id));
 	let drawer = $state<HTMLDialogElement>();
 	let offline = $state(false);

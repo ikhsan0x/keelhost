@@ -14,7 +14,7 @@ export async function perform<T>(
 ): Promise<Result<T> | null> {
 	const result = await guarded(run);
 	if (!result.response.ok) {
-		if (isStepUp(result.error)) toasts.info('Cancelled. This action needs a fresh authenticator code.');
+		if (isStepUp(result.error)) toasts.info('Cancelled. This action needs a fresh code or passkey.');
 		else toasts.error(message(result.error));
 		return null;
 	}

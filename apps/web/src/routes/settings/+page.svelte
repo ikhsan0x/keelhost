@@ -1,11 +1,9 @@
 <script lang="ts">
-	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import AccountSecurity from '#lib/components/account/AccountSecurity.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
-	import { api, message, session, type Schemas } from '#lib/panel.svelte.ts';
+	import { api, message, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
 
-	/** At or below this many recovery codes the account card warns. */
-	const LOW_CODES = 2;
 	let settings = $state<Schemas['Settings'] | null>(null);
 	let v4 = $state('');
 	let v6 = $state('');
@@ -159,24 +157,7 @@
 			</button>
 		</form>
 	</section>
-	{#if session.me}
-		<section class="card">
-			<h2>Account</h2>
-			<div class="row text-[13px]">
-				<span class="text-muted">Username</span><strong>{session.me.username}</strong>
-			</div>
-			<div class="row text-[13px]">
-				<span class="text-muted">Recovery codes left</span>
-				<StatusBadge
-					label={String(session.me.recovery_codes_left)}
-					ok={session.me.recovery_codes_left > LOW_CODES}
-				/>
-			</div>
-			<p class="muted">
-				{session.me.recovery_codes_left > LOW_CODES
-					? 'Each code signs you in once if you lose your authenticator.'
-					: 'You are almost out of recovery codes. Without one, losing your authenticator locks you out.'}
-			</p>
-		</section>
-	{/if}
 </div>
+
+<h2 class="text-lg mt-4" id="security">Account security</h2>
+<AccountSecurity />

@@ -5,12 +5,14 @@
 //!   id of the key that sealed it, and is bound to its scope and name.
 //! - [`password`]: Argon2id password hashing.
 //! - [`totp`]: RFC 6238 one-time codes with replay protection.
+//! - [`passkey`]: the server side of WebAuthn.
 //! - [`token`]: random tokens (sessions, bootstrap, recovery codes) that
 //!   are stored only as SHA-256 hashes.
 //!
 //! Nothing in this crate logs, and every type holding a secret redacts it
 //! in `Debug`.
 
+pub mod passkey;
 pub mod password;
 pub mod token;
 pub mod totp;

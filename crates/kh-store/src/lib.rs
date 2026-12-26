@@ -6,6 +6,7 @@
 //! through it, so there is exactly one writer and transactions never
 //! interleave. Calls are blocking; async callers use `spawn_blocking`.
 
+pub mod account;
 pub mod alerts;
 pub mod app_edit;
 pub mod apps;
@@ -18,6 +19,7 @@ pub mod databases;
 pub mod jobs;
 pub mod kv;
 pub mod metrics;
+pub mod passkeys;
 pub mod schedules;
 
 pub use metrics::MetricsDb;
@@ -95,6 +97,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0010_databases",
         include_str!("../../../migrations/state/0010_databases.sql"),
+    ),
+    (
+        "0011_account_security",
+        include_str!("../../../migrations/state/0011_account_security.sql"),
     ),
     (
         "0016_app_services",
@@ -226,6 +232,44 @@ mod tests {
             .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, STATE_MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn an_account_from_before_passkeys_keeps_working() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = STATE_MIGRATIONS
+            .iter()
+            .position(|(name, _)| *name == "0011_account_security")
+            .unwrap();
+        migrate(&mut conn, &STATE_MIGRATIONS[..before]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, password_hash, totp_sealed, created_at)
+                 VALUES (1, 'owner', 'hash', x'00', 1);
+             INSERT INTO sessions (token_hash, user_id, created_at, last_seen, expires_at)
+                 VALUES ('a', 1, 1, 1, 9), ('b', 1, 1, 1, 9);
+             INSERT INTO bootstrap_tokens (token_hash, expires_at) VALUES ('t', 9);",
+        )
+        .unwrap();
+
+        migrate(&mut conn, STATE_MIGRATIONS).unwrap();
+
+        let id: Vec<u8> = conn
+            .query_row("SELECT webauthn_id FROM users", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(id.len(), 32);
+        let names: i64 = conn
+            .query_row(
+                "SELECT count(DISTINCT public_id) FROM sessions
+                 WHERE length(public_id) = 16 AND signed_in_with = 'authenticator'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(names, 2, "both sessions stay, each with a name of its own");
+        let purpose: String = conn
+            .query_row("SELECT purpose FROM bootstrap_tokens", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(purpose, "setup");
     }
 
     #[test]

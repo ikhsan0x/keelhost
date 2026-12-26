@@ -25,6 +25,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0018](0018-schedules-and-auto-deploy.md) | Scheduled tasks and automatic deploys | proposed |
 | [0019](0019-databases.md) | A PostgreSQL database per app | proposed |
 | [0020](0020-private-repositories.md) | Access to private Git repositories | proposed |
+| [0021](0021-passkeys-and-account-recovery.md) | Passkeys, managing two-factor, and account recovery | proposed |
 | [0026](0026-app-templates.md) | App templates, WordPress first | proposed |
 | [0027](0027-mariadb-and-redis.md) | MariaDB and Redis per app | proposed |
 

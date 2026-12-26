@@ -12,10 +12,11 @@
 //   E2E_GIT_URL      public Git repository with a Dockerfile (optional)
 //   E2E_STATIC_URL   public Git repository with an index.html (optional)
 //   E2E_S3_*         optional backup target; without it backups are skipped
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
+import { authenticator } from '../lib/totp.mjs';
 
 const env = process.env;
 const BASE = env.PANEL_URL ?? 'http://localhost:8470';
@@ -34,43 +35,8 @@ function result(status, name, detail = '') {
 	console.log(`RESULT\t${status}\t${name}\t${clean}`);
 }
 
-// --- TOTP (RFC 6238), parameters from the otpauth:// URI -------------------
-function base32(s) {
-	const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-	let bits = '';
-	for (const c of s.replace(/=+$/, '').toUpperCase()) {
-		const v = abc.indexOf(c);
-		if (v < 0) throw new Error('bad base32');
-		bits += v.toString(2).padStart(5, '0');
-	}
-	const out = [];
-	for (let i = 0; i + 8 <= bits.length; i += 8) out.push(parseInt(bits.slice(i, i + 8), 2));
-	return Buffer.from(out);
-}
-const totp = { key: null, digits: 6, period: 30, algo: 'sha1', last: -1 };
-function enroll(secret, uri) {
-	const q = new URL(uri).searchParams;
-	totp.key = base32(q.get('secret') ?? secret);
-	totp.digits = Number(q.get('digits') ?? 6);
-	totp.period = Number(q.get('period') ?? 30);
-	totp.algo = (q.get('algorithm') ?? 'SHA1').toLowerCase();
-}
-// A fresh code: the server refuses a step that was already used, so this
-// waits for the next step when needed.
-async function code() {
-	let step = Math.floor(Date.now() / 1000 / totp.period);
-	while (step <= totp.last) {
-		await new Promise((r) => setTimeout(r, 1000));
-		step = Math.floor(Date.now() / 1000 / totp.period);
-	}
-	totp.last = step;
-	const msg = Buffer.alloc(8);
-	msg.writeBigUInt64BE(BigInt(step));
-	const h = createHmac(totp.algo, totp.key).update(msg).digest();
-	const off = h[h.length - 1] & 0xf;
-	const n = (h.readUInt32BE(off) & 0x7fffffff) % 10 ** totp.digits;
-	return String(n).padStart(totp.digits, '0');
-}
+/** Makes codes once the setup page has shown its secret. */
+let code;
 
 // --- browser ---------------------------------------------------------------
 const browser = await chromium.launch();
@@ -157,9 +123,8 @@ await step('setup page', async () => {
 	await page.getByLabel('Setup token').fill(env.SETUP_TOKEN ?? '');
 	await page.getByLabel('Username').fill(USERNAME);
 	await page.getByRole('button', { name: 'Continue' }).click();
-	const secret = (await page.locator('p:has-text("Secret:") code').textContent({ timeout: 15000 })).trim();
-	const uri = (await page.locator('p:has-text("Or open:") code').textContent()).trim();
-	enroll(secret, uri);
+	const link = page.locator('a[href^="otpauth:"]');
+	code = authenticator(await link.getAttribute('href', { timeout: 15000 }));
 	await shot('setup-totp');
 	await page.getByLabel(/^Password/).fill(PASSWORD);
 	await page.getByLabel('Code from the app').fill(await code());

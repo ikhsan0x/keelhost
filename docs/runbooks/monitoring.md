@@ -60,6 +60,10 @@ one-line message, plus an `alert` object with `key`, `kind`, `subject`,
 `firing`, `message` and `at`. Sending a test needs a session with a recent
 second factor at medium risk; saving or removing the URL needs high risk.
 
+Messages about the owner's account, such as a new passkey or a changed
+password, go to the same webhook with a `notice` object in place of `alert`
+([account.md](account.md)).
+
 ## Audit log
 
 The Audit log page reads `GET /api/audit` newest first, 50 at a time, with
