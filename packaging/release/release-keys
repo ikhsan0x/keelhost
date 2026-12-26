@@ -1,0 +1,10 @@
+# Public keys that may sign Keelhost releases, in ssh's allowed_signers
+# format (see "ALLOWED SIGNERS" in ssh-keygen(1)). `keel` is built with this
+# file inside, and `keel update` installs nothing that is not signed by one
+# of these keys. docs/runbooks/release.md says how to make and change a key.
+#
+# One line per key:
+#   keelhost-release namespaces="keelhost-release" ssh-ed25519 AAAA...
+#
+# No key has been made yet, so the release workflow refuses to sign and
+# `keel update` refuses to install.

@@ -10,7 +10,8 @@ yanked = "deny"
 ignore = []
 
 [licenses]
-# Permissive licenses only for dependencies. Revisit after ADR-0002.
+# Permissive licenses only for dependencies. All of these may be combined
+# with GPL-3.0, the license of Keelhost itself (ADR-0002).
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
@@ -27,7 +28,7 @@ confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
 [licenses.private]
-# Workspace crates are unpublished and licensed by ADR-0002.
+# Workspace crates are unpublished and under GPL-3.0 (ADR-0002).
 ignore = true
 
 [bans]

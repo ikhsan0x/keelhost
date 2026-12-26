@@ -1,0 +1,33 @@
+# Every file and directory install.sh writes outside the state directories,
+# one absolute path per line. `keel update` copies these before it runs the
+# new version's installer, and puts them back when the update fails or on
+# `keel update rollback`.
+#
+# Add a line here when install.sh starts writing a new file;
+# managed-paths.test.sh fails until you do. Keep lines for files that are
+# no longer written, so older servers can still go back.
+#
+# Not listed on purpose: /etc/keelhost/master-key.cred (an update never
+# touches it) and the databases in /var/lib/keelhost, which `keel update`
+# copies itself.
+/usr/lib/keelhost
+/usr/share/keelhost/web
+/usr/bin/keel
+/usr/bin/caddy
+/etc/keelhost/helper.env
+/etc/docker/daemon.json
+/etc/docker/daemon.json.before-keelhost
+/etc/caddy/keelhost-bootstrap.json
+/etc/sysctl.d/90-keelhost.conf
+/etc/modules-load.d/keelhost.conf
+/etc/apt/apt.conf.d/20auto-upgrades
+/etc/apt/apt.conf.d/52keelhost-unattended-upgrades
+/etc/systemd/system/caddy.service
+/etc/systemd/system/caddy.service.d/keelhost.conf
+/etc/systemd/system/keelhost.service
+/etc/systemd/system/keelhost-helper.service
+/etc/systemd/system/keelhost-firewall.service
+/etc/systemd/system/keelhost-hostfw.service
+/etc/systemd/system/keelhost-volumes.service
+/etc/systemd/system/keelhost-volumes.path
+/etc/systemd/system/keelhost-ssh-guard.service

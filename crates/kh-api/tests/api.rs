@@ -19,14 +19,20 @@ use tower::ServiceExt;
 use wiremock::matchers::{bearer_token, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "api/account.rs"]
+mod account;
 #[path = "api/assistant.rs"]
 mod assistant;
 #[path = "api/databases.rs"]
 mod databases;
 #[path = "api/files.rs"]
 mod files;
+#[path = "api/firewall.rs"]
+mod firewall;
 #[path = "api/git_access.rs"]
 mod git_access;
+#[path = "api/passkeys.rs"]
+mod passkeys;
 #[path = "api/schedules.rs"]
 mod schedules;
 
@@ -42,6 +48,8 @@ struct Harness {
     time: Arc<AtomicI64>,
     jobs: Arc<Notify>,
     cookie: Option<String>,
+    /// Where the browser has the panel open.
+    host: &'static str,
     totp: Option<TotpSecret>,
     volume: Arc<files::FakeVolume>,
     /// Holds the backup staging directory while backups are on.
@@ -117,6 +125,7 @@ impl Harness {
         state = state.with_logs(Arc::new(LogHelper));
         state = state.with_tasks(schedules::tasks(&store, &key, &clock));
         state = state.with_repos(Arc::new(git_access::FakeHost::default()));
+        state = state.with_firewall(firewall::FakeFirewall::new());
         let volume = files::FakeVolume::new();
         state = state.with_files(volume.clone(), volume.uploads()).unwrap();
         let mut staging = None;
@@ -139,6 +148,7 @@ impl Harness {
             time,
             jobs,
             cookie: None,
+            host: HOST,
             totp: None,
             volume,
             _staging: staging,
@@ -163,7 +173,7 @@ impl Harness {
         let mut req = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::HOST, HOST);
+            .header(header::HOST, self.host);
         if let Some(o) = origin {
             req = req.header(header::ORIGIN, o);
         }
@@ -190,7 +200,11 @@ impl Harness {
     }
 
     async fn call(&mut self, method: &str, uri: &str, body: Option<Value>) -> Reply {
-        let r = self.send(method, uri, body, Some(ORIGIN)).await;
+        let origin = match self.host {
+            HOST => ORIGIN.to_owned(),
+            other => format!("http://{other}"),
+        };
+        let r = self.send(method, uri, body, Some(&origin)).await;
         if let Some(c) = set_cookie(&r) {
             self.cookie = (!c.is_empty()).then_some(c);
         }
@@ -203,6 +217,27 @@ impl Harness {
         self.advance(30);
         let step = u64::try_from(self.now()).unwrap() / 30;
         format!("{:06}", self.totp.as_ref().unwrap().code_at_step(step))
+    }
+
+    /// Reads the secret of a new authenticator, as scanning the QR code does.
+    fn enroll(&mut self, enrollment: &Value) {
+        let secret = enrollment["secret"].as_str().unwrap();
+        let bytes = data_encoding::BASE32_NOPAD
+            .decode(secret.as_bytes())
+            .unwrap();
+        self.totp = Some(TotpSecret::from_bytes(&bytes));
+    }
+
+    /// Signs in from a new browser with a password and one more field.
+    async fn sign_in(&mut self, password: &str, factor: &str, value: Value) -> Reply {
+        self.cookie = None;
+        let mut body = json!({"username": "kevin", "password": password});
+        body[factor] = value;
+        self.call("POST", "/api/auth/login", Some(body)).await
+    }
+
+    async fn status(&mut self, method: &str, uri: &str, body: Option<Value>) -> StatusCode {
+        self.call(method, uri, body).await.status
     }
 
     /// Runs first-account setup and leaves the harness signed in.
@@ -219,11 +254,7 @@ impl Harness {
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-        let secret = r.body["secret"].as_str().unwrap();
-        let bytes = data_encoding::BASE32_NOPAD
-            .decode(secret.as_bytes())
-            .unwrap();
-        self.totp = Some(TotpSecret::from_bytes(&bytes));
+        self.enroll(&r.body);
         let code = self.code();
         let r = self
             .call(
@@ -573,6 +604,7 @@ async fn openapi_lists_every_route() {
         "/api/backups/run",
         "/api/apps/{slug}/volume",
         "/api/apps/{slug}/domains",
+        "/api/apps/{slug}/web-protection",
         "/api/apps/{slug}/logs",
         "/api/apps/{slug}/files",
         "/api/apps/{slug}/files/content",
@@ -601,6 +633,11 @@ async fn openapi_lists_every_route() {
         "/api/assistant/runs/{id}",
         "/api/assistant/plans/{id}/approve",
         "/api/assistant/plans/{id}/dismiss",
+        "/api/firewall",
+        "/api/firewall/confirm",
+        "/api/firewall/revert",
+        "/api/firewall/ssh",
+        "/api/firewall/ssh/unblock",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }
@@ -1356,6 +1393,39 @@ async fn domains_can_be_changed_and_stay_unique() {
         r.body["domains"],
         json!(["new.example.com", "www.example.com"])
     );
+    h.advance(10 * 60);
+    let r = h.call("PUT", uri, Some(body)).await;
+    assert_eq!(r.body["error"], "step_up_required");
+}
+
+#[tokio::test]
+async fn web_protection_is_on_and_can_be_changed() {
+    let mut h = two_apps().await;
+    let uri = "/api/apps/blog/web-protection";
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    let default = json!({"enabled": true, "allow_from": []});
+    assert_eq!(r.body["web_protection"], default);
+    for bad in [json!(["example.com"]), json!(vec!["203.0.113.7"; 33])] {
+        let body = json!({"enabled": true, "allow_from": bad});
+        let r = h.call("PUT", uri, Some(body)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    }
+    let from = json!([" 203.0.113.9/24", "203.0.113.0/24", "2001:DB8::1"]);
+    let body = json!({"enabled": false, "allow_from": from});
+    let r = h.call("PUT", uri, Some(body.clone())).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    assert_eq!(r.body["kind"], "apply_route");
+    let r = h.call("GET", "/api/apps/blog", None).await;
+    assert_eq!(
+        r.body["web_protection"],
+        json!({"enabled": false, "allow_from": ["203.0.113.0/24", "2001:db8::1"]})
+    );
+    // The other app keeps its own.
+    let r = h.call("GET", "/api/apps/other", None).await;
+    assert_eq!(r.body["web_protection"], default, "{:?}", r.body);
+    let uri_missing = "/api/apps/nope/web-protection";
+    let r = h.call("PUT", uri_missing, Some(body.clone())).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
     h.advance(10 * 60);
     let r = h.call("PUT", uri, Some(body)).await;
     assert_eq!(r.body["error"], "step_up_required");

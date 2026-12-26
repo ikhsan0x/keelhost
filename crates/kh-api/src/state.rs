@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use kh_deploy::backup::Backups;
 use kh_deploy::source::access::RepoCheck;
-use kh_deploy::{FileAccess, LogReader, TaskStarter};
+use kh_deploy::{FileAccess, FirewallAccess, LogReader, TaskStarter, WebhookNotifier};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
 
+use crate::challenges::Challenges;
 use crate::files::Files;
 use crate::uploads::Uploads;
 
@@ -47,6 +48,8 @@ pub struct Inner {
     /// Wakes the job worker when a job is queued.
     pub(crate) jobs: Arc<Notify>,
     pub(crate) config: ApiConfig,
+    /// Passkey requests waiting for the browser's answer.
+    pub(crate) challenges: Challenges,
     /// Off-site backups; `None` when the panel runs without them.
     pub(crate) backups: Option<Arc<Backups>>,
     /// Reads runtime logs through the helper; `None` when there is none.
@@ -57,6 +60,8 @@ pub struct Inner {
     pub(crate) tasks: Option<Arc<dyn TaskStarter>>,
     /// Tries tokens of private repositories; `None` without Git.
     pub(crate) repos: Option<Arc<dyn RepoCheck>>,
+    /// The host firewall; `None` when there is no helper.
+    pub(crate) firewall: Option<Arc<dyn FirewallAccess>>,
     /// Wakes the plan runner when a plan is approved.
     pub(crate) plan_approved: Arc<Notify>,
 }
@@ -101,11 +106,13 @@ impl AppState {
             clock,
             jobs,
             config,
+            challenges: Challenges::default(),
             backups: None,
             logs: None,
             files: None,
             tasks: None,
             repos: None,
+            firewall: None,
             plan_approved: Arc::new(Notify::new()),
         }))
     }
@@ -189,6 +196,21 @@ impl AppState {
         }
     }
 
+    /// Adds the host firewall. Call right after [`AppState::new`].
+    #[must_use]
+    pub fn with_firewall(self, firewall: Arc<dyn FirewallAccess>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.firewall = Some(firewall);
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!("the firewall was added after the state was shared; it stays off");
+                Self(shared)
+            }
+        }
+    }
+
     /// Adds the file manager. `upload_dir` must be the helper's
     /// `--upload-dir`; it is created, and emptied of old uploads. Call right
     /// after [`AppState::new`].
@@ -225,5 +247,17 @@ impl AppState {
     ) -> crate::ApiResult<()> {
         self.store.audit(actor, action, target, detail)?;
         Ok(())
+    }
+
+    /// Tells the owner about a change to how the account is protected,
+    /// through the alert webhook if one is set. Runs in the background: a
+    /// slow or broken webhook never holds up or undoes the change.
+    pub(crate) fn tell_owner(&self, message: String) {
+        let notifier = WebhookNotifier {
+            store: self.store.clone(),
+            key: self.key.clone(),
+        };
+        let at = self.now();
+        tokio::spawn(async move { notifier.notice(&message, at).await });
     }
 }

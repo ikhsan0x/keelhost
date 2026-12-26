@@ -4,12 +4,378 @@
     "title": "Keelhost panel API",
     "description": "Session-cookie API used by the Keelhost web UI.",
     "license": {
-      "name": "UNLICENSED",
-      "identifier": "UNLICENSED"
+      "name": "GPL-3.0-only",
+      "identifier": "GPL-3.0-only"
     },
     "version": "0.0.1"
   },
   "paths": {
+    "/api/account": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "get_account",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/authenticator": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Switches to the new authenticator and ends every other session.",
+        "operationId": "confirm_authenticator",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthenticatorCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Makes a secret for a new authenticator. The current one keeps working\nuntil the new one is confirmed with a code.",
+        "operationId": "begin_authenticator",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollment"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/passkeys": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "add_passkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyCreated"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/passkeys/begin": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Starts adding a passkey. The answer goes to `/api/account/passkeys`.",
+        "operationId": "begin_adding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCreation"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account has 20 passkeys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/passkeys/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "delete_passkey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Passkey id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/password": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Also ends every other session.",
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/recovery-codes": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "operationId": "replace_recovery_codes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/sessions": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Ends every session but the one that asks.",
+        "operationId": "end_other_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsEnded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Ending sessions needs no fresh second factor: it only takes access\naway, and it is what the owner does first when something looks wrong.",
+        "operationId": "end_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/alerts": {
       "get": {
         "tags": [
@@ -2510,6 +2876,75 @@
         }
       }
     },
+    "/api/apps/{slug}/web-protection": {
+      "put": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "put_web_protection",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppWebProtection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Saved; the job updates the route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assistant": {
       "get": {
         "tags": [
@@ -3051,6 +3486,15 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -3061,6 +3505,35 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login/passkey": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts a sign-in with a passkey. The answer goes to `/api/auth/login`\nwith the username and password. Says nothing about which accounts or\npasskeys exist.",
+        "operationId": "begin_login",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3139,6 +3612,15 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -3149,6 +3631,44 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/step-up/passkey": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts a step-up with a passkey. The answer goes to `/api/auth/step-up`.",
+        "operationId": "begin_step_up",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3409,6 +3929,370 @@
         }
       }
     },
+    "/api/firewall": {
+      "get": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "get_firewall",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The helper runs without a firewall",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "put_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "In use, on trial until it is confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A rule the helper does not allow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another change is waiting, or the settings changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/confirm": {
+      "post": {
+        "tags": [
+          "firewall"
+        ],
+        "summary": "No step-up: the change it keeps already had one, and a confirmation\nthat waits for a code may come too late.",
+        "operationId": "confirm_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallTrialRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Too late; the earlier rules are back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/revert": {
+      "post": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "revert_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirewallTrialRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The earlier rules are back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirewallView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/ssh": {
+      "get": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "get_ssh_guard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The helper runs without a firewall",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "put_ssh_guard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshGuardChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/ssh/unblock": {
+      "post": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "unblock_ssh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshUnblock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/healthz": {
       "get": {
         "tags": [
@@ -3608,6 +4492,94 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recover/begin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts resetting the account with a token from `keel recover`.",
+        "operationId": "recover_begin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoverBegin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoverBegun"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recover/complete": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Replaces the password, the authenticator and the recovery codes, and\nremoves every passkey and session.",
+        "operationId": "recover_complete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoverComplete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sets the session cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupDone"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3989,6 +4961,46 @@
   },
   "components": {
     "schemas": {
+      "AccountView": {
+        "type": "object",
+        "required": [
+          "username",
+          "password_changed_at",
+          "authenticator_changed_at",
+          "recovery_codes_left",
+          "passkeys",
+          "sessions"
+        ],
+        "properties": {
+          "authenticator_changed_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyView"
+            }
+          },
+          "password_changed_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recovery_codes_left": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionView"
+            }
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "AlertView": {
         "type": "object",
         "required": [
@@ -4049,6 +5061,7 @@
             "required": [
               "deployments",
               "env",
+              "web_protection",
               "jobs"
             ],
             "properties": {
@@ -4094,6 +5107,9 @@
                   "$ref": "#/components/schemas/JobView"
                 },
                 "description": "Recent jobs for this app, newest first."
+              },
+              "web_protection": {
+                "$ref": "#/components/schemas/AppWebProtection"
               }
             }
           }
@@ -4281,6 +5297,27 @@
             ]
           }
         }
+      },
+      "AppWebProtection": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "allow_from"
+        ],
+        "properties": {
+          "allow_from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses or networks that may open the app, at most 32; empty means\neveryone."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Hides files such as `.env` and `.git`, and adds security headers the\napp does not send itself."
+          }
+        },
+        "additionalProperties": false
       },
       "ApprovePlan": {
         "type": "object",
@@ -4484,6 +5521,19 @@
           }
         }
       },
+      "AuthenticatorCode": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Current code from the new authenticator."
+          }
+        },
+        "additionalProperties": false
+      },
       "AutoDeployBody": {
         "type": "object",
         "required": [
@@ -4562,6 +5612,23 @@
             ]
           }
         }
+      },
+      "BlockedAddress": {
+        "type": "object",
+        "required": [
+          "address",
+          "note"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "An IP address or a network such as `203.0.113.0/24`."
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "BuildLog": {
         "type": "object",
@@ -4977,6 +6044,153 @@
           }
         }
       },
+      "FirewallChange": {
+        "type": "object",
+        "required": [
+          "base",
+          "settings"
+        ],
+        "properties": {
+          "base": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`revision` of the settings that were edited.",
+            "minimum": 0
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FirewallSettings"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FirewallSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "allow",
+          "block"
+        ],
+        "properties": {
+          "allow": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenPort"
+            }
+          },
+          "block": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockedAddress"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FirewallTrial": {
+        "type": "object",
+        "required": [
+          "trial",
+          "seconds_left"
+        ],
+        "properties": {
+          "seconds_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "After this the helper goes back to the earlier rules by itself.",
+            "minimum": 0
+          },
+          "trial": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Send this back to keep or undo the change.",
+            "minimum": 0
+          }
+        }
+      },
+      "FirewallTrialRef": {
+        "type": "object",
+        "required": [
+          "trial"
+        ],
+        "properties": {
+          "trial": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "FirewallView": {
+        "type": "object",
+        "required": [
+          "revision",
+          "settings",
+          "loaded",
+          "ssh_ports",
+          "web_ports",
+          "listening",
+          "ufw"
+        ],
+        "properties": {
+          "listening": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListeningPort"
+            },
+            "description": "Ports that programs on the server listen on beyond loopback."
+          },
+          "loaded": {
+            "type": "boolean",
+            "description": "False when the kernel does not have these rules right now."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Send this as `base` with a change.",
+            "minimum": 0
+          },
+          "settings": {
+            "$ref": "#/components/schemas/FirewallSettings",
+            "description": "The rules in use, confirmed or on trial."
+          },
+          "ssh_ports": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Always open while the firewall is on, for every address."
+          },
+          "trial": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FirewallTrial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ufw": {
+            "type": "boolean",
+            "description": "ufw is on too, so an open port also needs a ufw rule."
+          },
+          "web_ports": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Always open while the firewall is on, except for blocked addresses."
+          }
+        }
+      },
       "GitAccessBody": {
         "type": "object",
         "required": [
@@ -5215,6 +6429,23 @@
         },
         "additionalProperties": false
       },
+      "ListeningPort": {
+        "type": "object",
+        "required": [
+          "transport",
+          "port"
+        ],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "transport": {
+            "$ref": "#/components/schemas/PortTransport"
+          }
+        }
+      },
       "LogLineView": {
         "type": "object",
         "required": [
@@ -5241,13 +6472,26 @@
         "type": "object",
         "required": [
           "username",
-          "password",
-          "code"
+          "password"
         ],
         "properties": {
           "code": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "A TOTP code, or a recovery code (`xxxx-xxxx-xxxx-xxxx`)."
+          },
+          "passkey": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PasskeyAnswer",
+                "description": "In place of a code: the answer to `/api/auth/login/passkey`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "password": {
             "type": "string"
@@ -5262,12 +6506,21 @@
         "type": "object",
         "required": [
           "username",
-          "recovery_codes_left"
+          "recovery_codes_left",
+          "signed_in_with",
+          "passkey_works_here"
         ],
         "properties": {
+          "passkey_works_here": {
+            "type": "boolean",
+            "description": "True if one of the account's passkeys works at this address."
+          },
           "recovery_codes_left": {
             "type": "integer",
             "format": "int64"
+          },
+          "signed_in_with": {
+            "$ref": "#/components/schemas/SignedInWith"
           },
           "step_up_until": {
             "type": [
@@ -5290,6 +6543,43 @@
         "properties": {
           "path": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenPort": {
+        "type": "object",
+        "required": [
+          "transport",
+          "first",
+          "last",
+          "from",
+          "note"
+        ],
+        "properties": {
+          "first": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses or networks that may connect; empty means everyone."
+          },
+          "last": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The same as `first` for a single port.",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/PortTransport"
           }
         },
         "additionalProperties": false
@@ -5324,6 +6614,234 @@
             }
           }
         }
+      },
+      "PasskeyAnswer": {
+        "type": "object",
+        "description": "What `navigator.credentials.get()` answered.",
+        "required": [
+          "id",
+          "client_data_json",
+          "authenticator_data",
+          "signature"
+        ],
+        "properties": {
+          "authenticator_data": {
+            "type": "string"
+          },
+          "client_data_json": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          },
+          "user_handle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyCreated": {
+        "type": "object",
+        "description": "What `navigator.credentials.create()` answered.",
+        "required": [
+          "name",
+          "client_data_json",
+          "authenticator_data",
+          "public_key",
+          "algorithm",
+          "transports"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From `getPublicKeyAlgorithm()`."
+          },
+          "authenticator_data": {
+            "type": "string",
+            "description": "From `getAuthenticatorData()`."
+          },
+          "client_data_json": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shown in the list of passkeys."
+          },
+          "public_key": {
+            "type": "string",
+            "description": "From `getPublicKey()`: DER SubjectPublicKeyInfo."
+          },
+          "transports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "From `getTransports()`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyCreation": {
+        "type": "object",
+        "description": "Options for `navigator.credentials.create()`.",
+        "required": [
+          "challenge",
+          "rp_id",
+          "timeout_ms",
+          "user_id",
+          "username",
+          "algorithms",
+          "exclude"
+        ],
+        "properties": {
+          "algorithms": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "COSE algorithm numbers in order of preference."
+          },
+          "challenge": {
+            "type": "string"
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyRef"
+            },
+            "description": "Devices that already hold a passkey for this account."
+          },
+          "rp_id": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Random, so it says nothing about the account."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "PasskeyRef": {
+        "type": "object",
+        "description": "Points at a passkey the browser may use. Binary values are base64url\nwithout padding throughout.",
+        "required": [
+          "id",
+          "transports"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "transports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hints on how to reach the device, such as `usb` or `internal`."
+          }
+        }
+      },
+      "PasskeyRequest": {
+        "type": "object",
+        "description": "Options for `navigator.credentials.get()`.",
+        "required": [
+          "challenge",
+          "rp_id",
+          "timeout_ms",
+          "credentials"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string"
+          },
+          "credentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyRef"
+            },
+            "description": "Empty when signing in: the panel does not say which passkeys exist,\nand the browser offers those it has for this host name."
+          },
+          "rp_id": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PasskeyView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "host",
+          "works_here",
+          "synced",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "host": {
+            "type": "string",
+            "description": "The host name it works at."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "synced": {
+            "type": "boolean",
+            "description": "True if the device keeps a copy elsewhere, such as a cloud account."
+          },
+          "works_here": {
+            "type": "boolean",
+            "description": "True if that is where the panel is open now."
+          }
+        }
+      },
+      "PasswordChange": {
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string"
+          },
+          "new_password": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "PlanView": {
         "type": "object",
@@ -5398,6 +6916,13 @@
           }
         }
       },
+      "PortTransport": {
+        "type": "string",
+        "enum": [
+          "tcp",
+          "udp"
+        ]
+      },
       "ProviderBody": {
         "type": "object",
         "required": [
@@ -5469,6 +6994,72 @@
           "share_logs": {
             "type": "boolean",
             "description": "App and build log lines may be sent to the provider."
+          }
+        }
+      },
+      "RecoverBegin": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Printed by `keel recover` on the server."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecoverBegun": {
+        "type": "object",
+        "required": [
+          "username",
+          "enrollment"
+        ],
+        "properties": {
+          "enrollment": {
+            "$ref": "#/components/schemas/TotpEnrollment"
+          },
+          "username": {
+            "type": "string",
+            "description": "The account that will be reset."
+          }
+        }
+      },
+      "RecoverComplete": {
+        "type": "object",
+        "required": [
+          "token",
+          "password",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Current code from the new authenticator."
+          },
+          "password": {
+            "type": "string",
+            "description": "The new password."
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecoveryCodes": {
+        "type": "object",
+        "required": [
+          "recovery_codes"
+        ],
+        "properties": {
+          "recovery_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Shown once. The earlier codes stop working."
           }
         }
       },
@@ -5669,6 +7260,53 @@
         },
         "additionalProperties": false
       },
+      "SessionView": {
+        "type": "object",
+        "required": [
+          "id",
+          "browser",
+          "signed_in_with",
+          "created_at",
+          "last_seen",
+          "current"
+        ],
+        "properties": {
+          "browser": {
+            "type": "string",
+            "description": "Browser and system, such as `Firefox on Windows`."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "True for the session that asked."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_seen": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "signed_in_with": {
+            "$ref": "#/components/schemas/SignedInWith"
+          }
+        }
+      },
+      "SessionsEnded": {
+        "type": "object",
+        "required": [
+          "ended"
+        ],
+        "properties": {
+          "ended": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "Settings": {
         "allOf": [
           {
@@ -5757,14 +7395,28 @@
       "SetupStatus": {
         "type": "object",
         "required": [
-          "needed"
+          "needed",
+          "passkeys"
         ],
         "properties": {
           "needed": {
             "type": "boolean",
             "description": "True until the first account exists."
+          },
+          "passkeys": {
+            "type": "boolean",
+            "description": "True if a passkey can be used to sign in at this address."
           }
         }
+      },
+      "SignedInWith": {
+        "type": "string",
+        "description": "The second factor a session was started with.",
+        "enum": [
+          "authenticator",
+          "recovery_code",
+          "passkey"
+        ]
       },
       "SnapshotView": {
         "type": "object",
@@ -5856,6 +7508,79 @@
         ],
         "description": "Where an app's code comes from."
       },
+      "SshBlocked": {
+        "type": "object",
+        "required": [
+          "address",
+          "seconds_left"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "An IPv4 address, or an IPv6 network of the size one server gets."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "SshGuardChange": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SshGuardView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "watching",
+          "blocked",
+          "total"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshBlocked"
+            },
+            "description": "The longest blocks first; `total` counts those left out here too."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "watching": {
+            "type": "boolean",
+            "description": "False when it is on, but the server's SSH log cannot be read."
+          }
+        }
+      },
+      "SshUnblock": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "As in `blocked`, or one address in it."
+          }
+        },
+        "additionalProperties": false
+      },
       "StartRun": {
         "type": "object",
         "properties": {
@@ -5878,12 +7603,23 @@
       },
       "StepUp": {
         "type": "object",
-        "required": [
-          "code"
-        ],
         "properties": {
           "code": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passkey": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PasskeyAnswer",
+                "description": "In place of a code: the answer to `/api/auth/step-up/passkey`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -6168,7 +7904,7 @@
         "properties": {
           "otpauth_uri": {
             "type": "string",
-            "description": "`otpauth://` URI for authenticator apps."
+            "description": "`otpauth://` URI for authenticator apps, shown as a QR code."
           },
           "secret": {
             "type": "string",
@@ -6324,7 +8060,11 @@
   "tags": [
     {
       "name": "auth",
-      "description": "Setup, login and step-up"
+      "description": "Setup, login, step-up and recovery"
+    },
+    {
+      "name": "account",
+      "description": "Passkeys, authenticator, password and sessions"
     },
     {
       "name": "apps",
@@ -6353,6 +8093,10 @@
     {
       "name": "monitoring",
       "description": "Metrics, alerts and the audit log"
+    },
+    {
+      "name": "firewall",
+      "description": "The server's own inbound firewall"
     },
     {
       "name": "backups",

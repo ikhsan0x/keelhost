@@ -11,6 +11,7 @@
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Settings from '@lucide/svelte/icons/settings';
+	import Shield from '@lucide/svelte/icons/shield';
 	import Menu from '@lucide/svelte/icons/menu';
 	import Server from '@lucide/svelte/icons/server';
 	import LogOut from '@lucide/svelte/icons/log-out';
@@ -34,6 +35,7 @@
 		{ route: '/assistant', label: 'Assistant', icon: Sparkles },
 		{ route: '/audit', label: 'Audit log', icon: History },
 		{ route: '/backups', label: 'Backups', icon: Database, group: 'System' },
+		{ route: '/firewall', label: 'Firewall', icon: Shield },
 		{ route: '/settings', label: 'Settings', icon: Settings }
 	] as const;
 	const demo = import.meta.env.MODE === 'demo';
@@ -41,7 +43,7 @@
 		links.find((l) => l.route === page.route.id || (l.route === '/' && page.params.slug))
 	);
 	// Route ids do not change with the base path the panel is served under.
-	const signedOutPage = (id: string | null) => id === '/setup' || id === '/login';
+	const signedOutPage = (id: string | null) => id === '/setup' || id === '/login' || id === '/recover';
 	const open = $derived(signedOutPage(page.route.id));
 	let drawer = $state<HTMLDialogElement>();
 	let offline = $state(false);

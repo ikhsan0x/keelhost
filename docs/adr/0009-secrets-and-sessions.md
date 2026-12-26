@@ -38,9 +38,9 @@ logged, never shown back in the UI and never sent to an LLM.
   Only their SHA-256 hash is stored; the cookie holds the token.
 - **Sessions.** Cookie `__Host-kh_session`, `Secure; HttpOnly;
   SameSite=Strict; Path=/`. Idle timeout 30 minutes, absolute lifetime 12
-  hours, a new token on every login. Step-up (TOTP again) is valid for 5
-  minutes and is required for Medium-risk actions; High-risk actions will
-  need a passkey from phase 4 and use TOTP step-up until then.
+  hours, a new token on every login. Step-up (TOTP again, or a passkey,
+  ADR-0021) is valid for 5 minutes and is required for Medium- and High-risk
+  actions.
 - **Brute force.** After 5 failures for a username, logins for it are
   locked for 1 minute, doubling up to 1 hour. The lock is keyed by
   username, not IP, because the panel normally sits behind one reverse

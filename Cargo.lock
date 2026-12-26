@@ -1021,13 +1021,20 @@ name = "keel"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "hex",
  "kh-core",
  "kh-deploy",
  "kh-secrets",
  "kh-store",
+ "reqwest",
+ "rusqlite",
  "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "wiremock",
  "zeroize",
 ]
 
@@ -1096,6 +1103,7 @@ dependencies = [
 name = "kh-api"
 version = "0.0.1"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "data-encoding",
  "futures-util",
@@ -1226,11 +1234,14 @@ name = "kh-secrets"
 version = "0.0.1"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "chacha20poly1305",
  "data-encoding",
  "getrandom 0.4.4",
  "hex",
  "hmac",
+ "serde",
+ "serde_json",
  "sha1",
  "sha2",
  "subtle",
@@ -2700,6 +2711,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "cargo_metadata",
+ "serde_json",
  "tempfile",
 ]
 

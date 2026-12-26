@@ -6,6 +6,7 @@
 //! through it, so there is exactly one writer and transactions never
 //! interleave. Calls are blocking; async callers use `spawn_blocking`.
 
+pub mod account;
 pub mod alerts;
 pub mod app_edit;
 pub mod apps;
@@ -18,7 +19,9 @@ pub mod databases;
 pub mod jobs;
 pub mod kv;
 pub mod metrics;
+pub mod passkeys;
 pub mod schedules;
+pub mod web_protection;
 
 pub use metrics::MetricsDb;
 
@@ -26,7 +29,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -97,8 +100,16 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/state/0010_databases.sql"),
     ),
     (
+        "0011_account_security",
+        include_str!("../../../migrations/state/0011_account_security.sql"),
+    ),
+    (
         "0013_assistant",
         include_str!("../../../migrations/state/0013_assistant.sql"),
+    ),
+    (
+        "0014_web_protection",
+        include_str!("../../../migrations/state/0014_web_protection.sql"),
     ),
 ];
 
@@ -202,6 +213,17 @@ pub fn migrate(conn: &mut Connection, migrations: &[(&'static str, &str)]) -> Re
     Ok(())
 }
 
+/// The migrations recorded in the database at `path`, without applying any
+/// and without refusing a newer database. For `keel update`, which has to
+/// know whether an older panel can still open it. Give it a copy: SQLite may
+/// write next to the file, and `keel` runs as root.
+pub fn applied_migrations(path: &Path) -> Result<Vec<String>> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut stmt = conn.prepare("SELECT name FROM schema_migrations ORDER BY name")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +248,66 @@ mod tests {
             .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, STATE_MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn an_account_from_before_passkeys_keeps_working() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = STATE_MIGRATIONS
+            .iter()
+            .position(|(name, _)| *name == "0011_account_security")
+            .unwrap();
+        migrate(&mut conn, &STATE_MIGRATIONS[..before]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, password_hash, totp_sealed, created_at)
+                 VALUES (1, 'owner', 'hash', x'00', 1);
+             INSERT INTO sessions (token_hash, user_id, created_at, last_seen, expires_at)
+                 VALUES ('a', 1, 1, 1, 9), ('b', 1, 1, 1, 9);
+             INSERT INTO bootstrap_tokens (token_hash, expires_at) VALUES ('t', 9);",
+        )
+        .unwrap();
+
+        migrate(&mut conn, STATE_MIGRATIONS).unwrap();
+
+        let id: Vec<u8> = conn
+            .query_row("SELECT webauthn_id FROM users", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(id.len(), 32);
+        let names: i64 = conn
+            .query_row(
+                "SELECT count(DISTINCT public_id) FROM sessions
+                 WHERE length(public_id) = 16 AND signed_in_with = 'authenticator'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(names, 2, "both sessions stay, each with a name of its own");
+        let purpose: String = conn
+            .query_row("SELECT purpose FROM bootstrap_tokens", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(purpose, "setup");
+    }
+
+    #[test]
+    fn applied_migrations_reads_a_newer_database_and_creates_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        assert!(applied_migrations(&path).is_err());
+        assert!(!path.exists());
+        let store = Store::open(&path).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO schema_migrations VALUES ('9999_future', 0)",
+                [],
+            )
+            .unwrap();
+        drop(store);
+        let names = applied_migrations(&path).unwrap();
+        assert_eq!(names.len(), STATE_MIGRATIONS.len() + 1);
+        assert_eq!(names.last().unwrap(), "9999_future");
+        // Nothing is left behind for the panel's user to trip over.
+        assert!(!dir.path().join("state.db-wal").exists());
     }
 
     #[test]

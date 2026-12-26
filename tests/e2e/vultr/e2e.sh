@@ -8,6 +8,7 @@
 #   e2e.sh install                installer --dry-run, then install --harden-ssh and confirm
 #   e2e.sh server                 checks on the server (remote.sh server)
 #   e2e.sh network                port scan, Caddy fallback, SSH login methods from outside
+#   e2e.sh firewall               the host firewall without ufw, from outside
 #   e2e.sh panel                  browser test of the panel over an SSH tunnel (panel.mjs)
 #   e2e.sh ssh-timer              unconfirmed hardening is rolled back by the timer
 #   e2e.sh reboot                 unconfirmed hardening is undone at boot; everything comes back
@@ -212,6 +213,34 @@ network() {
 	fi
 }
 
+# The host firewall alone, without ufw: a program that listens on a public
+# address is reachable before and closed after, and SSH keeps working.
+firewall() {
+	local host port=9876
+	host=$(host_ip)
+	remote firewall-prepare "$port" | collect
+	if nc -z -w 5 "$host" "$port"; then
+		record INFO "test port before the firewall" "$port open"
+	else
+		record WARN "test port before the firewall" "$port did not answer; the next check may pass for the wrong reason"
+	fi
+	if on sudo keel firewall on >"$E2E_DIR/firewall.log" 2>&1; then
+		record PASS "keel firewall on" "$(tail -1 "$E2E_DIR/firewall.log")"
+	else
+		record FAIL "keel firewall on" "$(tail -1 "$E2E_DIR/firewall.log")"
+	fi
+	if nc -z -w 5 "$host" "$port"; then
+		record FAIL "firewall closes other ports" "$port still open"
+	else
+		record PASS "firewall closes other ports" "$port closed"
+	fi
+	if on_fresh true && nc -z -w 5 "$host" 80 && nc -z -w 5 "$host" 443; then
+		record PASS "firewall keeps SSH, 80 and 443 open" "new SSH login works"
+	else
+		record FAIL "firewall keeps SSH, 80 and 443 open" "SSH, 80 or 443 did not answer"
+	fi
+}
+
 panel() {
 	local token
 	if ! { on true && mux forward -L 8470:127.0.0.1:8470; }; then
@@ -362,6 +391,7 @@ upload) upload "$@" ;;
 install) install ;;
 server) server ;;
 network) network ;;
+firewall) firewall ;;
 panel) panel ;;
 ssh-timer) ssh_timer ;;
 reboot) reboot_test ;;

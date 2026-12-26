@@ -221,6 +221,7 @@ async fn main() -> anyhow::Result<()> {
         .with_logs(helper.clone())
         .with_tasks(Arc::new(tasks.clone()))
         .with_repos(repos)
+        .with_firewall(helper.clone())
         .with_plan_signal(plans.approved.clone())
         .with_files(helper, cfg.state_dir.join("uploads"))
         .context("preparing the upload directory")?;

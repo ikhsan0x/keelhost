@@ -9,12 +9,12 @@ built to stay small on a 1 GB server.
 > **Alpha. Do not use it on a server you care about yet.**
 > The features below have unit and integration tests, and several were run
 > against the real tools (Caddy 2.11.9, Docker 29.10.1, restic 0.16.4 with a
-> local S3 server, OpenSSH 9.6). But nobody has run the whole installer on a
-> real VPS yet, and these have not been tried for real: Cloudflare DNS and
-> Let's Encrypt certificates, Cloudflare R2 or AWS S3, the web UI against a
-> live VPS, the systemd units on a real host, and Debian 12. There are no
-> release builds yet; you build the bundle yourself. If you try it, use a
-> fresh, disposable VPS, and please report what happened.
+> local S3 server, OpenSSH 9.6). The installer, HTTPS with Let's Encrypt and
+> the web UI also [passed on real Ubuntu 24.04 servers](docs/runbooks/e2e-vultr.md)
+> in December 2026. These have not been tried for real: Cloudflare DNS,
+> Cloudflare R2 or AWS S3, and Debian 12. The first release is not out yet,
+> so for now you build it yourself. If you try it, use a fresh, disposable
+> VPS, and please report what happened.
 
 **[Try the live demo](https://ikhsan0x.github.io/keelhost/dashboard)** (sample data, runs only in
 your browser) or [browse all eleven pages on desktop and mobile](screenshots/README.md).
@@ -27,7 +27,7 @@ your browser) or [browse all eleven pages on desktop and mobile](screenshots/REA
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Tutorial: from a fresh VPS to your first app](#tutorial-from-a-fresh-vps-to-your-first-app)
-  - [1. Build the bundle](#1-build-the-bundle)
+  - [1. Get Keelhost](#1-get-keelhost)
   - [2. Install on the server](#2-install-on-the-server)
   - [3. Open the panel and create your account](#3-open-the-panel-and-create-your-account)
   - [4. Server addresses and Cloudflare](#4-server-addresses-and-cloudflare)
@@ -35,6 +35,7 @@ your browser) or [browse all eleven pages on desktop and mobile](screenshots/REA
   - [6. Set up backups](#6-set-up-backups)
   - [7. Allow SSH keys only](#7-allow-ssh-keys-only)
   - [Check the server](#check-the-server)
+  - [Update](#update)
   - [Uninstall](#uninstall)
 - [The `keel` command](#the-keel-command)
 - [Documentation](#documentation)
@@ -73,14 +74,21 @@ Working now (alpha):
   that run only after you approve them. Optionally ask questions to an AI
   model of your choice, with your own key; app logs stay on the server unless
   you share them.
-- **Security**: password plus authenticator-app login with recovery codes,
-  a fresh second factor for risky actions, a hash-chained audit log, secrets
-  sealed with a master key kept in `systemd-creds`, a firewall that keeps
+- **Security**: login with a password plus an authenticator app or a passkey,
+  recovery codes, `keel recover` for a lost account, a fresh second factor for
+  risky actions, a hash-chained audit log, secrets sealed with a master key
+  kept in `systemd-creds`, a host firewall that closes every port but SSH, 80
+  and 443 and undoes a change that would lock you out, blocking of addresses
+  that guess SSH passwords, hidden files and security headers for every app and
+  an optional list of who can open it, network rules that keep
   containers away from the host and cloud metadata, key-only SSH with
   automatic rollback, and automatic security updates.
+- **Updates**: `keel update` installs a newer release after checking its
+  signature, and goes back by itself when the new version does not start.
 
-Planned, not built yet: an MCP server, `keel recover`, `keel lockdown`,
-remote nodes, app volumes in backups, and signed release builds. Architecture decisions are in [docs/adr/](docs/adr/README.md).
+Planned, not built yet: an MCP server, `keel lockdown`, remote nodes, app
+volumes in backups, and releases for arm64. Architecture decisions are in
+[docs/adr/](docs/adr/README.md).
 
 ## How it works
 
@@ -121,57 +129,72 @@ The installer adds `docker.io`, `iptables`, `git`, `restic` and
 API token with *Zone · DNS · Edit* on that zone only, so deploys create the
 DNS records for you. Without it, you create the A/AAAA records yourself.
 
-**To build the bundle** (on another Linux machine, see below): Rust 1.97.0
-(pinned in `rust-toolchain.toml`), Bun (CI uses 1.4.4), and Go (to build
-Caddy with xcaddy).
+**To build it yourself** (on another Linux machine, see below): Rust 1.97.0
+(pinned in `rust-toolchain.toml`), Bun (CI uses 1.4.4), Go (to build Caddy
+with xcaddy), and a C compiler.
 
 ## Tutorial: from a fresh VPS to your first app
 
 Read [docs/runbooks/install.md](docs/runbooks/install.md) as well before you
 start; it has more detail and the full list of checks.
 
-### 1. Build the bundle
+### 1. Get Keelhost
 
-There are no release downloads yet. Build the bundle on a Linux machine with
-the same OS version and CPU architecture as your server:
+**Download a release.** The first one is not out yet; it will appear on the
+[Releases page](https://github.com/ikhsan0x/keelhost/releases). On the
+server, with the version you want:
+
+```sh
+v=0.1.0
+base=https://github.com/ikhsan0x/keelhost/releases/download/v$v
+curl -fLO "$base/keelhost-$v-linux-amd64.tar.gz" -fLO "$base/SHA256SUMS" -fLO "$base/SHA256SUMS.sig"
+curl -fLO https://raw.githubusercontent.com/ikhsan0x/keelhost/main/packaging/release/release-keys
+ssh-keygen -Y verify -f release-keys -I keelhost-release -n keelhost-release -s SHA256SUMS.sig < SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf "keelhost-$v-linux-amd64.tar.gz"
+cd "keelhost-$v"
+```
+
+Go on only when `ssh-keygen` prints `Good "keelhost-release" signature` and
+`sha256sum` prints `OK`.
+
+**Or build it yourself**, on a Linux machine with the same OS version and CPU
+architecture as your server:
 
 ```sh
 git clone https://github.com/ikhsan0x/keelhost.git
 cd keelhost
-cargo build --release -p keelhost -p keelhost-helper -p keel
-(cd apps/web && bun install --frozen-lockfile && bun run build)
+bun install --frozen-lockfile && bun run build
 packaging/caddy/build-caddy.sh dist/
+cargo build --release --locked -p keelhost -p keelhost-helper -p keel
 cp target/release/{keelhost,keelhost-helper,keel} dist/
 cp -R apps/web/build dist/web
+packaging/release/pack.sh dist release
 ```
 
-`dist/` now holds `keelhost`, `keelhost-helper`, `keel`, `caddy` and `web/`.
-`build-caddy.sh` builds Caddy 2.11.9 with the Cloudflare DNS module.
+This makes the same `keelhost-<version>-linux-amd64.tar.gz`, in `release/`.
+Copy it to the server, unpack it there and go into its directory.
 
 ### 2. Install on the server
 
-Copy the repository's `packaging/` directory and `dist/` to the server, side
-by side:
+Preview every change first, then install:
 
 ```sh
-# on your computer, in the repository
-rsync -a packaging dist you@server:keelhost/
-```
-
-On the server, preview every change first, then install:
-
-```sh
-cd ~/keelhost
-sudo packaging/installer/install.sh --bundle dist --dry-run
-sudo packaging/installer/install.sh --bundle dist
+sudo packaging/installer/install.sh --dry-run
+sudo packaging/installer/install.sh
 ```
 
 The installer checks the server, installs Docker with a hardened
 configuration (userns-remap, ports published on 127.0.0.1, no traffic
-between containers), the firewall service, Caddy, the panel and the helper,
+between containers), the firewall, Caddy, the panel and the helper,
 seals a new master key with `systemd-creds`, and prints a **setup token**
 that is valid for 30 minutes. Every step it takes:
 [packaging/installer/README.md](packaging/installer/README.md).
+
+On a first install it also turns on the **host firewall**: SSH, 80 and 443 stay
+open and every other port closes. It stays off when ufw is already on, or with
+`--no-firewall`. You change it in the panel under **Firewall**
+([docs/runbooks/firewall.md](docs/runbooks/firewall.md)).
 
 You can add `--harden-ssh` to allow SSH keys only right away; read
 [step 7](#7-allow-ssh-keys-only) first.
@@ -189,11 +212,19 @@ Then go to <http://localhost:8470>:
 
 1. Paste the setup token and choose a username. If the token expired, get a
    new one on the server with `sudo -u keelhost keel bootstrap-token`.
-2. Add the secret the page shows to your authenticator app (any TOTP app).
+2. Scan the QR code with your authenticator app (any TOTP app), or type the
+   key the page shows.
 3. Choose a password of at least 12 characters, enter the code from the app,
    and press **Create account**.
 4. Save the recovery codes somewhere safe. They are shown only once, and each
    one signs you in once if you lose your phone.
+
+After that, add a passkey (a fingerprint, a face, a phone or a security key)
+under **Settings → Account security**. Then signing in takes your password and
+one touch, with no code to type. Open the panel as `localhost`, not
+`127.0.0.1`: passkeys need a host name. If you lose everything,
+`sudo -u keelhost keel recover` on the server gets you back in; see the
+[account runbook](docs/runbooks/account.md).
 
 ### 4. Server addresses and Cloudflare
 
@@ -319,7 +350,22 @@ ss -ltnp        # app ports and 8470 only on 127.0.0.1
 From another machine, a port scan should show only 22, 80 and 443 open.
 The full list of checks is in [docs/runbooks/install.md](docs/runbooks/install.md#checks).
 
+### Update
+
+```sh
+keel update --check       # is there a newer release?
+sudo keel update
+```
+
+`keel update` checks the release's signature, installs it, and waits until the
+panel answers again, which takes about a minute. Your apps keep running. If the
+new version does not start, the old one comes back by itself, with its
+database. `sudo keel update rollback` goes back later on. Details:
+[docs/runbooks/update.md](docs/runbooks/update.md).
+
 ### Uninstall
+
+From the directory of the release you installed (or unpack it again):
 
 ```sh
 sudo packaging/installer/install.sh --uninstall           # keeps data
@@ -338,16 +384,24 @@ Run on the server over SSH. `keel help` prints the same list.
 | Command | What it does |
 | --- | --- |
 | `keel bootstrap-token` | One-time token for first-account setup, valid 30 minutes. Run as `sudo -u keelhost`. |
+| `keel recover` | One-time token to set a new password and authenticator when you are locked out, valid 30 minutes. Signs out every session. Run as `sudo -u keelhost`. |
 | `keel gen-master-key` | Print a new random master key (the installer uses it). |
+| `keel version` | Print the installed version. |
+| `keel update [--check] [--version X.Y.Z] [--from DIR]` | Install a newer signed release (root); `--check` only looks. |
+| `keel update rollback` | Go back to the version before the last update (root). |
 | `keel snapshots` | List the off-site backups (root). |
 | `keel restore [SNAPSHOT\|latest] [--apply]` | Download a backup and check it; with `--apply`, replace `state.db` and the master key (root, panel stopped). |
+| `keel firewall status` | Show the firewall's rules and whether they are in use (root). |
+| `keel firewall off` | Turn the firewall off from your provider's console; the rules are kept (root). |
+| `keel firewall unblock ADDRESS` | Let an address that was blocked after failed SSH logins try again (root). |
+| `keel firewall on` | Turn it on again. Works only while you are logged in over SSH (root). |
 | `keel ssh status` | Show the SSH login settings and who can log in with a key. |
 | `keel ssh harden [--root-login no\|prohibit-password] [--minutes N] [--dry-run]` | Key-only SSH logins, rolled back after N minutes (default 10) unless confirmed (root). |
 | `keel ssh confirm` | Keep the hardened settings. Run it from a new SSH login (root). |
 | `keel ssh rollback` | Remove the Keelhost SSH settings (root). |
 | `keel ai off\|on\|status` | Turn every AI feature off at once, on again, or show its state. Run as `sudo -u keelhost`. |
 
-`keel recover` and `keel lockdown` appear in `keel help` but are not
+`keel lockdown` appears in `keel help` but is not
 implemented yet.
 
 `snapshots` and `restore` read the repository from `KEELHOST_BACKUP_ENDPOINT`,
@@ -357,9 +411,10 @@ implemented yet.
 
 ## Documentation
 
-- [docs/runbooks/](docs/runbooks/README.md): install, monitoring and alerts,
-  the assistant, Git builds, backups and restore, volumes, SSH, and the Caddy
-  and port-scan spikes. Each one says what has and has not been tested.
+- [docs/runbooks/](docs/runbooks/README.md): install, update, monitoring and
+  alerts, the assistant, Git builds, backups and restore, volumes, SSH, the
+  firewall, and the Caddy and port-scan spikes. Each one says what has and has
+  not been tested.
 - [docs/adr/](docs/adr/README.md): architecture decisions. Most are still
   `proposed`.
 - [docs/threat-model/helper.md](docs/threat-model/helper.md): the root
@@ -392,9 +447,14 @@ CI (`.github/workflows/`):
 - `ci`, on every pull request and on `main`: `cargo fmt`, clippy and
   `cargo test` (`rust`), `cargo xtask lint-arch` (`arch`), shellcheck on
   every `*.sh` (`shell`), and the web UI check and build (`web`; the
-  generated API client must match `openapi.json`).
+  generated API client must match `openapi.json`), and signing in with a
+  virtual passkey device in Chrome (`browser`, `tests/e2e/browser/run.sh`).
 - `security`, on every pull request, on `main` and nightly: `cargo deny`,
   `cargo audit` and semgrep.
+- `release`, on a `v*` tag, and without signing on pull requests that change
+  packaging or the updater: builds the archive, installs it on a throwaway
+  machine, updates and rolls back between test versions, then signs it and
+  drafts a GitHub release ([docs/runbooks/release.md](docs/runbooks/release.md)).
 - `fuzz`, nightly: fuzzing of the helper's request and response parsers.
 
 On a pull request each job runs only when the PR changes a file that job
@@ -403,11 +463,12 @@ reads, as mapped in `scripts/ci/changed-areas.sh`:
 | Changed | Jobs that run |
 | --- | --- |
 | Only documentation (`*.md`, `docs/`, `LICENSE`) | none |
-| Rust crates, `bins/`, `xtask/`, `migrations/`, Rust config | `rust`, `arch`, semgrep |
+| Rust crates, `bins/`, `xtask/`, `migrations/`, Rust config | `rust`, `arch`, semgrep; also `browser` for what signs the owner in |
 | `Cargo.toml` / `Cargo.lock` | the above, plus `cargo deny` and `cargo audit` |
-| `apps/web/`, `package.json`, `bun.lock` | `web` (and `arch` for `apps/web/src/`), semgrep |
+| `apps/web/`, `package.json`, `bun.lock` | `web`, `browser` (and `arch` for `apps/web/src/`), semgrep |
 | `*.sh` | `shell`, semgrep |
 | `tests/` (outside `tests/e2e/`), `packaging/` | `rust`, semgrep |
+| `packaging/installer/` | the above, plus `shell` |
 | A workflow, `scripts/ci/`, or a path the script does not know | everything |
 
 Skipped jobs show as skipped, which GitHub counts as passed. Pushes to
@@ -441,5 +502,10 @@ issue. See [SECURITY.md](SECURITY.md).
 
 ## License
 
-Not decided yet. The choice between AGPL-3.0 and Apache-2.0 is open in
-[ADR-0002](docs/adr/0002-lisensi.md).
+Keelhost is free software under the [GNU General Public License, version
+3](LICENSE) (`GPL-3.0-only`). You may use, change and sell it. If you give a
+changed version to others, you give them its source under the same license.
+Why this one: [ADR-0002](docs/adr/0002-lisensi.md).
+
+Each release lists the software it contains, with its licenses, in
+`THIRD-PARTY-LICENSES.txt`.

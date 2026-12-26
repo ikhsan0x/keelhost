@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 # Keelhost installer for a fresh Ubuntu 24.04 or Debian 12 VPS.
 #
-#   sudo ./install.sh --bundle DIR [--harden-ssh] [--dry-run] [--yes]
+#   sudo ./install.sh [--bundle DIR] [--harden-ssh] [--no-firewall] [--dry-run] [--yes]
 #   sudo ./install.sh --uninstall [--purge] [--dry-run]
 #
 # DIR holds the release binaries (keelhost, keelhost-helper, keel, caddy)
-# and the built web UI in DIR/web. The other files come from this
-# repository's packaging/ directory, next to this script.
+# and the built web UI in DIR/web. In an unpacked release it is found by
+# itself. The other files come from the packaging/ directory this script
+# is in.
 #
 # --harden-ssh also runs `keel ssh harden` at the end (key-only logins,
 # rolled back after 10 minutes unless confirmed from a new SSH login).
+# --no-firewall leaves the host firewall off. Otherwise a first install turns
+# it on when you are logged in over SSH and ufw is off: SSH, 80 and 443
+# stay open, every other port closes. An update never changes it.
 # --dry-run prints every change instead of making it. Read
 # docs/runbooks/install.md before running it on a real server.
+#
+# --update is only for `keel update`, which first saves what it needs to
+# go back to the old version.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -21,7 +28,9 @@ LIB=/usr/lib/keelhost
 WEB=/usr/share/keelhost/web
 ETC=/etc/keelhost
 STATE=/var/lib/keelhost
+RELEASES=/var/lib/keelhost-releases
 VOLUMES=/var/lib/keelhost-volumes
+FIREWALL_DIR=/var/lib/keelhost-firewall
 UNITS=/etc/systemd/system
 MIN_RAM_MB=900
 MIN_DISK_MB=5000
@@ -32,6 +41,11 @@ BUNDLE=""
 MODE=install
 PURGE=0
 HARDEN_SSH=0
+RESTART_CADDY=1
+RESTART_DOCKER=1
+FIREWALL=1
+# Set in preflight: nothing of Keelhost was on this server before.
+FIRST_INSTALL=0
 
 log() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -61,7 +75,7 @@ write_file() {
 }
 
 usage() {
-	sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 	exit "${1:-0}"
 }
 
@@ -74,9 +88,11 @@ parse_args() {
 			;;
 		--dry-run) DRY_RUN=1 ;;
 		--yes | -y) ASSUME_YES=1 ;;
+		--update) MODE=update ;;
 		--uninstall) MODE=uninstall ;;
 		--purge) PURGE=1 ;;
 		--harden-ssh) HARDEN_SSH=1 ;;
+		--no-firewall) FIREWALL=0 ;;
 		-h | --help) usage 0 ;;
 		*) usage 64 ;;
 		esac
@@ -104,18 +120,30 @@ preflight() {
 	ram_mb=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
 	((ram_mb >= MIN_RAM_MB)) || die "at least 1 GB RAM is needed (found ${ram_mb} MB)"
 	disk_mb=$(df -Pm /var | awk 'NR == 2 {print $4}')
-	((disk_mb >= MIN_DISK_MB)) || die "at least 5 GB free on /var is needed (found ${disk_mb} MB)"
+	((disk_mb >= MIN_DISK_MB)) || [[ $MODE == update ]] || die "at least 5 GB free on /var is needed (found ${disk_mb} MB)"
 	command -v systemd-creds >/dev/null || die "systemd-creds is missing (systemd 250 or newer is needed)"
 	if ! command -v ss >/dev/null; then
 		warn "ss (iproute2) is missing; skipping the check that ports 80 and 443 are free"
 	elif [[ -n $(ss -Hltn '( sport = :80 or sport = :443 )') ]]; then
 		systemctl is-active --quiet caddy || die "ports 80/443 are in use by another program; stop it first"
 	fi
+	# An unpacked release has bundle/ next to packaging/.
+	[[ -n $BUNDLE || ! -d $PKG/../bundle ]] || BUNDLE=$(cd "$PKG/../bundle" && pwd)
 	[[ -n $BUNDLE ]] || die "--bundle DIR is required"
 	local f
 	for f in keelhost keelhost-helper keel caddy web/200.html; do
 		[[ -e $BUNDLE/$f ]] || die "$BUNDLE/$f is missing"
 	done
+	if [[ $MODE == update ]]; then
+		[[ -x $LIB/keel && -f $ETC/master-key.cred ]] || ((DRY_RUN)) || die "Keelhost is not installed here"
+		# Apps stay up during an update: Docker and Caddy restart only when
+		# what they run with changes.
+		cmp -s "$PKG/docker/daemon.json" /etc/docker/daemon.json && RESTART_DOCKER=0
+		cmp -s "$BUNDLE/caddy" /usr/bin/caddy &&
+			cmp -s "$PKG/caddy/caddy-keelhost.conf" "$UNITS/caddy.service.d/keelhost.conf" && RESTART_CADDY=0
+		return 0
+	fi
+	[[ -e $STATE/state.db || -e $FIREWALL_DIR/rules.json ]] || FIRST_INSTALL=1
 	if command -v docker >/dev/null && [[ -n $(docker ps -aq 2>/dev/null) ]]; then
 		warn "Docker already has containers. Turning on userns-remap hides them from Docker until it is turned off again."
 		confirm "Continue anyway?" || die "stopped; nothing was changed"
@@ -123,10 +151,21 @@ preflight() {
 }
 
 install_packages() {
+	local packages=(docker.io iptables nftables ca-certificates git restic unattended-upgrades)
+	# Wait for another apt (often unattended-upgrades) instead of failing.
+	local apt=(env DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300)
+	local upgrade=()
+	if [[ $MODE == update ]]; then
+		# An update adds what the new version needs and leaves the versions
+		# that are here alone, so it never restarts Docker through apt.
+		upgrade=(--no-upgrade)
+		local states
+		states=$(dpkg-query -W -f '${db:Status-Status}\n' "${packages[@]}" 2>/dev/null) &&
+			! grep -qvx installed <<<"$states" && return 0
+	fi
 	log "Installing Docker, firewall tools, Git and restic from the distribution"
-	run env DEBIAN_FRONTEND=noninteractive apt-get update -q
-	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates git restic \
-		unattended-upgrades
+	run "${apt[@]}" update
+	run "${apt[@]}" install -y "${upgrade[@]}" "${packages[@]}"
 }
 
 create_users() {
@@ -154,6 +193,8 @@ install_files() {
 	# App volumes (ADR-0012): root-owned and outside the panel's state, so
 	# the panel user can neither read the images nor reach the mounts.
 	run install -d -m 0711 -o root -g root "$VOLUMES"
+	# Host firewall rules (ADR-0022): root only.
+	run install -d -m 0700 -o root -g root "$FIREWALL_DIR"
 	run install -m 0755 "$BUNDLE/keelhost" "$BUNDLE/keelhost-helper" "$BUNDLE/keel" "$LIB/"
 	run install -m 0755 "$PKG/firewall/keelhost-firewall.sh" "$LIB/"
 	run ln -sf "$LIB/keel" /usr/bin/keel
@@ -225,11 +266,14 @@ configure_caddy() {
 	run install -m 0644 "$PKG/caddy/bootstrap.json" /etc/caddy/keelhost-bootstrap.json
 }
 
+ufw_active() {
+	command -v ufw >/dev/null && grep -q '^Status: active' <<<"$(ufw status 2>/dev/null)"
+}
+
 # Some images ship with ufw on and only SSH allowed (Vultr's Ubuntu 24.04
 # does). Caddy needs 80 for HTTP-01 and 443 for the apps.
 open_ufw() {
-	command -v ufw >/dev/null || return 0
-	grep -q '^Status: active' <<<"$(ufw status 2>/dev/null)" || return 0
+	ufw_active || return 0
 	log "ufw is on: allowing HTTP and HTTPS (80/tcp, 443/tcp) for Caddy"
 	run ufw allow 80/tcp comment 'Keelhost (Caddy)'
 	run ufw allow 443/tcp comment 'Keelhost (Caddy)'
@@ -254,14 +298,36 @@ start_services() {
 	log "Starting services"
 	run install -m 0644 "$PKG/systemd/keelhost-helper.service" "$PKG/systemd/keelhost.service" \
 		"$PKG/systemd/keelhost-volumes.service" "$PKG/systemd/keelhost-volumes.path" \
-		"$PKG/systemd/keelhost-ssh-guard.service" "$UNITS/"
+		"$PKG/systemd/keelhost-ssh-guard.service" "$PKG/systemd/keelhost-hostfw.service" "$UNITS/"
 	run systemctl daemon-reload
 	run systemctl enable docker keelhost-firewall caddy keelhost-volumes.service keelhost-volumes.path \
-		keelhost-ssh-guard keelhost-helper keelhost
+		keelhost-ssh-guard keelhost-hostfw keelhost-helper keelhost
 	run systemctl start keelhost-volumes.path
 	run systemctl start keelhost-volumes.service
-	run systemctl restart docker
-	run systemctl restart keelhost-firewall caddy keelhost-helper keelhost
+	((!RESTART_DOCKER)) || run systemctl restart docker
+	((!RESTART_CADDY)) || run systemctl restart caddy
+	run systemctl restart keelhost-firewall keelhost-helper keelhost
+}
+
+# Closes every port but SSH, 80 and 443 on a new server. keel refuses unless
+# someone is logged in over SSH through a port that stays open, so this
+# cannot lock out the person running it. Never fatal.
+start_firewall() {
+	((FIRST_INSTALL)) || return 0
+	if ((!FIREWALL)); then
+		log "Leaving the host firewall off (--no-firewall)"
+		return 0
+	fi
+	if ufw_active; then
+		log "Leaving the host firewall off: ufw already closes the other ports"
+		return 0
+	fi
+	log "Turning on the host firewall (SSH, 80 and 443 stay open)"
+	if ((DRY_RUN)); then
+		printf '  [dry-run] keel firewall on\n'
+	elif ! "$LIB/keel" firewall on; then
+		warn "the host firewall is off. Turn it on in the panel under Firewall, or run: sudo keel firewall on"
+	fi
 }
 
 print_next_steps() {
@@ -325,11 +391,20 @@ uninstall() {
 	if [[ -f $ETC/ssh-harden.pending && -x $LIB/keel ]]; then
 		run "$LIB/keel" ssh rollback || warn "could not undo the unconfirmed SSH change; see docs/runbooks/ssh.md"
 	fi
+	# The host firewall goes too: nobody could change its rules anymore.
+	if [[ -f $FIREWALL_DIR/rules.json && -x $LIB/keel ]]; then
+		run "$LIB/keel" firewall off || warn "could not turn the host firewall off; run: nft delete table inet keelhost"
+	fi
 	run systemctl disable --now keelhost keelhost-helper keelhost-firewall keelhost-volumes.path keelhost-volumes.service \
-		keelhost-ssh-guard || true
+		keelhost-ssh-guard keelhost-hostfw || true
+	# Addresses blocked after failed SSH logins (ADR-0028); the helper that
+	# would lift them is gone.
+	if command -v nft >/dev/null && nft list table inet keelhost_ssh >/dev/null 2>&1; then
+		run nft delete table inet keelhost_ssh
+	fi
 	run rm -f "$UNITS/keelhost.service" "$UNITS/keelhost-helper.service" "$UNITS/keelhost-firewall.service" \
 		"$UNITS/keelhost-volumes.service" "$UNITS/keelhost-volumes.path" "$UNITS/keelhost-ssh-guard.service" \
-		/etc/modules-load.d/keelhost.conf
+		"$UNITS/keelhost-hostfw.service" /etc/modules-load.d/keelhost.conf
 	run rm -f "$UNITS/caddy.service.d/keelhost.conf" /etc/caddy/keelhost-bootstrap.json /etc/sysctl.d/90-keelhost.conf /usr/bin/keel \
 		/etc/apt/apt.conf.d/52keelhost-unattended-upgrades
 	# The SSH settings stay: removing them would turn password logins back
@@ -344,7 +419,7 @@ uninstall() {
 	run systemctl daemon-reload
 	if ((PURGE)); then
 		confirm "Delete $STATE and $ETC, including the master key and every app's settings?" || return 0
-		run rm -rf "$STATE" "$ETC"
+		run rm -rf "$STATE" "$ETC" "$RELEASES" "$FIREWALL_DIR"
 		run userdel keelhost || true
 		# App data is never deleted by --yes alone: it needs an answer typed here.
 		if [[ -d $VOLUMES ]] && { ((!ASSUME_YES)) || ((DRY_RUN)); } &&
@@ -378,6 +453,8 @@ main() {
 	open_ufw
 	create_master_key
 	start_services
+	[[ $MODE == install ]] || return 0
+	start_firewall
 	print_next_steps
 	harden_ssh
 }

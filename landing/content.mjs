@@ -85,7 +85,7 @@ export default {
     stats: [
       { value: 1, suffix: " GB", label: "of RAM is enough for the panel and your apps" },
       { value: 3, label: "open ports: SSH, HTTP and HTTPS" },
-      { value: 12, label: "pages in the web panel, on desktop and mobile" },
+      { value: 14, label: "pages in the web panel, on desktop and mobile" },
       { value: 0, label: "panel ports open to the internet" },
     ],
     sections: [
@@ -207,7 +207,7 @@ export default {
     stats: [
       { value: 1, suffix: " GB", label: "RAM cukup untuk panel dan aplikasimu" },
       { value: 3, label: "port terbuka: SSH, HTTP dan HTTPS" },
-      { value: 12, label: "halaman di panel web, untuk desktop dan ponsel" },
+      { value: 14, label: "halaman di panel web, untuk desktop dan ponsel" },
       { value: 0, label: "port panel yang terbuka ke internet" },
     ],
     sections: [

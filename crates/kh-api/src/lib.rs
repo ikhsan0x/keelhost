@@ -2,25 +2,33 @@
 //! This is the only crate allowed to depend on HTTP server crates
 //! (`cargo xtask lint-arch` enforces it).
 
+mod account;
 mod app_edit;
 mod apps;
 mod assistant;
 mod auth;
 mod backups;
+mod challenges;
+mod credentials;
 mod databases;
 mod error;
 mod files;
+mod firewall;
 mod git_access;
 mod jobs;
 mod monitoring;
+mod passkeys;
 mod runtime;
 mod schedules;
 mod security;
 mod session;
 mod settings;
+mod setup;
+mod ssh_guard;
 mod state;
 mod throttle;
 mod uploads;
+mod web_protection;
 
 use std::future::Future;
 
@@ -56,7 +64,8 @@ async fn healthz() -> Json<Health> {
 #[openapi(
     info(title = "Keelhost panel API", description = "Session-cookie API used by the Keelhost web UI."),
     tags(
-        (name = "auth", description = "Setup, login and step-up"),
+        (name = "auth", description = "Setup, login, step-up and recovery"),
+        (name = "account", description = "Passkeys, authenticator, password and sessions"),
         (name = "apps", description = "Apps, deploys and environment"),
         (name = "files", description = "Files in an app's volume"),
         (name = "databases", description = "The PostgreSQL database of an app"),
@@ -64,6 +73,7 @@ async fn healthz() -> Json<Health> {
         (name = "jobs", description = "Background jobs"),
         (name = "settings", description = "Server settings and integrations"),
         (name = "monitoring", description = "Metrics, alerts and the audit log"),
+        (name = "firewall", description = "The server's own inbound firewall"),
         (name = "backups", description = "Off-site backups with restic"),
         (name = "assistant", description = "Checks, questions to the AI and the plans they propose"),
         (name = "system")
@@ -74,13 +84,8 @@ struct ApiDoc;
 fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(healthz))
-        .routes(routes!(auth::setup_status))
-        .routes(routes!(auth::setup_begin))
-        .routes(routes!(auth::setup_complete))
-        .routes(routes!(auth::login))
-        .routes(routes!(auth::logout))
-        .routes(routes!(auth::whoami))
-        .routes(routes!(auth::step_up))
+        .merge(sign_in())
+        .merge(account())
         .routes(routes!(apps::list_apps, apps::create_app))
         .routes(routes!(
             apps::get_app,
@@ -89,6 +94,7 @@ fn api() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(apps::deploy_app))
         .routes(routes!(app_edit::put_domains))
+        .routes(routes!(web_protection::put_web_protection))
         .routes(routes!(app_edit::roll_back))
         .routes(routes!(runtime::runtime_logs))
         .routes(routes!(runtime::stop_app))
@@ -145,6 +151,44 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::run_backup))
         .routes(routes!(backups::list_snapshots))
         .merge(assistant::routes())
+        .routes(routes!(firewall::get_firewall, firewall::put_firewall))
+        .routes(routes!(firewall::confirm_firewall))
+        .routes(routes!(firewall::revert_firewall))
+        .routes(routes!(ssh_guard::get_ssh_guard, ssh_guard::put_ssh_guard))
+        .routes(routes!(ssh_guard::unblock_ssh))
+}
+
+/// Getting in: first setup, login, step-up and `keel recover`.
+fn sign_in() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(setup::setup_status))
+        .routes(routes!(setup::setup_begin))
+        .routes(routes!(setup::setup_complete))
+        .routes(routes!(setup::recover_begin))
+        .routes(routes!(setup::recover_complete))
+        .routes(routes!(auth::login))
+        .routes(routes!(passkeys::begin_login))
+        .routes(routes!(auth::logout))
+        .routes(routes!(auth::whoami))
+        .routes(routes!(auth::step_up))
+        .routes(routes!(passkeys::begin_step_up))
+}
+
+/// What protects the owner's account.
+fn account() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(account::get_account))
+        .routes(routes!(account::change_password))
+        .routes(routes!(
+            account::begin_authenticator,
+            account::confirm_authenticator
+        ))
+        .routes(routes!(account::replace_recovery_codes))
+        .routes(routes!(passkeys::begin_adding))
+        .routes(routes!(passkeys::add_passkey))
+        .routes(routes!(passkeys::delete_passkey))
+        .routes(routes!(account::end_other_sessions))
+        .routes(routes!(account::end_session))
 }
 
 /// File contents need other body limits than the usual 2 MiB: uploads are

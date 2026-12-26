@@ -56,7 +56,7 @@
 	{#if plan.error}<p class="error">{plan.error}</p>{/if}
 	{#if plan.state === 'proposed'}
 		<p class="muted">
-			Nothing runs until you approve it with a fresh authenticator code. Exactly these steps run, and a failed
+			Nothing runs until you approve it with a fresh authenticator code or passkey. Exactly these steps run, and a failed
 			step stops the rest.
 		</p>
 		<div class="actions">

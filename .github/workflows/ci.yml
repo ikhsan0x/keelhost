@@ -30,6 +30,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       arch: ${{ steps.filter.outputs.arch }}
       web: ${{ steps.filter.outputs.web }}
+      browser: ${{ steps.filter.outputs.browser }}
       shell: ${{ steps.filter.outputs.shell }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -45,7 +46,7 @@ jobs:
             printf 'Changed files:\n%s\n' "$files"
             areas=$(printf '%s\n' "$files" | scripts/ci/changed-areas.sh)
           else
-            areas=$(printf 'rust=true\narch=true\nweb=true\nshell=true\n')
+            areas=$(printf 'rust=true\narch=true\nweb=true\nbrowser=true\nshell=true\n')
           fi
           echo "$areas" >> "$GITHUB_OUTPUT"
           echo "$areas"
@@ -71,6 +72,14 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The host firewall against the kernel's own nftables, as root in an
+      # empty network namespace: the runner's network is not touched.
+      - run: |
+          command -v nft || { sudo apt-get update -q && sudo apt-get install -y -q nftables; }
+          cargo test -p keelhost-tests --locked --test firewall_network -- --ignored
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E env PATH=/usr/sbin:/usr/bin:/sbin:/bin unshare --net
+          KEELHOST_TEST_IPV6: "1"
 
   # The architecture lint has its own job so a web-only change, which it
   # scans for raw fetch( calls, does not pay for the full Rust build.
@@ -99,6 +108,8 @@ jobs:
       # shellcheck ships with the ubuntu-24.04 runner image.
       - run: shellcheck --version && git ls-files '*.sh' | xargs shellcheck
       - run: scripts/ci/changed-areas.test.sh
+      # Every file the installer writes must be one `keel update` can put back.
+      - run: packaging/installer/managed-paths.test.sh
 
   web:
     needs: changes
@@ -124,3 +135,35 @@ jobs:
       # panel's own build.
       - run: bun run build:demo && bun run check:demo
         working-directory: apps/web
+
+  # Setup, passkeys, step-up and `keel recover` in the runner's own Chrome,
+  # with a virtual passkey device. The panel runs without the root helper.
+  browser:
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: cargo build --locked -p keelhost -p keel
+      - run: bun install --frozen-lockfile && bun run build
+      - run: npm ci --prefix tests/e2e/browser --no-audit --no-fund
+      - run: tests/e2e/browser/run.sh
+        env:
+          SHOTS_DIR: ${{ runner.temp }}/shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: account-screenshots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+          if-no-files-found: ignore

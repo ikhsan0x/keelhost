@@ -14,7 +14,7 @@ use utoipa::ToSchema;
 pub enum ApiError {
     #[error("sign in first")]
     Unauthenticated,
-    #[error("confirm with your authenticator code first")]
+    #[error("confirm it is you with a passkey or authenticator code first")]
     StepUpRequired,
     #[error("wrong username, password or code")]
     InvalidCredentials,

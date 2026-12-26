@@ -4,6 +4,162 @@
  */
 
 export interface paths {
+    "/api/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_account"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/authenticator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Switches to the new authenticator and ends every other session. */
+        put: operations["confirm_authenticator"];
+        /**
+         * Makes a secret for a new authenticator. The current one keeps working
+         *     until the new one is confirmed with a code.
+         */
+        post: operations["begin_authenticator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_passkey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/passkeys/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts adding a passkey. The answer goes to `/api/account/passkeys`. */
+        post: operations["begin_adding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_passkey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Also ends every other session. */
+        put: operations["change_password"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["replace_recovery_codes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Ends every session but the one that asks. */
+        delete: operations["end_other_sessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Ending sessions needs no fresh second factor: it only takes access
+         *     away, and it is what the owner does first when something looks wrong.
+         */
+        delete: operations["end_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alerts": {
         parameters: {
             query?: never;
@@ -436,6 +592,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/web-protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_web_protection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant": {
         parameters: {
             query?: never;
@@ -612,6 +784,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/login/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a sign-in with a passkey. The answer goes to `/api/auth/login`
+         *     with the username and password. Says nothing about which accounts or
+         *     passkeys exist.
+         */
+        post: operations["begin_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/logout": {
         parameters: {
             query?: never;
@@ -654,6 +847,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["step_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/step-up/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a step-up with a passkey. The answer goes to `/api/auth/step-up`. */
+        post: operations["begin_step_up"];
         delete?: never;
         options?: never;
         head?: never;
@@ -735,6 +945,90 @@ export interface paths {
         put: operations["put_backup_target"];
         post?: never;
         delete: operations["delete_backup_target"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_firewall"];
+        put: operations["put_firewall"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * No step-up: the change it keeps already had one, and a confirmation
+         *     that waits for a code may come too late.
+         */
+        post: operations["confirm_firewall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revert_firewall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/ssh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_ssh_guard"];
+        put: operations["put_ssh_guard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/ssh/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["unblock_ssh"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -830,6 +1124,43 @@ export interface paths {
         get: operations["overview"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recover/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts resetting the account with a token from `keel recover`. */
+        post: operations["recover_begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recover/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replaces the password, the authenticator and the recovery codes, and
+         *     removes every passkey and session.
+         */
+        post: operations["recover_complete"];
         delete?: never;
         options?: never;
         head?: never;
@@ -984,6 +1315,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountView: {
+            /** Format: int64 */
+            authenticator_changed_at: number;
+            passkeys: components["schemas"]["PasskeyView"][];
+            /** Format: int64 */
+            password_changed_at: number;
+            /** Format: int64 */
+            recovery_codes_left: number;
+            sessions: components["schemas"]["SessionView"][];
+            username: string;
+        };
         AlertView: {
             /** Format: int64 */
             id: number;
@@ -1012,6 +1354,7 @@ export interface components {
             git_access?: components["schemas"]["GitAccessView"] | null;
             /** @description Recent jobs for this app, newest first. */
             jobs: components["schemas"]["JobView"][];
+            web_protection: components["schemas"]["AppWebProtection"];
         };
         AppHealth: {
             /** Format: double */
@@ -1061,6 +1404,18 @@ export interface components {
             /** @description The owner stopped the app; it stays down until started or deployed. */
             stopped: boolean;
             volume?: components["schemas"]["VolumeView"] | null;
+        };
+        AppWebProtection: {
+            /**
+             * @description Addresses or networks that may open the app, at most 32; empty means
+             *     everyone.
+             */
+            allow_from: string[];
+            /**
+             * @description Hides files such as `.env` and `.git`, and adds security headers the
+             *     app does not send itself.
+             */
+            enabled: boolean;
         };
         ApprovePlan: {
             /** @description `plan_hash` of the plan as it was shown. */
@@ -1125,6 +1480,10 @@ export interface components {
             /** @description True when every event's hash matches the chain. */
             intact: boolean;
         };
+        AuthenticatorCode: {
+            /** @description Current code from the new authenticator. */
+            code: string;
+        };
         AutoDeployBody: {
             enabled: boolean;
         };
@@ -1144,6 +1503,11 @@ export interface components {
             runs: components["schemas"]["RunView"][];
             schedule: components["schemas"]["ScheduleBody"];
             target?: components["schemas"]["TargetView"] | null;
+        };
+        BlockedAddress: {
+            /** @description An IP address or a network such as `203.0.113.0/24`. */
+            address: string;
+            note: string;
         };
         BuildLog: {
             /** @description The last lines of the build output, as the image builder printed them. */
@@ -1287,6 +1651,55 @@ export interface components {
             severity: string;
             title: string;
         };
+        FirewallChange: {
+            /**
+             * Format: int64
+             * @description `revision` of the settings that were edited.
+             */
+            base: number;
+            settings: components["schemas"]["FirewallSettings"];
+        };
+        FirewallSettings: {
+            allow: components["schemas"]["OpenPort"][];
+            block: components["schemas"]["BlockedAddress"][];
+            enabled: boolean;
+        };
+        FirewallTrial: {
+            /**
+             * Format: int32
+             * @description After this the helper goes back to the earlier rules by itself.
+             */
+            seconds_left: number;
+            /**
+             * Format: int64
+             * @description Send this back to keep or undo the change.
+             */
+            trial: number;
+        };
+        FirewallTrialRef: {
+            /** Format: int64 */
+            trial: number;
+        };
+        FirewallView: {
+            /** @description Ports that programs on the server listen on beyond loopback. */
+            listening: components["schemas"]["ListeningPort"][];
+            /** @description False when the kernel does not have these rules right now. */
+            loaded: boolean;
+            /**
+             * Format: int64
+             * @description Send this as `base` with a change.
+             */
+            revision: number;
+            /** @description The rules in use, confirmed or on trial. */
+            settings: components["schemas"]["FirewallSettings"];
+            /** @description Always open while the firewall is on, for every address. */
+            ssh_ports: number[];
+            trial?: components["schemas"]["FirewallTrial"] | null;
+            /** @description ufw is on too, so an open port also needs a ufw rule. */
+            ufw: boolean;
+            /** @description Always open while the firewall is on, except for blocked addresses. */
+            web_ports: number[];
+        };
         GitAccessBody: {
             /**
              * @description An access token that may read the repository. It is tried before it
@@ -1377,6 +1790,11 @@ export interface components {
              */
             pids: number;
         };
+        ListeningPort: {
+            /** Format: int32 */
+            port: number;
+            transport: components["schemas"]["PortTransport"];
+        };
         LogLineView: {
             /** @description RFC 3339 time; empty if the server has none for this line. */
             at: string;
@@ -1387,13 +1805,17 @@ export interface components {
         };
         Login: {
             /** @description A TOTP code, or a recovery code (`xxxx-xxxx-xxxx-xxxx`). */
-            code: string;
+            code?: string | null;
+            passkey?: components["schemas"]["PasskeyAnswer"] | null;
             password: string;
             username: string;
         };
         Me: {
+            /** @description True if one of the account's passkeys works at this address. */
+            passkey_works_here: boolean;
             /** Format: int64 */
             recovery_codes_left: number;
+            signed_in_with: components["schemas"]["SignedInWith"];
             /**
              * Format: int64
              * @description Unix time until which step-up is valid, if it is.
@@ -1404,10 +1826,102 @@ export interface components {
         NewFolder: {
             path: string;
         };
+        OpenPort: {
+            /** Format: int32 */
+            first: number;
+            /** @description Addresses or networks that may connect; empty means everyone. */
+            from: string[];
+            /**
+             * Format: int32
+             * @description The same as `first` for a single port.
+             */
+            last: number;
+            note: string;
+            transport: components["schemas"]["PortTransport"];
+        };
         Overview: {
             apps: components["schemas"]["AppHealth"][];
             host?: components["schemas"]["HostNow"] | null;
             open_alerts: components["schemas"]["AlertView"][];
+        };
+        /** @description What `navigator.credentials.get()` answered. */
+        PasskeyAnswer: {
+            authenticator_data: string;
+            client_data_json: string;
+            id: string;
+            signature: string;
+            user_handle?: string | null;
+        };
+        /** @description What `navigator.credentials.create()` answered. */
+        PasskeyCreated: {
+            /**
+             * Format: int64
+             * @description From `getPublicKeyAlgorithm()`.
+             */
+            algorithm: number;
+            /** @description From `getAuthenticatorData()`. */
+            authenticator_data: string;
+            client_data_json: string;
+            /** @description Shown in the list of passkeys. */
+            name: string;
+            /** @description From `getPublicKey()`: DER SubjectPublicKeyInfo. */
+            public_key: string;
+            /** @description From `getTransports()`. */
+            transports: string[];
+        };
+        /** @description Options for `navigator.credentials.create()`. */
+        PasskeyCreation: {
+            /** @description COSE algorithm numbers in order of preference. */
+            algorithms: number[];
+            challenge: string;
+            /** @description Devices that already hold a passkey for this account. */
+            exclude: components["schemas"]["PasskeyRef"][];
+            rp_id: string;
+            /** Format: int64 */
+            timeout_ms: number;
+            /** @description Random, so it says nothing about the account. */
+            user_id: string;
+            username: string;
+        };
+        /**
+         * @description Points at a passkey the browser may use. Binary values are base64url
+         *     without padding throughout.
+         */
+        PasskeyRef: {
+            id: string;
+            /** @description Hints on how to reach the device, such as `usb` or `internal`. */
+            transports: string[];
+        };
+        /** @description Options for `navigator.credentials.get()`. */
+        PasskeyRequest: {
+            challenge: string;
+            /**
+             * @description Empty when signing in: the panel does not say which passkeys exist,
+             *     and the browser offers those it has for this host name.
+             */
+            credentials: components["schemas"]["PasskeyRef"][];
+            rp_id: string;
+            /** Format: int64 */
+            timeout_ms: number;
+        };
+        PasskeyView: {
+            /** Format: int64 */
+            created_at: number;
+            /** @description The host name it works at. */
+            host: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            last_used_at?: number | null;
+            name: string;
+            /** @description True if the device keeps a copy elsewhere, such as a cloud account. */
+            synced: boolean;
+            /** @description True if that is where the panel is open now. */
+            works_here: boolean;
+        };
+        PasswordChange: {
+            current_password: string;
+            new_password: string;
         };
         PlanView: {
             approved_by?: string | null;
@@ -1437,6 +1951,8 @@ export interface components {
             /** @description Written by whoever proposed it. What counts is `steps`. */
             summary: string;
         };
+        /** @enum {string} */
+        PortTransport: "tcp" | "udp";
         ProviderBody: {
             /** @description Never returned. Leave it out to keep the one stored for this host. */
             api_key?: string | null;
@@ -1471,6 +1987,26 @@ export interface components {
             model: string;
             /** @description App and build log lines may be sent to the provider. */
             share_logs: boolean;
+        };
+        RecoverBegin: {
+            /** @description Printed by `keel recover` on the server. */
+            token: string;
+        };
+        RecoverBegun: {
+            enrollment: components["schemas"]["TotpEnrollment"];
+            /** @description The account that will be reset. */
+            username: string;
+        };
+        RecoverComplete: {
+            /** @description Current code from the new authenticator. */
+            code: string;
+            /** @description The new password. */
+            password: string;
+            token: string;
+        };
+        RecoveryCodes: {
+            /** @description Shown once. The earlier codes stop working. */
+            recovery_codes: string[];
         };
         RenameFile: {
             from: string;
@@ -1530,6 +2066,21 @@ export interface components {
             public_ipv4?: string | null;
             public_ipv6?: string | null;
         };
+        SessionView: {
+            /** @description Browser and system, such as `Firefox on Windows`. */
+            browser: string;
+            /** Format: int64 */
+            created_at: number;
+            /** @description True for the session that asked. */
+            current: boolean;
+            id: string;
+            /** Format: int64 */
+            last_seen: number;
+            signed_in_with: components["schemas"]["SignedInWith"];
+        };
+        SessionsEnded: {
+            ended: number;
+        };
         Settings: components["schemas"]["ServerAddresses"] & {
             /** @description True when an alert webhook is stored. The URL is never returned. */
             alerts_webhook_configured: boolean;
@@ -1556,7 +2107,14 @@ export interface components {
         SetupStatus: {
             /** @description True until the first account exists. */
             needed: boolean;
+            /** @description True if a passkey can be used to sign in at this address. */
+            passkeys: boolean;
         };
+        /**
+         * @description The second factor a session was started with.
+         * @enum {string}
+         */
+        SignedInWith: "authenticator" | "recovery_code" | "passkey";
         SnapshotView: {
             id: string;
             /** @description When the backup ran (RFC 3339, as restic reports it). */
@@ -1580,6 +2138,28 @@ export interface components {
             kind: "static_site";
             url: string;
         };
+        SshBlocked: {
+            /** @description An IPv4 address, or an IPv6 network of the size one server gets. */
+            address: string;
+            /** Format: int32 */
+            seconds_left: number;
+        };
+        SshGuardChange: {
+            enabled: boolean;
+        };
+        SshGuardView: {
+            /** @description The longest blocks first; `total` counts those left out here too. */
+            blocked: components["schemas"]["SshBlocked"][];
+            enabled: boolean;
+            /** Format: int32 */
+            total: number;
+            /** @description False when it is on, but the server's SSH log cannot be read. */
+            watching: boolean;
+        };
+        SshUnblock: {
+            /** @description As in `blocked`, or one address in it. */
+            address: string;
+        };
         StartRun: {
             /** @description Look at this app only. */
             app?: string | null;
@@ -1590,7 +2170,8 @@ export interface components {
             question?: string | null;
         };
         StepUp: {
-            code: string;
+            code?: string | null;
+            passkey?: components["schemas"]["PasskeyAnswer"] | null;
         };
         TargetBody: {
             access_key_id: string;
@@ -1687,7 +2268,7 @@ export interface components {
             version: string;
         };
         TotpEnrollment: {
-            /** @description `otpauth://` URI for authenticator apps. */
+            /** @description `otpauth://` URI for authenticator apps, shown as a QR code. */
             otpauth_uri: string;
             /** @description Base32 secret for manual entry. */
             secret: string;
@@ -1766,6 +2347,341 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    confirm_authenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthenticatorCode"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_authenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollment"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyCreated"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_adding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCreation"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The account has 20 passkeys */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Passkey id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replace_recovery_codes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    end_other_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionsEnded"];
+                };
+            };
+        };
+    };
+    end_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_alerts: {
         parameters: {
             query?: {
@@ -3684,6 +4600,58 @@ export interface operations {
             };
         };
     };
+    put_web_protection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppWebProtection"];
+            };
+        };
+        responses: {
+            /** @description Saved; the job updates the route */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_assistant: {
         parameters: {
             query?: never;
@@ -4131,6 +5099,14 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -4140,6 +5116,33 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequest"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4215,6 +5218,14 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -4224,6 +5235,41 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_step_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequest"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4466,6 +5512,324 @@ export interface operations {
             };
         };
     };
+    get_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The helper runs without a firewall */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallChange"];
+            };
+        };
+        responses: {
+            /** @description In use, on trial until it is confirmed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            /** @description A rule the helper does not allow */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another change is waiting, or the settings changed since */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    confirm_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallTrialRef"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            /** @description Too late; the earlier rules are back */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revert_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallTrialRef"];
+            };
+        };
+        responses: {
+            /** @description The earlier rules are back */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            /** @description Nothing was waiting */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ssh_guard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshGuardView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The helper runs without a firewall */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_ssh_guard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshGuardChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshGuardView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unblock_ssh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshUnblock"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshGuardView"];
+                };
+            };
+            /** @description Not one address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     healthz: {
         parameters: {
             query?: never;
@@ -4622,6 +5986,77 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    recover_begin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverBegin"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoverBegun"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    recover_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverComplete"];
+            };
+        };
+        responses: {
+            /** @description Sets the session cookie */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupDone"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

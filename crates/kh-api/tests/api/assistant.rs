@@ -72,7 +72,7 @@ impl Harness {
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     }
 
-    async fn sign_in(&mut self) {
+    async fn sign_in_owner(&mut self) {
         let code = self.code();
         let body = json!({"username": "kevin", "password": PASSWORD, "code": code});
         let r = self.call("POST", "/api/auth/login", Some(body)).await;
@@ -215,7 +215,7 @@ async fn a_plan_that_no_longer_fits_does_not_start() {
     h.advance(3601);
     let uri = format!("/api/assistant/runs/{}", run["id"]);
     // The session is idle for too long by now; sign in again.
-    h.sign_in().await;
+    h.sign_in_owner().await;
     let r = h.call("GET", &uri, None).await;
     assert_eq!(r.body["plans"][0]["state"], "expired");
     h.step_up().await;

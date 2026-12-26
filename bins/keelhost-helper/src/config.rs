@@ -2,6 +2,7 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::firewall::FirewallConfig;
 use crate::volume::VolumeConfig;
 
 /// Runtime configuration. Defaults match the packaged systemd unit.
@@ -46,6 +47,8 @@ pub struct Config {
     pub max_connections: usize,
     /// App volumes; `None` turns `volume.*` and volume mounts off.
     pub volumes: Option<VolumeConfig>,
+    /// The host firewall; `None` turns `firewall.*` off.
+    pub firewall: Option<FirewallConfig>,
 }
 
 /// Default range for app ports on 127.0.0.1.
@@ -72,6 +75,7 @@ impl Default for Config {
             build_timeout: Duration::from_secs(20 * 60),
             max_connections: 8,
             volumes: None,
+            firewall: None,
         }
     }
 }

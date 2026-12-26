@@ -8,7 +8,7 @@ What it does, in order:
 1. Preflight: root, OS version, at least 1 GB RAM and 5 GB free on `/var`,
    `systemd-creds`, ports 80/443 free, a complete release bundle. It asks
    before going on if Docker already has containers (userns-remap hides them).
-2. Installs `docker.io`, `iptables`, `git` and `restic` from the distribution.
+2. Installs `docker.io`, `iptables`, `nftables`, `git` and `restic` from the distribution.
 3. Creates the `keelhost` and `caddy` system users.
 4. Installs the binaries to `/usr/lib/keelhost/`, the web UI to
    `/usr/share/keelhost/web/`, `keel` to `/usr/bin/keel`, Caddy to
@@ -31,14 +31,27 @@ What it does, in order:
    An existing key is kept.
 11. Starts the services and prints a one-time setup token.
 
+12. On a first install, turns on the host firewall (`keel firewall on`): SSH,
+    80 and 443 stay open, every other port closes. It is skipped when ufw is
+    on, when nobody is logged in over SSH, or with `--no-firewall`. Rules are
+    in `/var/lib/keelhost-firewall`; `keelhost-hostfw.service` loads them at
+    boot. The uninstaller turns it off (`docs/runbooks/firewall.md`).
+
 It also turns on `unattended-upgrades` for security updates only, without
 automatic reboots. `--harden-ssh` runs `keel ssh harden` at the end:
 key-only logins, rolled back after 10 minutes unless you run
 `keel ssh confirm` from a new SSH login (`docs/runbooks/ssh.md`).
 
 `--dry-run` prints every change without making it. `--uninstall` removes the
-services and binaries but keeps `/var/lib/keelhost` and `/etc/keelhost`;
+services and binaries but keeps `/var/lib/keelhost`,
+`/var/lib/keelhost-firewall` and `/etc/keelhost`;
 add `--purge` to delete them too (app volumes only after you type yes).
 
-Not done yet (later phases): rollback of the Docker config, and signature
-checks on the bundle.
+`--update` is how `keel update` runs the installer of a new release: it
+keeps the versions of installed packages, restarts Docker and Caddy only when
+their own files changed, and prints no setup token. `keel update` saves the
+files in `managed-paths` first, to go back to them. When `install.sh` starts
+to write another file, add it there; `managed-paths.test.sh` checks that.
+
+The installer does not check signatures: `keel update` does that for an
+update, and you do it for the first install (step 1 of the main README).

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::http1::{self, HttpError};
 use crate::invariants::{ROUTE_ID_PREFIX, dial_target, route_id};
+use crate::web_protection::{self, SERVER_LIMITS, limit_json};
 
 #[derive(Debug)]
 pub enum CaddyError {
@@ -55,10 +56,10 @@ pub fn route_json(req: &ApplyRoute) -> Value {
     json!({
         "@id": route_id(&req.app),
         "match": [{ "host": hosts }],
-        "handle": [{
+        "handle": web_protection::handlers(&req.protection, json!({
             "handler": "reverse_proxy",
             "upstreams": [{ "dial": dial_target(&req.app, &req.upstream) }]
-        }],
+        })),
         "terminal": true
     })
 }
@@ -79,8 +80,25 @@ impl CaddyAdmin {
         }
     }
 
+    fn server_path(&self) -> String {
+        format!("/config/apps/http/servers/{}", self.server)
+    }
+
     fn routes_path(&self) -> String {
-        format!("/config/apps/http/servers/{}/routes", self.server)
+        format!("{}/routes", self.server_path())
+    }
+
+    /// Caddy keeps the configuration it was first started with, so servers
+    /// from before these limits get them here.
+    fn set_limits(&self, server: &Value) -> Result<(), CaddyError> {
+        for (name, value) in SERVER_LIMITS {
+            let want = limit_json(value);
+            if server.get(name) != Some(&want) {
+                let path = format!("{}/{name}", self.server_path());
+                self.call("POST", &path, Some(&want))?;
+            }
+        }
+        Ok(())
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, CaddyError> {
@@ -107,13 +125,13 @@ impl CaddyAdmin {
         let id = route_id(&req.app);
         let desired = route_json(req);
 
-        let routes = match self.call("GET", &self.routes_path(), None)? {
-            Value::Array(routes) => routes,
-            _ => return Err(CaddyError::NotBootstrapped(self.server.clone())),
+        let server = self.call("GET", &self.server_path(), None)?;
+        let Some(routes) = server.get("routes").and_then(Value::as_array) else {
+            return Err(CaddyError::NotBootstrapped(self.server.clone()));
         };
 
         let mut exists = false;
-        for route in &routes {
+        for route in routes {
             let other_id = route
                 .get("@id")
                 .and_then(Value::as_str)
@@ -132,6 +150,7 @@ impl CaddyAdmin {
             }
         }
 
+        self.set_limits(&server)?;
         let change = if exists {
             self.call("PATCH", &format!("/id/{id}"), Some(&desired))?;
             RouteChange::Replaced
@@ -195,7 +214,7 @@ fn route_hosts(route: &Value) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kh_protocol::{AppName, Hostname, Upstream};
+    use kh_protocol::{AppName, Hostname, Upstream, WebProtection};
 
     #[test]
     fn route_json_shape() {
@@ -203,6 +222,10 @@ mod tests {
             app: AppName::parse("blog").unwrap(),
             hosts: vec![Hostname::parse("blog.example.com").unwrap()],
             upstream: Upstream::AppContainer { port: 8080 },
+            protection: WebProtection {
+                enabled: false,
+                allow_from: Vec::new(),
+            },
         };
         assert_eq!(
             route_json(&req),

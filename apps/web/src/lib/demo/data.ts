@@ -8,7 +8,10 @@ export const DAY = 24 * HOUR;
 
 export const now = () => Math.floor(Date.now() / 1000);
 
-type App = Omit<Schemas['AppDetail'], 'live' | 'jobs'>;
+type App = Omit<Schemas['AppDetail'], 'live' | 'jobs' | 'web_protection'> & {
+	/** Absent until it is changed. */
+	web_protection?: Schemas['AppWebProtection'];
+};
 
 export type DemoSchedule = Omit<Schemas['TaskScheduleView'], 'last_run'> & {
 	app: string;
@@ -16,9 +19,33 @@ export type DemoSchedule = Omit<Schemas['TaskScheduleView'], 'last_run'> & {
 	runs: Schemas['TaskRunOutput'][];
 };
 
+export type DemoFirewall = {
+	revision: number;
+	saved: Schemas['FirewallSettings'];
+	trial: { id: number; until: number; settings: Schemas['FirewallSettings'] } | null;
+	sshGuard: boolean;
+	sshBlocked: { address: string; until: number }[];
+};
+
+export const initialFirewall = (): DemoFirewall => ({
+	revision: 3,
+	saved: {
+		enabled: true,
+		allow: [{ transport: 'udp', first: 51820, last: 51820, from: [], note: 'WireGuard' }],
+		block: [{ address: '198.51.100.0/24', note: 'login attempts on the shop' }]
+	},
+	trial: null,
+	sshGuard: true,
+	sshBlocked: [
+		{ address: '203.0.113.88', until: now() + 80_000 },
+		{ address: '2001:db8:51:7::/64', until: now() + 2_100 }
+	]
+});
+
 /** What the demo server keeps in memory; a page reload starts over. */
 export type DemoState = {
 	me: Schemas['Me'] | null;
+	account: Omit<Schemas['AccountView'], 'username' | 'recovery_codes_left'>;
 	apps: App[];
 	jobs: Schemas['JobView'][];
 	alerts: Schemas['AlertView'][];
@@ -26,6 +53,7 @@ export type DemoState = {
 	settings: Schemas['Settings'];
 	backups: Omit<Schemas['BackupOverview'], 'running'>;
 	schedules: DemoSchedule[];
+	firewall: DemoFirewall;
 	/** Volumes whose app was deleted. */
 	leftovers: { app: string; database: boolean; size_bytes: number; used_bytes: number }[];
 };
@@ -255,6 +283,27 @@ function audit(t: number): Schemas['AuditEventView'][] {
 	return events.map((e, i) => ({ seq: events.length - i, ...e }));
 }
 
+function account(t: number): DemoState['account'] {
+	const passkey = { host: 'localhost', works_here: true, synced: false };
+	const session = (id: number, browser: string, age: number): Schemas['SessionView'] => ({
+		id: hex(id, 16),
+		browser,
+		signed_in_with: id === 71 ? 'authenticator' : 'passkey',
+		created_at: t - age,
+		last_seen: t - age / 10,
+		current: id === 71
+	});
+	return {
+		password_changed_at: t - 62 * DAY,
+		authenticator_changed_at: t - 62 * DAY,
+		passkeys: [
+			{ ...passkey, id: 1, name: 'Work laptop', created_at: t - 20 * DAY, last_used_at: t - 5 * HOUR },
+			{ ...passkey, id: 2, name: 'Security key', created_at: t - 19 * DAY, last_used_at: null }
+		],
+		sessions: [session(71, 'Firefox on Linux', 1500), session(72, 'Chrome on Android', 5 * HOUR)]
+	};
+}
+
 function backups(t: number): DemoState['backups'] {
 	const runs = [7, 31, 55, 79, 103].map((hours, i) => {
 		const started_at = t - hours * HOUR;
@@ -298,7 +347,14 @@ export function initialState(): DemoState {
 		updated_at: t - ago + 60
 	});
 	return {
-		me: { username: 'admin', step_up_until: null, recovery_codes_left: 8 },
+		me: {
+			username: 'admin',
+			step_up_until: null,
+			recovery_codes_left: 8,
+			signed_in_with: 'authenticator',
+			passkey_works_here: true
+		},
+		account: account(t),
 		apps: apps(t),
 		jobs: [
 			job(112, 'deploy', 'blog', 2 * HOUR),
@@ -323,6 +379,7 @@ export function initialState(): DemoState {
 			alerts_webhook_configured: true
 		},
 		backups: backups(t),
+		firewall: initialFirewall(),
 		leftovers: [{ app: 'old-wiki', database: false, size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
 	};
 }

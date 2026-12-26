@@ -8,7 +8,8 @@
 #   rust   cargo fmt, clippy and cargo test
 #   arch   cargo xtask lint-arch (Rust crate graph and raw fetch( in apps/web)
 #   web    web UI check, build, generated client and CSP check
-#   shell  shellcheck
+#   browser  signing in and account security in Chrome (tests/e2e/browser)
+#   shell  shellcheck and the installer's managed-paths test
 #   deps   cargo deny and cargo audit
 #   code   anything but documentation (semgrep)
 #
@@ -18,7 +19,7 @@
 # that reads a file outside the Rust crates needs that file listed below.
 set -euo pipefail
 
-rust=false arch=false web=false shell=false deps=false code=false all=false
+rust=false arch=false web=false browser=false shell=false deps=false code=false all=false
 
 while IFS= read -r f; do
   [ -n "$f" ] || continue
@@ -36,6 +37,10 @@ while IFS= read -r f; do
     # CI itself, and the shared setup every job builds on.
     .github/workflows/* | .github/actions/* | scripts/ci/*)
       all=true
+      ;;
+    # Rust tests run these as stand-ins for system programs.
+    tests/support/*.sh)
+      rust=true shell=true
       ;;
     *.sh)
       shell=true
@@ -66,7 +71,8 @@ while IFS= read -r f; do
     apps/web/* | package.json | bun.lock)
       web=true
       ;;
-    # The Vultr end-to-end test runs only by hand (e2e-vultr workflow).
+    # tests/e2e/browser has its own area below; the Vultr end-to-end test
+    # runs only by hand (e2e-vultr workflow).
     tests/e2e/*) ;;
     tests/*)
       rust=true
@@ -85,19 +91,32 @@ while IFS= read -r f; do
       ;;
   esac
 
-  # check:csp in the web job reads the allowed style hash from here.
+  # Files that a second job reads as well.
   case $f in
+    # check:csp in the web job reads the allowed style hash from here.
     crates/kh-api/src/security.rs) web=true ;;
+    # managed-paths.test.sh in the shell job runs the installer dry.
+    packaging/installer/*) shell=true ;;
+  esac
+
+  # What the browser test signs in through.
+  case $f in
+    crates/kh-api/* | crates/kh-secrets/* | crates/kh-store/* | migrations/* | \
+      bins/keel/* | bins/keelhost/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | \
+      apps/web/* | package.json | bun.lock | tests/e2e/browser/* | tests/e2e/lib/*)
+      browser=true
+      ;;
   esac
 done
 
 if [ "$all" = true ]; then
-  rust=true arch=true web=true shell=true deps=true code=true
+  rust=true arch=true web=true browser=true shell=true deps=true code=true
 fi
 
 echo "rust=$rust"
 echo "arch=$arch"
 echo "web=$web"
+echo "browser=$browser"
 echo "shell=$shell"
 echo "deps=$deps"
 echo "code=$code"

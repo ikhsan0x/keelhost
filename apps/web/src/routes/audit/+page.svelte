@@ -9,6 +9,7 @@
 		{ value: 'auth.', label: 'Sign-ins and accounts' },
 		{ value: 'app.', label: 'Apps and deploys' },
 		{ value: 'settings.', label: 'Settings' },
+		{ value: 'firewall.', label: 'Firewall' },
 		{ value: 'backup.', label: 'Backups' },
 		{ value: 'job.', label: 'Background jobs' },
 		{ value: 'setup.', label: 'First setup' },

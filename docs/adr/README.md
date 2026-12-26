@@ -6,7 +6,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-model-dua-proses.md) | Two-process model: non-root panel + root helper | proposed |
-| [0002](0002-lisensi.md) | License: AGPL-3.0 or Apache-2.0 | proposed |
+| [0002](0002-lisensi.md) | License: GPL-3.0 | accepted |
 | [0003](0003-monetisasi.md) | Monetization model | proposed |
 | [0004](0004-provider-llm-default.md) | Default LLM provider | proposed |
 | [0005](0005-php-wordpress.md) | PHP/WordPress: container template or native PHP-FPM | proposed |
@@ -25,7 +25,12 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0018](0018-schedules-and-auto-deploy.md) | Scheduled tasks and automatic deploys | proposed |
 | [0019](0019-databases.md) | A PostgreSQL database per app | proposed |
 | [0020](0020-private-repositories.md) | Access to private Git repositories | proposed |
+| [0021](0021-passkeys-and-account-recovery.md) | Passkeys, managing two-factor, and account recovery | proposed |
+| [0022](0022-host-firewall.md) | A host firewall that cannot lock the owner out | proposed |
+| [0024](0024-releases-and-updates.md) | Signed releases and updating a server | proposed |
 | [0025](0025-assistant.md) | The assistant: checks, questions and approved plans | proposed |
+| [0028](0028-ssh-login-guard.md) | Blocking addresses that guess SSH passwords | proposed |
+| [0029](0029-web-protection.md) | Protecting apps before a request reaches them | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.

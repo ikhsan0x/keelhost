@@ -1,0 +1,36 @@
+[Unit]
+Description=Keelhost host firewall (loads the saved rules at boot)
+Documentation=https://github.com/ikhsan0x/keelhost/blob/main/docs/runbooks/firewall.md
+# Before the network is up, so no port is open for a moment at boot. sshd
+# may not be ready to say its port that early; the saved one is used then,
+# and keelhost-helper.service checks it again a little later.
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/keelhost-firewall /usr/lib/keelhost
+After=local-fs.target systemd-modules-load.service nftables.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+ConditionPathExists=/var/lib/keelhost-firewall/rules.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/keelhost/keelhost-helper firewall load --firewall-dir /var/lib/keelhost-firewall
+# No ExecStop: stopping the unit must not open the server. To turn the
+# firewall off, use `keel firewall off`.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/keelhost-firewall
+ProtectHome=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=sysinit.target

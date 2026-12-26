@@ -162,6 +162,8 @@ jobs:
         run: tests/e2e/vultr/e2e.sh server
       - name: Checks from outside
         run: tests/e2e/vultr/e2e.sh network
+      - name: Host firewall without ufw, from outside
+        run: tests/e2e/vultr/e2e.sh firewall
       - name: Panel in a browser, three deploys
         env:
           E2E_GIT_URL: ${{ inputs.git_url }}

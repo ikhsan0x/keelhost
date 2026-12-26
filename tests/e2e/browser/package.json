@@ -1,0 +1,9 @@
+{
+  "name": "keelhost-e2e-browser",
+  "private": true,
+  "type": "module",
+  "description": "Signing in and account security in a real browser, against a local panel",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

@@ -11,9 +11,9 @@ for your apps' domains.
 
 A finding says what is wrong and what to do. When Keelhost can do it, there is
 a plan under it. **Approve and run** asks for a code from your authenticator
-unless you gave one in the last five minutes. The steps then run one after the
-other, as jobs you can follow under **Jobs**; if one fails, the rest does not
-run. A plan is good for an hour.
+or a passkey, unless you gave one in the last five minutes. The steps then run
+one after the other, as jobs you can follow under **Jobs**; if one fails, the
+rest does not run. A plan is good for an hour.
 
 ## Set up the AI
 

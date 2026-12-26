@@ -5,6 +5,9 @@ Operations and spikes:
 - [docker-vs-ufw-port-scan.md](docker-vs-ufw-port-scan.md): Docker vs UFW port scan spike on a 1 GB VPS.
 - [spike-real-caddy.md](spike-real-caddy.md): the helper against a real Caddy.
 - [install.md](install.md): install Keelhost on a VPS with the phase 1 installer.
+- [account.md](account.md): passkeys, a new phone, lost devices, and getting back in with `keel recover`.
+- [update.md](update.md): `keel update`, going back, and what to do when an update fails.
+- [release.md](release.md): for the maintainer: the release key, publishing a release, changing the key.
 - [assistant.md](assistant.md): checks, setting up an AI provider, approving plans and `keel ai off`.
 - [databases.md](databases.md): an app's PostgreSQL database, dumps and loading them.
 - [monitoring.md](monitoring.md): what the panel samples, alert rules, the alert webhook and the audit log.
@@ -12,6 +15,8 @@ Operations and spikes:
 - [backups.md](backups.md): off-site backups to S3/R2 and restoring on a new server.
 - [volumes.md](volumes.md): app volumes, their size limit, growing and removing them by hand.
 - [ssh.md](ssh.md): key-only SSH with `keel ssh`, the connection rate limit, and getting back in after a lockout.
+- [firewall.md](firewall.md): the host firewall: open ports, blocked addresses, and getting back in.
+- [web-protection.md](web-protection.md): hidden files, security headers, and who can open an app.
 - [e2e-vultr.md](e2e-vultr.md): the manual real-server test on a throwaway Vultr VPS, what it costs and what it checks.
 
 Incident runbooks (not written yet, target before beta): compromised app,

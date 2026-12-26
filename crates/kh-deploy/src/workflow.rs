@@ -10,8 +10,8 @@ use kh_core::{AppSlug, JobKind, Source};
 use kh_jobs::{Clock, Failure, Runner};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
-    EnvName, EnvValue, EnvVar, ErrorCode, ImageRef, Limits, MountPath, OkDetail, Operation,
-    PullImage, RunApp, Upstream, VolumeKind,
+    EnvName, EnvValue, EnvVar, ErrorCode, ImageRef, IpNet, Limits, MountPath, OkDetail, Operation,
+    PullImage, RunApp, Upstream, VolumeKind, WebProtection,
 };
 use kh_secrets::MasterKey;
 use kh_store::apps::{AppRow, Placement, state};
@@ -348,6 +348,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             app: t.name.clone(),
             hosts,
             upstream: Upstream::Loopback { port },
+            protection: self.web_protection(&t.row.slug)?,
         };
         self.helper
             .call(Operation::CaddyApplyRoute(route))
@@ -503,6 +504,17 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         Ok(())
     }
 
+    fn web_protection(&self, slug: &str) -> Result<WebProtection, Failure> {
+        let row = self.store.web_protection(slug).map_err(store_fail)?;
+        let nets = row.allow_from.iter().map(|n| IpNet::parse(n));
+        Ok(WebProtection {
+            enabled: row.enabled,
+            allow_from: nets
+                .collect::<Result<_, _>>()
+                .map_err(|e| Failure::permanent(format!("stored address: {e}")))?,
+        })
+    }
+
     async fn reroute(&self, slug: &AppSlug) -> Result<(), Failure> {
         let t = self.target(slug)?;
         let live = self
@@ -522,9 +534,10 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         let hosts = hostnames(&t.row.domains).map_err(|e| Failure::permanent(e.to_string()))?;
         self.ensure_dns(&t.row.domains).await?;
         let route = ApplyRoute {
-            app: t.name,
+            app: t.name.clone(),
             hosts,
             upstream: Upstream::Loopback { port },
+            protection: self.web_protection(&t.row.slug)?,
         };
         self.helper
             .call(Operation::CaddyApplyRoute(route))

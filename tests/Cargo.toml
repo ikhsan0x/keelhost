@@ -15,12 +15,28 @@ name = "helper_caddy"
 path = "integration/helper_caddy.rs"
 
 [[test]]
+name = "real_caddy"
+path = "integration/real_caddy.rs"
+
+[[test]]
 name = "helper_docker"
 path = "integration/helper_docker.rs"
 
 [[test]]
 name = "helper_database"
 path = "security/helper_database.rs"
+
+[[test]]
+name = "helper_firewall"
+path = "security/helper_firewall.rs"
+
+[[test]]
+name = "helper_ssh_guard"
+path = "security/helper_ssh_guard.rs"
+
+[[test]]
+name = "firewall_network"
+path = "integration/firewall_network.rs"
 
 [[test]]
 name = "helper_files"

@@ -1,6 +1,9 @@
 # End-to-end tests (MVP)
 
-Run against a real VPS, not a laptop. Planned per-release checks:
+`browser/run.sh` signs in, uses a passkey and recovers the account in Chrome,
+against a panel on the same machine. CI runs it too.
+
+The rest runs against a real VPS, not a laptop. Planned per-release checks:
 
 - External port scan after deploy (`tests/security/docker-ufw-portscan.sh`).
 - SSRF to `169.254.169.254` from an app container is blocked.
