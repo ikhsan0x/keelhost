@@ -1,7 +1,7 @@
 //! Off-site backups: the S3/R2 target, the schedule, runs and snapshots.
 //! Secrets go in and never come back out. The panel itself is restored on
 //! the host with `keel restore`, not through the API. The files of an app
-//! can be put back here (ADR-0021).
+//! can be put back here (ADR-0023).
 
 use std::sync::Arc;
 

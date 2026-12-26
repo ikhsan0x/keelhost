@@ -1,4 +1,4 @@
--- App volumes in a backup (ADR-0021). One row per volume and run, written
+-- App volumes in a backup (ADR-0023). One row per volume and run, written
 -- as soon as that volume is done. No reference to `apps`: the volume of a
 -- deleted app is still there and is still backed up.
 

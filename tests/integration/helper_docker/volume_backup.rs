@@ -1,4 +1,4 @@
-//! A volume with a real container that never stops writing (ADR-0021):
+//! A volume with a real container that never stops writing (ADR-0023):
 //! the copy holds one moment, and the app goes on from there after a
 //! restore.
 

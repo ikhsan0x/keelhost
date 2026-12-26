@@ -1,5 +1,5 @@
 //! Security regression tests for whole volumes on the helper socket
-//! (ADR-0021): a backup never leaves an app paused, a restore never
+//! (ADR-0023): a backup never leaves an app paused, a restore never
 //! touches anything but the volume's `data/`, and old files only make
 //! room for a complete archive.
 
@@ -567,7 +567,7 @@ fn there_is_no_field_for_a_path_or_a_database() {
         r#"{"name":"volume.import","args":{"app":"blog","delete_first":false,"path":"/etc"}}"#,
         r#"{"name":"volume.import","args":{"app":"blog","delete_first":"yes"}}"#,
     ] {
-        let body = format!(r#"{{"version":10,"id":1,"op":{args}}}"#);
+        let body = format!(r#"{{"version":11,"id":1,"op":{args}}}"#);
         let mut frame = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
         frame.extend(body.as_bytes());
         match v.h.call_raw(&frame).unwrap().outcome {

@@ -1,4 +1,4 @@
-# ADR-0021: App volumes in backups
+# ADR-0023: App volumes in backups
 
 - Status: proposed
 - Date: 2026-12-26
@@ -28,7 +28,7 @@ large third-party program.
 
 Option 4.
 
-- **Helper** (protocol v10): `volume.export` and `volume.import`. A request
+- **Helper** (protocol v11): `volume.export` and `volume.import`. A request
   names the app and nothing else that could be a path. The data follows on
   the same connection in chunks of at most 64 KiB, and a final answer says
   whether it is complete (`kh_protocol::stream`). One transfer at a time.

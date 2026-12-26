@@ -41,7 +41,7 @@ Option 2, the panel runs restic. No new helper operation.
   does not reveal it.
 - **Not yet backed up.** `metrics.db` (can be rebuilt), Git checkouts and
   builds (rebuilt by redeploying), images (pulled or rebuilt) and app data
-  volumes. (Update: ADR-0021 adds the volumes, ADR-0019 database dumps.)
+  volumes. (Update: ADR-0023 adds the volumes, ADR-0019 database dumps.)
 - **Target.** `https://` endpoint on a public DNS name (no IP literals, no
   credentials or path), bucket, optional prefix and region, access key id.
   The secret access key and the repository password are sealed with the
@@ -89,6 +89,6 @@ Option 2, the panel runs restic. No new helper operation.
 - Restoring the panel is not available from the web UI; it needs SSH and
   root. That is deliberate: a restore replaces every account and secret.
 - After a restore, apps must be redeployed; their images are not in the
-  backup. (Update: the files of apps are, see ADR-0021.)
+  backup. (Update: the files of apps are, see ADR-0023.)
 - restic 0.14 (Debian 12) and 0.16 (Ubuntu 24.04) are supported; only
   commands present in 0.14 are used.

@@ -49,7 +49,7 @@ pub enum BackupOutcome {
     Failed(String),
 }
 
-/// How one app's volume fared in a backup (ADR-0021).
+/// How one app's volume fared in a backup (ADR-0023).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct VolumeBackup {
     pub app: String,

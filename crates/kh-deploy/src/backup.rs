@@ -6,7 +6,7 @@
 //! database (ADR-0019). They are staged in a
 //! private directory, uploaded with `restic backup` to an S3-compatible
 //! bucket, and the staging directory is removed. Then come the files in
-//! the apps' volumes, one snapshot each (ADR-0021, see [`volumes`]).
+//! the apps' volumes, one snapshot each (ADR-0023, see [`volumes`]).
 //! restic encrypts everything with the repository password, which the
 //! admin chooses and the panel never shows again.
 //!

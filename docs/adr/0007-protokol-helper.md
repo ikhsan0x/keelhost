@@ -191,9 +191,9 @@ A v8 peer gets `unsupported_version`. See ADR-0019 for the design.
 reports it. Dumps have a lock of their own, so a long one does not hold up
 other operations.
 
-## Update: protocol v10 (volumes in backups)
+## Update: protocol v11 (volumes in backups)
 
-A v9 peer gets `unsupported_version`. See ADR-0021 for the design.
+An older peer gets `unsupported_version`. See ADR-0023 for the design.
 
 | Operation | Arguments | What the helper does |
 |---|---|---|

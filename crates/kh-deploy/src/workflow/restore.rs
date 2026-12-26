@@ -1,4 +1,4 @@
-//! Putting an app's files back from a backup (ADR-0021).
+//! Putting an app's files back from a backup (ADR-0023).
 
 use kh_core::AppSlug;
 use kh_jobs::Failure;

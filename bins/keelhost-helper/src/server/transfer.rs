@@ -1,5 +1,5 @@
 //! `volume.export` and `volume.import`: a whole volume over the
-//! connection that asked for it (ADR-0021).
+//! connection that asked for it (ADR-0023).
 //!
 //! One runs at a time. It holds the main lock only where it matters: while
 //! a small volume is copied with its app paused, and while an import makes

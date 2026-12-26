@@ -1,4 +1,4 @@
-//! Whole volumes on their way between the helper and restic (ADR-0021).
+//! Whole volumes on their way between the helper and restic (ADR-0023).
 //! The panel only passes the bytes on: it never stores them, and it could
 //! not read the files itself.
 

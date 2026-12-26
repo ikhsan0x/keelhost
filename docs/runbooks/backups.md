@@ -6,7 +6,7 @@ repository password you choose:
 - its own state (ADR-0011): the database with apps, domains, settings,
   users, audit log and sealed secrets, and the master key;
 - a dump of each app's database (ADR-0019);
-- the files in each app's volume (ADR-0021), one snapshot per app.
+- the files in each app's volume (ADR-0023), one snapshot per app.
 
 App images are **not** in the backup. A deploy pulls or builds them again.
 
@@ -68,7 +68,7 @@ size and for what went wrong.
 
 The current files stay on the volume until the backup is completely
 downloaded, so for a moment the volume holds both. If it has no room for
-that, the restore fails with "no space left on device" and the app goes on
+that, the restore fails with "No space left on device" and the app goes on
 with its old files. Then restore again with **Delete the current files
 first**. If a restore with that option fails, the volume is empty and the
 app stays stopped: restore again, then start the app.

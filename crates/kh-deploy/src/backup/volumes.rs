@@ -1,4 +1,4 @@
-//! The files in the apps' volumes: into a backup and back (ADR-0021).
+//! The files in the apps' volumes: into a backup and back (ADR-0023).
 //!
 //! Each volume is a snapshot of its own that holds one archive. The helper
 //! reads and writes it, restic stores it, and the panel passes it on.

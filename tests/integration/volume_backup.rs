@@ -1,4 +1,4 @@
-//! App files from a volume into a backup and back (ADR-0021): the panel's
+//! App files from a volume into a backup and back (ADR-0023): the panel's
 //! own code against a real helper on its socket. Only the bucket is fake.
 
 // Test-only crate: panicking on unexpected values is the point.

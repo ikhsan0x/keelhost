@@ -1,5 +1,5 @@
 //! Which containers use an app's volume, and pausing them for the moment
-//! it takes to copy a small one (ADR-0021). A paused process stops between
+//! it takes to copy a small one (ADR-0023). A paused process stops between
 //! two instructions, so what it wrote so far is what a crash would leave:
 //! databases such as SQLite are made to recover from that.
 

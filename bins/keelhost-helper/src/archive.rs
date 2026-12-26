@@ -1,4 +1,4 @@
-//! Everything in one app's volume, to and from an archive (ADR-0021).
+//! Everything in one app's volume, to and from an archive (ADR-0023).
 //!
 //! The app may change its volume while it is read, and the archive that is
 //! unpacked comes from the panel, so neither is trusted. Both directions

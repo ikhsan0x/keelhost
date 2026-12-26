@@ -1,4 +1,4 @@
-// The files of apps in the demo's backups (ADR-0021).
+// The files of apps in the demo's backups (ADR-0023).
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { GIB, hex, MIB } from '#lib/demo/data.ts';
 import { enqueue, fail, ok, state, stepUp, withApp, type Handler } from '#lib/demo/state.ts';
