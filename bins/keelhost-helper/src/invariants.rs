@@ -9,9 +9,9 @@ use std::ops::RangeInclusive;
 
 use kh_protocol::{
     AllowRule, AppName, ApplyRoute, BuildImage, CleanImages, DestroyVolume, EnsureVolume, EnvVar,
-    FirewallRules, ImageRef, IpNet, Limits, ListDir, MountPath, PortRange, ReadDump, ReadLogs,
-    RenamePath, RunApp, RunCache, RunDatabase, RunTask, Upstream, VolumePath, WebProtection,
-    WriteFile,
+    FirewallRules, Hostname, ImageRef, IpNet, Limits, ListDir, MountPath, PortRange, ReadDump,
+    ReadLogs, RenamePath, RunApp, RunCache, RunDatabase, RunTask, SetPublicApi, Upstream,
+    VolumePath, WebProtection, WriteFile,
 };
 
 use crate::docker::normalize_repo;
@@ -113,6 +113,15 @@ pub fn check_apply_route(
                 return violation("container upstream port must be non-zero");
             }
         }
+    }
+    Ok(())
+}
+
+/// The paths and the port behind the name are the helper's own
+/// (`public_api`). A wildcard would also catch names of apps.
+pub fn check_public_api(req: &SetPublicApi) -> Result<(), Violation> {
+    if req.host.as_ref().is_some_and(Hostname::is_wildcard) {
+        return violation("the public address must be one name, not a wildcard");
     }
     Ok(())
 }
@@ -341,6 +350,7 @@ pub const CLOSED_PORTS: &[(u16, &str)] = &[
     (2375, "the Docker API"),
     (2376, "the Docker API"),
     (8470, "the Keelhost panel"),
+    (8471, "the Keelhost panel"),
 ];
 
 /// Services that are taken over within hours when the whole internet can
@@ -573,7 +583,7 @@ pub fn dial_target(app: &AppName, upstream: &Upstream) -> String {
 mod tests {
     use super::*;
     use crate::config::DEFAULT_APP_PORT_RANGE as PORTS;
-    use kh_protocol::{EnvName, EnvValue, EnvVar, Hostname, Limits};
+    use kh_protocol::{EnvName, EnvValue, EnvVar, Limits};
 
     fn req(app: &str, hosts: &[&str], upstream: Upstream) -> ApplyRoute {
         ApplyRoute {
@@ -708,6 +718,16 @@ mod tests {
         for c in cases {
             assert!(check_apply_route(&c, false, &PORTS).is_err(), "{c:?}");
         }
+    }
+
+    #[test]
+    fn the_public_address_is_one_name() {
+        let at = |host: Option<&str>| SetPublicApi {
+            host: host.map(|h| Hostname::parse(h).unwrap()),
+        };
+        assert_eq!(check_public_api(&at(Some("hooks.example.com"))), Ok(()));
+        assert_eq!(check_public_api(&at(None)), Ok(()));
+        assert!(check_public_api(&at(Some("*.example.com"))).is_err());
     }
 
     #[test]

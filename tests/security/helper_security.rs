@@ -10,8 +10,8 @@ use keelhost_tests::{FAKE_BUILD_ID, Harness, VolumeEnv, current_uid, decode};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
     EnvName, EnvValue, EnvVar, ErrorCode, Hostname, ImageRef, Limits, MountPath, OkDetail,
-    Operation, Outcome, PullImage, ReadLogs, Request, RunApp, RunTask, TaskCommand, Upstream,
-    WebProtection,
+    Operation, Outcome, PullImage, ReadLogs, Request, RunApp, RunTask, SetPublicApi, TaskCommand,
+    Upstream, WebProtection,
 };
 use serde_json::json;
 
@@ -112,6 +112,66 @@ fn invariant_violations_never_reach_caddy() {
     assert!(h.docker.requests().is_empty());
 }
 
+fn public_api(host: Option<&str>) -> Request {
+    let host = host.map(|h| Hostname::parse(h).unwrap());
+    Request::new(9, Operation::CaddySetPublicApi(SetPublicApi { host }))
+}
+
+/// The panel can put its public address at a name. It cannot choose what is
+/// behind it, take a name an app has, or reach it through an app's route.
+#[test]
+fn the_public_address_leads_to_the_second_port_and_nowhere_else() {
+    let h = Harness::start(None, vec![]);
+    let resp = h.call(&public_api(Some("*.example.com"))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    let resp = h
+        .call(&apply(
+            "blog",
+            &["a.example.com"],
+            Upstream::Loopback { port: 8471 },
+        ))
+        .unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    assert!(h.caddy.requests().is_empty());
+
+    let blog = apply(
+        "blog",
+        &["blog.example.com"],
+        Upstream::Loopback { port: 20001 },
+    );
+    assert!(matches!(h.call(&blog).unwrap().outcome, Outcome::Ok(_)));
+    let resp = h.call(&public_api(Some("blog.example.com"))).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::Conflict);
+
+    let resp = h.call(&public_api(Some("hooks.example.com"))).unwrap();
+    assert!(matches!(resp.outcome, Outcome::Ok(_)), "{resp:?}");
+    let route = &h.caddy.routes()[0];
+    assert_eq!(route["@id"], "kh-public-api");
+    let text = route.to_string();
+    assert_eq!(text.matches("\"dial\"").count(), 1);
+    assert!(text.contains("127.0.0.1:8471") && !text.contains("8470"));
+    // An app cannot take that name afterwards.
+    let thief = apply(
+        "shop",
+        &["hooks.example.com"],
+        Upstream::Loopback { port: 20002 },
+    );
+    assert_eq!(err_code(&h.call(&thief).unwrap()), ErrorCode::Conflict);
+
+    // Moving it leaves one route; closing it leaves the app's.
+    h.call(&public_api(Some("api.example.com"))).unwrap();
+    assert_eq!(h.caddy.routes().len(), 2);
+    for existed in [true, false] {
+        let resp = h.call(&public_api(None)).unwrap();
+        assert_eq!(
+            resp.outcome,
+            Outcome::Ok(OkDetail::RouteRemoved { existed })
+        );
+    }
+    assert_eq!(h.caddy.routes().len(), 1);
+    assert_eq!(h.caddy.routes()[0]["@id"], "kh-route-blog");
+}
+
 #[test]
 fn web_protection_takes_a_switch_and_a_few_networks_only() {
     let h = Harness::start(None, vec![]);
@@ -135,7 +195,7 @@ fn web_protection_takes_a_switch_and_a_few_networks_only() {
         r#"{"enabled":true,"allow_from":[],"handle":[{"handler":"file_server"}]}"#,
     ] {
         let raw = format!(
-            r#"{{"version":17,"id":1,"op":{{"name":"caddy.apply_route","args":{{"app":"blog","hosts":["blog.example.com"],"upstream":{{"kind":"loopback","port":20001}},"protection":{protection}}}}}}}"#
+            r#"{{"version":18,"id":1,"op":{{"name":"caddy.apply_route","args":{{"app":"blog","hosts":["blog.example.com"],"upstream":{{"kind":"loopback","port":20001}},"protection":{protection}}}}}}}"#
         );
         let mut bytes = u32::try_from(raw.len()).unwrap().to_be_bytes().to_vec();
         bytes.extend(raw.as_bytes());
@@ -167,7 +227,7 @@ fn cannot_steal_a_host_from_another_route() {
 
 fn task_json(command: &str, extra: &str) -> String {
     format!(
-        r#"{{"version":17,"id":1,"op":{{"name":"docker.run_task","args":{{"app":"blog","schedule":1,"image":"{PINNED}","command":{command},"timeout_secs":60,"limits":{{"memory_mib":256,"cpu_millis":500,"pids":128}},"env":[]{extra}}}}}}}"#
+        r#"{{"version":18,"id":1,"op":{{"name":"docker.run_task","args":{{"app":"blog","schedule":1,"image":"{PINNED}","command":{command},"timeout_secs":60,"limits":{{"memory_mib":256,"cpu_millis":500,"pids":128}},"env":[]{extra}}}}}}}"#
     )
 }
 
@@ -200,11 +260,11 @@ fn malformed_and_foreign_requests_are_rejected() {
     let cases = [
         (frame("not json"), ErrorCode::Malformed),
         (
-            frame(r#"{"version":17,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
+            frame(r#"{"version":18,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#),
             ErrorCode::Malformed,
         ),
         (
-            frame(r#"{"version":18,"id":1,"op":{"name":"helper.ping"}}"#),
+            frame(r#"{"version":19,"id":1,"op":{"name":"helper.ping"}}"#),
             ErrorCode::UnsupportedVersion,
         ),
         // An older panel talking to a v3 helper gets a clear answer.
@@ -219,20 +279,20 @@ fn malformed_and_foreign_requests_are_rejected() {
         // docker.stats takes no arguments: no filter, no container name.
         (
             frame(
-                r#"{"version":17,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
+                r#"{"version":18,"id":1,"op":{"name":"docker.stats","args":{"name":"portainer"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         // docker.run_app has no field for privileged mode, binds or host networking.
         (
             frame(
-                r#"{"version":17,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
+                r#"{"version":18,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":1,"image":"nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111","container_port":80,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":128},"env":[],"privileged":true}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":17,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"},"protection":{"enabled":true,"allow_from":[]}}}}"#,
+                r#"{"version":18,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":20001,"host":"0.0.0.0"},"protection":{"enabled":true,"allow_from":[]}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
@@ -240,19 +300,19 @@ fn malformed_and_foreign_requests_are_rejected() {
         // number and a Dockerfile path inside the context.
         (
             frame(
-                r#"{"version":17,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
+                r#"{"version":18,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000},"context":"/etc"}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":17,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
+                r#"{"version":18,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"../../etc/passwd","limits":{"memory_mib":512,"cpu_millis":1000}}}}"#,
             ),
             ErrorCode::Malformed,
         ),
         (
             frame(
-                r#"{"version":17,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
+                r#"{"version":18,"id":1,"op":{"name":"docker.build_image","args":{"app":"blog","build":1,"dockerfile":"Dockerfile","limits":{"memory_mib":512,"cpu_millis":1000,"network":"host"}}}}"#,
             ),
             ErrorCode::Malformed,
         ),

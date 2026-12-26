@@ -15,7 +15,8 @@
 //! (protocol v10, ADR-0022) with the SSH guard (v12, ADR-0028), and
 //! the web protection of an app (v13, ADR-0029), and whole volumes for
 //! backups (v14, ADR-0023), and growing and deleting volumes and cleaning
-//! up images (v16, ADR-0030 and ADR-0031).
+//! up images (v16, ADR-0030 and ADR-0031), and the public address for
+//! webhooks and deploys (v18, ADR-0035).
 
 pub mod archive;
 pub mod cache;
@@ -35,6 +36,7 @@ pub mod lifecycle;
 pub mod logs;
 pub mod pause;
 pub mod peer;
+pub mod public_api;
 pub mod restore;
 pub mod server;
 pub mod tar;

@@ -62,6 +62,17 @@ fuzz_target!(|data: &[u8]| {
         Operation::DockerPullImage(args) => {
             let _ = invariants::check_pull(&args.image);
         }
+        Operation::CaddySetPublicApi(args) => {
+            if invariants::check_public_api(args).is_ok()
+                && let Some(host) = &args.host
+            {
+                // Whatever the name, it leads to the same few requests.
+                let route = keelhost_helper::public_api::route_json(host);
+                let inner = &route["handle"][0]["routes"];
+                assert_eq!(inner[0]["handle"][1]["upstreams"][0]["dial"], "127.0.0.1:8471");
+                assert_eq!(inner[1]["handle"][0]["status_code"], 404);
+            }
+        }
         Operation::CaddyRemoveRoute(args) | Operation::DockerEnsureNetwork(args) => {
             let _ = invariants::check_app(&args.app);
         }
