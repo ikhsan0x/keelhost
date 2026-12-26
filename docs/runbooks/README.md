@@ -10,6 +10,7 @@ Operations and spikes:
 - [update.md](update.md): `keel update`, going back, and what to do when an update fails.
 - [release.md](release.md): for the maintainer: the release key, publishing a release, changing the key.
 - [assistant.md](assistant.md): checks, setting up an AI provider, approving plans and `keel ai off`.
+- [mcp.md](mcp.md): connecting Claude Code, Claude Desktop or another AI app, what it can do, and turning it off.
 - [databases.md](databases.md): an app's PostgreSQL or MariaDB database, its Redis, dumps and loading them.
 - [wordpress.md](wordpress.md): the WordPress template: creating a site, updates, Redis, email and what goes wrong.
 - [monitoring.md](monitoring.md): what the panel samples, alert rules, the alert webhook and the audit log.
