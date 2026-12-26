@@ -16,7 +16,7 @@
 	<label>Container image <input bind:value={form.image} placeholder="ghcr.io/acme/web:1.0" required /></label>
 {:else}
 	<label>
-		Public Git URL (https) <input
+		Git URL (https) <input
 			bind:value={form.url}
 			placeholder="https://github.com/acme/web.git"
 			required
