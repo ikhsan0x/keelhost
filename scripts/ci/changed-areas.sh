@@ -38,6 +38,10 @@ while IFS= read -r f; do
     .github/workflows/* | .github/actions/* | scripts/ci/*)
       all=true
       ;;
+    # Rust tests run these as stand-ins for system programs.
+    tests/support/*.sh)
+      rust=true shell=true
+      ;;
     *.sh)
       shell=true
       ;;

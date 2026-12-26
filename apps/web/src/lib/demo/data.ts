@@ -16,6 +16,22 @@ export type DemoSchedule = Omit<Schemas['TaskScheduleView'], 'last_run'> & {
 	runs: Schemas['TaskRunOutput'][];
 };
 
+export type DemoFirewall = {
+	revision: number;
+	saved: Schemas['FirewallSettings'];
+	trial: { id: number; until: number; settings: Schemas['FirewallSettings'] } | null;
+};
+
+export const initialFirewall = (): DemoFirewall => ({
+	revision: 3,
+	saved: {
+		enabled: true,
+		allow: [{ transport: 'udp', first: 51820, last: 51820, from: [], note: 'WireGuard' }],
+		block: [{ address: '198.51.100.0/24', note: 'login attempts on the shop' }]
+	},
+	trial: null
+});
+
 /** What the demo server keeps in memory; a page reload starts over. */
 export type DemoState = {
 	me: Schemas['Me'] | null;
@@ -27,6 +43,7 @@ export type DemoState = {
 	settings: Schemas['Settings'];
 	backups: Omit<Schemas['BackupOverview'], 'running'>;
 	schedules: DemoSchedule[];
+	firewall: DemoFirewall;
 	/** Volumes whose app was deleted. */
 	leftovers: { app: string; database: boolean; size_bytes: number; used_bytes: number }[];
 };
@@ -352,6 +369,7 @@ export function initialState(): DemoState {
 			alerts_webhook_configured: true
 		},
 		backups: backups(t),
+		firewall: initialFirewall(),
 		leftovers: [{ app: 'old-wiki', database: false, size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
 	};
 }

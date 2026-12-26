@@ -12,6 +12,7 @@ mod credentials;
 mod databases;
 mod error;
 mod files;
+mod firewall;
 mod git_access;
 mod jobs;
 mod monitoring;
@@ -69,6 +70,7 @@ async fn healthz() -> Json<Health> {
         (name = "jobs", description = "Background jobs"),
         (name = "settings", description = "Server settings and integrations"),
         (name = "monitoring", description = "Metrics, alerts and the audit log"),
+        (name = "firewall", description = "The server's own inbound firewall"),
         (name = "backups", description = "Off-site backups with restic"),
         (name = "system")
     )
@@ -143,6 +145,9 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::put_backup_schedule))
         .routes(routes!(backups::run_backup))
         .routes(routes!(backups::list_snapshots))
+        .routes(routes!(firewall::get_firewall, firewall::put_firewall))
+        .routes(routes!(firewall::confirm_firewall))
+        .routes(routes!(firewall::revert_firewall))
 }
 
 /// Getting in: first setup, login, step-up and `keel recover`.

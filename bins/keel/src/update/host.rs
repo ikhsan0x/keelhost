@@ -10,6 +10,7 @@ use anyhow::{Context, ensure};
 use super::release::Version;
 
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
+const NFT: &str = "/usr/sbin/nft";
 const DEFAULT_LISTEN: &str = "127.0.0.1:8470";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -30,6 +31,9 @@ pub(crate) trait Host {
     fn is_active(&self, unit: &str) -> bool;
     /// Whether systemd stopped trying to start it.
     fn has_failed(&self, unit: &str) -> bool;
+    /// Takes the host firewall's rules out of the kernel; the saved ones
+    /// stay. False if none were loaded.
+    fn unload_firewall(&self) -> anyhow::Result<bool>;
     /// Runs the release's own installer with `--update`.
     fn run_installer(&self, release: &Path) -> anyhow::Result<()>;
     /// The version the running panel reports, if it answers.
@@ -132,6 +136,20 @@ async fn healthz(listen: &str) -> Option<String> {
     resp.json::<Health>().await.ok().map(|h| h.version)
 }
 
+/// False if the kernel has no such nftables table.
+fn remove_table(name: &str) -> anyhow::Result<bool> {
+    let table = ["table", "inet", name];
+    let mut list = command(NFT);
+    list.arg("list").args(table);
+    // Its output is only the rules.
+    if !list.output().is_ok_and(|o| o.status.success()) {
+        return Ok(false);
+    }
+    let mut delete = command(NFT);
+    delete.arg("delete").args(table);
+    run(delete, &format!("nft delete table inet {name}")).map(|()| true)
+}
+
 impl Host for System {
     fn root(&self) -> &Path {
         Path::new("/")
@@ -165,6 +183,9 @@ impl Host for System {
     }
     fn has_failed(&self, unit: &str) -> bool {
         unit_is("is-failed", unit)
+    }
+    fn unload_firewall(&self) -> anyhow::Result<bool> {
+        remove_table("keelhost")
     }
     fn run_installer(&self, release: &Path) -> anyhow::Result<()> {
         let status = command("/usr/bin/bash")

@@ -5,6 +5,7 @@
 #   remote.sh server           checks after the install
 #   remote.sh ssh-state        prints "hardened" or "default"
 #   remote.sh apps SLUG...     each app's container runs and its volume is mounted
+#   remote.sh firewall-prepare PORT  ufw off, and a listener on PORT
 #   remote.sh after-reboot     services and apps came back after a restart
 #   remote.sh uninstall DIR    runs the uninstaller and checks what it leaves
 #   remote.sh logs OUT.tar.gz  collects journals and configs
@@ -155,8 +156,21 @@ volume() {
 	fi
 }
 
+firewall_prepare() {
+	if command -v ufw >/dev/null; then ufw --force disable >/dev/null 2>&1; fi
+	systemd-run --quiet --collect --unit=keelhost-e2e-listener python3 -m http.server "$1" >/dev/null 2>&1 ||
+		result WARN "test listener" "could not start on port $1"
+	sleep 2
+}
+
 after_reboot() {
 	local s
+	# Loaded by keelhost-hostfw at boot, before the network was up.
+	if systemctl is-active --quiet keelhost-hostfw && grep -q '^Firewall: on$' <<<"$(keel firewall status 2>&1)"; then
+		result PASS "after reboot: host firewall" "$(journalctl -b -u keelhost-hostfw --no-pager -o cat 2>/dev/null | head -1)"
+	else
+		result FAIL "after reboot: host firewall" "$(systemctl is-active keelhost-hostfw); $(keel firewall status 2>&1 | head -1)"
+	fi
 	for s in "${SERVICES[@]}"; do
 		if systemctl is-active --quiet "$s"; then
 			result PASS "after reboot: $s" "active"
@@ -195,7 +209,7 @@ logs() {
 	local out=$1 dir
 	dir=$(mktemp -d)
 	local u
-	for u in keelhost keelhost-helper caddy docker keelhost-firewall keelhost-volumes keelhost-ssh-guard ssh sshd cloud-final; do
+	for u in keelhost keelhost-helper caddy docker keelhost-firewall keelhost-hostfw keelhost-volumes keelhost-ssh-guard ssh sshd cloud-final; do
 		journalctl -u "$u" --no-pager -o short-iso >"$dir/journal-$u.log" 2>&1 || true
 	done
 	journalctl -b -1 --no-pager -o short-iso >"$dir/journal-previous-boot.log" 2>&1 || true
@@ -203,6 +217,7 @@ logs() {
 	sshd -T >"$dir/sshd-T.txt" 2>&1 || true
 	iptables -S >"$dir/iptables.txt" 2>&1 || true
 	ip6tables -S >"$dir/ip6tables.txt" 2>&1 || true
+	nft list ruleset >"$dir/nft.txt" 2>&1 || true
 	ss -ltnup >"$dir/ss.txt" 2>&1 || true
 	docker ps -a >"$dir/docker-ps.txt" 2>&1 || true
 	free -m >"$dir/free.txt" 2>&1 || true
@@ -219,6 +234,7 @@ server) server ;;
 ssh-state) ssh_state ;;
 apps) apps "$@" ;;
 volume) volume "$@" ;;
+firewall-prepare) firewall_prepare "$@" ;;
 after-reboot) after_reboot ;;
 uninstall) uninstall "$@" ;;
 logs) logs "$@" ;;
