@@ -4,8 +4,8 @@
     "title": "Keelhost panel API",
     "description": "Session-cookie API used by the Keelhost web UI.",
     "license": {
-      "name": "UNLICENSED",
-      "identifier": "UNLICENSED"
+      "name": "GPL-3.0-only",
+      "identifier": "GPL-3.0-only"
     },
     "version": "0.0.1"
   },
