@@ -25,8 +25,9 @@ grep -q "^$signer " "$here/release-keys" || {
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# ssh-keygen wants a final newline, which a pasted secret often lacks.
-printf '%s\n' "$KEELHOST_RELEASE_KEY" >"$work/key"
+# A pasted secret often lacks the final newline that ssh-keygen wants, and
+# has Windows line endings, which it does not read.
+printf '%s\n' "${KEELHOST_RELEASE_KEY//$'\r'/}" >"$work/key"
 rm -f "$out/SHA256SUMS.sig"
 ssh-keygen -q -Y sign -f "$work/key" -n "$signer" "$out/SHA256SUMS"
 chmod 644 "$out/SHA256SUMS.sig"
