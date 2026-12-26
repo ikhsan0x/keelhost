@@ -7,11 +7,7 @@ stops at a draft; publishing it is your click. The design is in
 
 ## Once, before the first release
 
-1. **Decide the license** ([ADR-0002](../adr/0002-lisensi.md)): set
-   `license` in `Cargo.toml` and make `LICENSE` and the README say the same.
-   The workflow refuses a tag while `Cargo.toml` says `UNLICENSED`.
-
-2. **Make the release key**, on your own computer:
+1. **Make the release key**, on your own computer:
 
    ```sh
    ssh-keygen -t ed25519 -N '' -C keelhost-release -f keelhost-release
@@ -21,7 +17,7 @@ stops at a draft; publishing it is your click. The design is in
    manager: without it you cannot sign an update that existing servers
    accept. Never commit it or send it to anyone.
 
-3. **Give GitHub the private key**: repository Settings > Environments > New
+2. **Give GitHub the private key**: repository Settings > Environments > New
    environment, named `release`.
    - Required reviewers: yourself. Every release then waits for your approval
      before anything is signed.
@@ -29,7 +25,7 @@ stops at a draft; publishing it is your click. The design is in
    - Environment secrets: `KEELHOST_RELEASE_KEY`, with the whole content of
      the file `keelhost-release`.
 
-4. **Commit the public key**: add one line to
+3. **Commit the public key**: add one line to
    `packaging/release/release-keys`, with the content of
    `keelhost-release.pub` at the end:
 
@@ -37,7 +33,7 @@ stops at a draft; publishing it is your click. The design is in
    keelhost-release namespaces="keelhost-release" ssh-ed25519 AAAA... keelhost-release
    ```
 
-5. Recommended: Settings > Rules, a tag ruleset for `v*` so that only you can
+4. Recommended: Settings > Rules, a tag ruleset for `v*` so that only you can
    create, move or delete those tags.
 
 ## Every release

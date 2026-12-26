@@ -484,5 +484,10 @@ issue. See [SECURITY.md](SECURITY.md).
 
 ## License
 
-Not decided yet. The choice between AGPL-3.0 and Apache-2.0 is open in
-[ADR-0002](docs/adr/0002-lisensi.md).
+Keelhost is free software under the [GNU General Public License, version
+3](LICENSE) (`GPL-3.0-only`). You may use, change and sell it. If you give a
+changed version to others, you give them its source under the same license.
+Why this one: [ADR-0002](docs/adr/0002-lisensi.md).
+
+Each release lists the software it contains, with its licenses, in
+`THIRD-PARTY-LICENSES.txt`.

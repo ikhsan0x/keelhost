@@ -6,7 +6,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-model-dua-proses.md) | Two-process model: non-root panel + root helper | proposed |
-| [0002](0002-lisensi.md) | License: AGPL-3.0 or Apache-2.0 | proposed |
+| [0002](0002-lisensi.md) | License: GPL-3.0 | accepted |
 | [0003](0003-monetisasi.md) | Monetization model | proposed |
 | [0004](0004-provider-llm-default.md) | Default LLM provider | proposed |
 | [0005](0005-php-wordpress.md) | PHP/WordPress: container template or native PHP-FPM | proposed |

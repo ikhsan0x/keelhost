@@ -43,9 +43,6 @@ jobs:
           version=$(packaging/release/version.sh ${TAG:+"$TAG"})
           echo "version=$version" >> "$GITHUB_OUTPUT"
           [[ -n $TAG ]] || exit 0
-          if grep -q '^license = "UNLICENSED"' Cargo.toml; then
-            echo "::error::the license is not decided yet (docs/adr/0002-lisensi.md)"; exit 1
-          fi
           if ! grep -q '^keelhost-release ' packaging/release/release-keys; then
             echo "::error::packaging/release/release-keys has no key yet (docs/runbooks/release.md)"; exit 1
           fi
