@@ -225,7 +225,10 @@ impl Server {
             | Operation::FirewallStatus
             | Operation::FirewallApply(_)
             | Operation::FirewallConfirm(_)
-            | Operation::FirewallRevert(_) => None,
+            | Operation::FirewallRevert(_)
+            | Operation::SshGuardStatus
+            | Operation::SshGuardSet(_)
+            | Operation::SshGuardRelease(_) => None,
             Operation::DockerBuildImage(_) => Some(&self.builds),
             Operation::VolumeListDir(_)
             | Operation::VolumeReadFile(_)
@@ -517,6 +520,18 @@ impl Server {
                 firewall_answer(self.firewall()?.confirm(args.trial))
             }
             Operation::FirewallRevert(args) => firewall_answer(self.firewall()?.revert(args.trial)),
+            Operation::SshGuardStatus => {
+                invariants::check_ssh_guard();
+                guard_answer(self.firewall()?.guard.status())
+            }
+            Operation::SshGuardSet(args) => {
+                invariants::check_ssh_guard();
+                guard_answer(self.firewall()?.guard.set(args.enabled))
+            }
+            Operation::SshGuardRelease(args) => {
+                invariants::check_ssh_release(&args.net).map_err(violation)?;
+                guard_answer(self.firewall()?.guard.release(args.net))
+            }
         }
     }
 
@@ -601,6 +616,14 @@ impl Server {
         }
     }
 
+    /// Blocks addresses that keep failing to log in over SSH. Returns only
+    /// when the helper has no firewall.
+    pub fn watch_ssh(&self) {
+        if let Some(firewall) = &self.firewall {
+            firewall.guard.watch();
+        }
+    }
+
     fn volumes(&self) -> Result<&Volumes, OpError> {
         self.volumes
             .as_ref()
@@ -642,6 +665,13 @@ fn firewall_answer(
 ) -> Result<OkDetail, OpError> {
     let state = Box::new(result.map_err(firewall_err)?);
     Ok(OkDetail::Firewall { state })
+}
+
+fn guard_answer(
+    result: Result<kh_protocol::SshGuardState, FirewallError>,
+) -> Result<OkDetail, OpError> {
+    let state = result.map_err(firewall_err)?;
+    Ok(OkDetail::SshGuard { state })
 }
 
 fn firewall_err(e: FirewallError) -> OpError {

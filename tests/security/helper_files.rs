@@ -298,7 +298,7 @@ fn bad_paths_and_extra_fields_do_not_parse() {
         r#"{"name":"volume.write_file","args":{"app":"blog","path":"a","upload":"../1","write":{"mode":"create"}}}"#,
         r#"{"name":"volume.make_dir","args":{"app":"blog","path":"a","mode":511}}"#,
     ] {
-        let body = format!(r#"{{"version":10,"id":1,"op":{args}}}"#);
+        let body = format!(r#"{{"version":12,"id":1,"op":{args}}}"#);
         let mut frame = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
         assert_eq!(frame.len(), FRAME_HEADER_LEN);
         frame.extend(body.as_bytes());

@@ -31,8 +31,8 @@ pub(crate) trait Host {
     fn is_active(&self, unit: &str) -> bool;
     /// Whether systemd stopped trying to start it.
     fn has_failed(&self, unit: &str) -> bool;
-    /// Takes the host firewall's rules out of the kernel; the saved ones
-    /// stay. False if none were loaded.
+    /// Takes the host firewall's rules and the SSH blocks out of the kernel;
+    /// the saved rules stay. False if no rules were loaded.
     fn unload_firewall(&self) -> anyhow::Result<bool>;
     /// Runs the release's own installer with `--update`.
     fn run_installer(&self, release: &Path) -> anyhow::Result<()>;
@@ -185,6 +185,8 @@ impl Host for System {
         unit_is("is-failed", unit)
     }
     fn unload_firewall(&self) -> anyhow::Result<bool> {
+        // The blocks (ADR-0028) would end by themselves within a day.
+        let _ = remove_table("keelhost_ssh");
         remove_table("keelhost")
     }
     fn run_installer(&self, release: &Path) -> anyhow::Result<()> {

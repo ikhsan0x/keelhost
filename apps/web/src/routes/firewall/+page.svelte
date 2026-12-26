@@ -3,6 +3,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import BlockDialog from '#lib/components/firewall/BlockDialog.svelte';
 	import PortDialog from '#lib/components/firewall/PortDialog.svelte';
+	import SshGuard from '#lib/components/firewall/SshGuard.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { portRange, reach, service, type FirewallSettings } from '#lib/firewall.ts';
 	import { api, message, type Schemas } from '#lib/panel.svelte.ts';
@@ -248,6 +249,8 @@
 		</div>
 	{:else}<p class="card muted">Nobody is blocked.</p>{/if}
 
+	<SshGuard />
+
 	<h2 class="mt-4">In use on this server</h2>
 	<div class="sheet">
 		<Paged items={view.listening} label="Ports in use">
@@ -259,7 +262,10 @@
 							{@const through = reach(view!, port)}
 							<tr>
 								<td data-label="Port">
-									{port.port}{#if service(port.port)}&nbsp;<span class="muted">usually {service(port.port)}</span>{/if}
+									<span>
+										{port.port}
+										{#if service(port.port)}<span class="muted">usually {service(port.port)}</span>{/if}
+									</span>
 								</td>
 								<td data-label="Protocol">{port.transport.toUpperCase()}</td>
 								<td data-label="Internet">

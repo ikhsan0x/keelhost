@@ -20,6 +20,8 @@ export type DemoFirewall = {
 	revision: number;
 	saved: Schemas['FirewallSettings'];
 	trial: { id: number; until: number; settings: Schemas['FirewallSettings'] } | null;
+	sshGuard: boolean;
+	sshBlocked: { address: string; until: number }[];
 };
 
 export const initialFirewall = (): DemoFirewall => ({
@@ -29,7 +31,12 @@ export const initialFirewall = (): DemoFirewall => ({
 		allow: [{ transport: 'udp', first: 51820, last: 51820, from: [], note: 'WireGuard' }],
 		block: [{ address: '198.51.100.0/24', note: 'login attempts on the shop' }]
 	},
-	trial: null
+	trial: null,
+	sshGuard: true,
+	sshBlocked: [
+		{ address: '203.0.113.88', until: now() + 80_000 },
+		{ address: '2001:db8:51:7::/64', until: now() + 2_100 }
+	]
 });
 
 /** What the demo server keeps in memory; a page reload starts over. */

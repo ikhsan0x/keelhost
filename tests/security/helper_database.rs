@@ -104,7 +104,7 @@ fn only_the_pinned_official_image_runs_as_a_database() {
 fn a_request_cannot_say_more_than_the_type_allows() {
     let body = |extra: &str, password: &str| {
         format!(
-            r#"{{"version":10,"id":1,"op":{{"name":"database.run","args":{{"app":"blog","image":"{PINNED}","password":"{password}","memory_mib":256{extra}}}}}}}"#
+            r#"{{"version":12,"id":1,"op":{{"name":"database.run","args":{{"app":"blog","image":"{PINNED}","password":"{password}","memory_mib":256{extra}}}}}}}"#
         )
     };
     let ok = |json: String| kh_protocol::decode_request(json.as_bytes()).is_ok();

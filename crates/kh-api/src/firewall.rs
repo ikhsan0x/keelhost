@@ -5,7 +5,7 @@
 use axum::Json;
 use axum::extract::State;
 use kh_core::RiskLevel;
-use kh_deploy::{FirewallOp, HelperError};
+use kh_deploy::{FirewallAccess, FirewallOp, HelperError};
 use kh_protocol::{
     AllowRule, ApplyFirewall, BlockRule, ErrorCode, FirewallRules, FirewallState, IpNet, PortRange,
     RuleNote, Transport, TrialRef,
@@ -235,11 +235,17 @@ fn describe(old: &FirewallRules, new: &FirewallRules) -> String {
 }
 
 async fn ask(state: &AppState, op: FirewallOp) -> ApiResult<FirewallState> {
-    let firewall = state
-        .firewall
-        .as_ref()
-        .ok_or_else(|| ApiError::Upstream("the firewall is not available".into()))?;
-    firewall.run(op).await.map_err(|e| match e {
+    access(state)?.run(op).await.map_err(refused)
+}
+
+pub(crate) fn access(state: &AppState) -> ApiResult<&dyn FirewallAccess> {
+    let missing = || ApiError::Upstream("the firewall is not available".into());
+    state.firewall.as_deref().ok_or_else(missing)
+}
+
+/// The helper's reasons reach the page as they are.
+pub(crate) fn refused(e: HelperError) -> ApiError {
+    match e {
         HelperError::Refused {
             code: ErrorCode::InvariantViolation,
             message,
@@ -251,7 +257,7 @@ async fn ask(state: &AppState, op: FirewallOp) -> ApiResult<FirewallState> {
             ..
         } => ApiError::Conflict(message),
         e => ApiError::Upstream(e.to_string()),
-    })
+    }
 }
 
 #[utoipa::path(get, path = "/api/firewall", tag = "firewall",

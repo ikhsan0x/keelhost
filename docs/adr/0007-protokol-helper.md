@@ -204,3 +204,15 @@ A v9 peer gets `unsupported_version`. See ADR-0022 for the design.
 
 Without a confirmation the helper goes back by itself. No argument can name
 the SSH ports.
+
+## Update: protocol v12 (SSH guard)
+
+An older peer gets `unsupported_version`. See ADR-0028 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `ssh_guard.status` | none | Returns whether it is on and reading sshd's messages, and the blocked addresses with the time left (at most 200, and how many there are). |
+| `ssh_guard.set` | `enabled` | Turns it on, or off with every block lifted. |
+| `ssh_guard.release` | `net` (an IPv4 address, or an IPv6 address or /64) | Lifts one block. |
+
+No operation can block an address.

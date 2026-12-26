@@ -96,6 +96,18 @@ cannot change how the owner logs in.
 | Another tool flushes the rules | The helper compares a mark in the table with its rules every 30 seconds and loads them again | Done + tests |
 | The panel's user reads or replaces the saved rules | `/var/lib/keelhost-firewall` is root's, 0700; files 0600, replaced atomically | Done + tests |
 
+## SSH guard (`ssh_guard.*`, ADR-0028)
+
+| Threat | Control | Status |
+| --- | --- | --- |
+| Password guessing at 10 connections a minute | 10 failures in 10 minutes block the address for an hour, then a day | Done + tests (real packets; real sshd 9.6 and journald in a container) |
+| An attacker gets the owner's address blocked with a crafted user name | The address is read from the end of sshd's message; a failed login needs a full TCP connection from the address itself | Done + tests (real sshd) |
+| Another program writes fake sshd messages | Only entries that journald marks `_UID=0` and `_COMM=sshd` or `sshd-session` | Done |
+| Compromised panel blocks the owner | No operation can block an address | Done + tests |
+| The owner blocks themselves | Addresses with a login in the last 30 days are exempt; open connections go on; blocks end by themselves; `keel firewall unblock` | Done + tests |
+| A flood of addresses fills memory | At most 4,096 counted sources; nftables sets of 65,535 entries | Done + tests |
+| Compromised panel turns it off or lifts blocks | Not prevented; a stolen browser session needs a fresh code | Residual risk |
+
 ## Out of scope for phase 0
 
 The release chain has controls in the blueprint but no code yet.

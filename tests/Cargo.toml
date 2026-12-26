@@ -27,6 +27,10 @@ name = "helper_firewall"
 path = "security/helper_firewall.rs"
 
 [[test]]
+name = "helper_ssh_guard"
+path = "security/helper_ssh_guard.rs"
+
+[[test]]
 name = "firewall_network"
 path = "integration/firewall_network.rs"
 

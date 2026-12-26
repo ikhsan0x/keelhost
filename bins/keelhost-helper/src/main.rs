@@ -11,7 +11,7 @@
 //!                   [--firewall-dir <path>]
 //!   keelhost-helper mount-volumes --volume-dir <path>
 //!
-//!   keelhost-helper firewall load|on|off|status --firewall-dir <path>
+//!   keelhost-helper firewall load|on|off|status|unblock <address> --firewall-dir <path>
 //!
 //! `mount-volumes` is run by `keelhost-volumes.service`, in the host's
 //! mount namespace, not by the helper service (ADR-0012). `firewall` works
@@ -117,8 +117,13 @@ fn mount_volumes(args: impl Iterator<Item = String>) -> anyhow::Result<()> {
 #[allow(clippy::print_stdout, reason = "the answer is this command's output")]
 fn firewall(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let word = args.next().unwrap_or_default();
-    let command = FirewallCommand::parse(&word)
-        .with_context(|| format!("expected load, on, off or status, not {word:?}"))?;
+    let command = if word == "unblock" {
+        let address = args.next().context("which address?")?;
+        FirewallCommand::unblock(&address).map_err(anyhow::Error::msg)?
+    } else {
+        FirewallCommand::parse(&word)
+            .with_context(|| format!("expected load, on, off, status or unblock, not {word:?}"))?
+    };
     let (Some("--firewall-dir"), Some(dir), None) =
         (args.next().as_deref(), args.next(), args.next())
     else {
@@ -166,11 +171,16 @@ fn main() -> anyhow::Result<()> {
     );
     server.sweep_tasks();
     if server.config().firewall.is_some() {
+        let guard = std::sync::Arc::clone(&server);
         let server = std::sync::Arc::clone(&server);
         std::thread::Builder::new()
             .name("firewall".into())
             .spawn(move || server.watch_firewall())
             .context("starting the firewall thread")?;
+        std::thread::Builder::new()
+            .name("ssh-guard".into())
+            .spawn(move || guard.watch_ssh())
+            .context("starting the SSH guard thread")?;
     }
     server.serve(&listener).context("accept loop failed")
 }

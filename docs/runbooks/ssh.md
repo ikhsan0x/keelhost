@@ -68,6 +68,9 @@ when it starts; after changing `Port`, run
 `keelhost-firewall.service` with `Environment=KEELHOST_SSH_RATE=20/minute`
 and `Environment=KEELHOST_SSH_BURST=20`.
 
+An address that keeps failing to log in is blocked for an hour or a day:
+[firewall.md](firewall.md#failed-ssh-logins).
+
 ## Security updates
 
 The installer turns on `unattended-upgrades` for the `-security` pockets

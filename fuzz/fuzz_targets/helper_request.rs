@@ -152,7 +152,14 @@ fuzz_target!(|data: &[u8]| {
         | Operation::VolumeList
         | Operation::FirewallStatus
         | Operation::FirewallConfirm(_)
-        | Operation::FirewallRevert(_) => {}
+        | Operation::FirewallRevert(_)
+        | Operation::SshGuardStatus
+        | Operation::SshGuardSet(_) => {}
+        Operation::SshGuardRelease(args) => {
+            if invariants::check_ssh_release(&args.net).is_ok() {
+                assert!(args.net.prefix() >= 32);
+            }
+        }
     }
     let frame = encode_frame(&req).expect("a decoded request must re-encode");
     let again = decode_request(&frame[FRAME_HEADER_LEN..]).expect("round trip must decode");

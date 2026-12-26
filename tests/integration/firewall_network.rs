@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use keelhost_helper::firewall::{Firewall, FirewallConfig};
-use keelhost_tests::fake_firewall;
+use keelhost_tests::{fake_firewall, sshd_says, wrong_passwords};
 use kh_protocol::{
     AllowRule, ApplyFirewall, BlockRule, FirewallRules, FirewallState, IpNet, PortRange, RuleNote,
     Transport,
@@ -190,7 +190,7 @@ fn block(net: &str) -> BlockRule {
 
 struct Server {
     firewall: std::sync::Arc<Firewall>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Server {
@@ -214,10 +214,10 @@ impl Server {
         }));
         let watch = std::sync::Arc::clone(&firewall);
         std::thread::spawn(move || watch.watch());
-        Server {
-            firewall,
-            _dir: dir,
-        }
+        sshd_says(&dir.path().join("tools"), "journal", 0, &[]);
+        let watch = std::sync::Arc::clone(&firewall);
+        std::thread::spawn(move || watch.guard.watch());
+        Server { firewall, dir }
     }
 
     fn apply(&self, allow: Vec<AllowRule>, block: Vec<BlockRule>) -> FirewallState {
@@ -302,6 +302,50 @@ fn packets_meet_the_firewall() {
     let trial = off.unwrap().trial.unwrap().trial;
     server.firewall.confirm(trial).unwrap();
     assert!(stranger.reaches4(3000) && stranger.reaches6(443));
+
+    guessing_passwords_closes_ssh_for_the_guesser(&server, &owner, &stranger);
+}
+
+/// Works with the firewall off too.
+fn guessing_passwords_closes_ssh_for_the_guesser(
+    server: &Server,
+    owner: &Machine,
+    stranger: &Machine,
+) {
+    let guard = &server.firewall.guard;
+    let tools = server.dir.path().join("tools");
+    // Open before the block: it goes on, so nobody is thrown out.
+    let code = format!(
+        "import socket, time\ns = socket.create_connection(('{}', 22), 2)\n\
+         s.settimeout(1)\ntime.sleep(3)\ns.sendall(b'x')\nassert s.recv(1) == b'x'",
+        stranger.server4
+    );
+    let mut open = stranger.python(&code).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    sshd_says(&tools, "journal", 0, &wrong_passwords("10.77.2.2", 10));
+    // Another address of the same /64.
+    sshd_says(&tools, "journal", 0, &wrong_passwords("fd77:2::abc", 10));
+    let end = Instant::now() + Duration::from_secs(5);
+    while guard.status().unwrap().total < 2 {
+        assert!(Instant::now() < end, "nobody was blocked");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!stranger.reaches4(22) && !stranger.reaches6(22));
+    assert!(stranger.reaches4(443) && stranger.reaches6(80));
+    assert!(owner.reaches4(22) && owner.reaches6(22));
+    assert!(open.wait().unwrap().success(), "open connections go on");
+    let state = guard.status().unwrap();
+    let nets: Vec<String> = state.blocked.iter().map(|b| b.net.to_string()).collect();
+    assert_eq!(nets.len(), 2, "{nets:?}");
+    assert!(nets.contains(&"10.77.2.2".to_owned()) && nets.contains(&"fd77:2::/64".to_owned()));
+    assert!((3500..=3600).contains(&state.blocked[0].seconds_left));
+
+    for net in nets {
+        guard.release(IpNet::parse(&net).unwrap()).unwrap();
+    }
+    assert!(stranger.reaches4(22) && stranger.reaches6(22));
+    guard.set(false).unwrap();
+    assert!(!sh("nft list ruleset").contains("keelhost_ssh"));
 }
 
 /// The owner's tunnel runs over port 2222, but the server names 22: the

@@ -23,6 +23,7 @@ mod security;
 mod session;
 mod settings;
 mod setup;
+mod ssh_guard;
 mod state;
 mod throttle;
 mod uploads;
@@ -148,6 +149,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(firewall::get_firewall, firewall::put_firewall))
         .routes(routes!(firewall::confirm_firewall))
         .routes(routes!(firewall::revert_firewall))
+        .routes(routes!(ssh_guard::get_ssh_guard, ssh_guard::put_ssh_guard))
+        .routes(routes!(ssh_guard::unblock_ssh))
 }
 
 /// Getting in: first setup, login, step-up and `keel recover`.

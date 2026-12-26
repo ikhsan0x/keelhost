@@ -3656,6 +3656,157 @@
         }
       }
     },
+    "/api/firewall/ssh": {
+      "get": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "get_ssh_guard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The helper runs without a firewall",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "put_ssh_guard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshGuardChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/firewall/ssh/unblock": {
+      "post": {
+        "tags": [
+          "firewall"
+        ],
+        "operationId": "unblock_ssh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshUnblock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshGuardView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/healthz": {
       "get": {
         "tags": [
@@ -6521,6 +6672,79 @@
           }
         ],
         "description": "Where an app's code comes from."
+      },
+      "SshBlocked": {
+        "type": "object",
+        "required": [
+          "address",
+          "seconds_left"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "An IPv4 address, or an IPv6 network of the size one server gets."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "SshGuardChange": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SshGuardView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "watching",
+          "blocked",
+          "total"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshBlocked"
+            },
+            "description": "The longest blocks first; `total` counts those left out here too."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "watching": {
+            "type": "boolean",
+            "description": "False when it is on, but the server's SSH log cannot be read."
+          }
+        }
+      },
+      "SshUnblock": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "As in `blocked`, or one address in it."
+          }
+        },
+        "additionalProperties": false
       },
       "StepUp": {
         "type": "object",

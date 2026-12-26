@@ -49,3 +49,10 @@ export function reach(view: View, port: Port): Reach | null {
 	);
 	return rule ? { always: false, rule } : null;
 }
+
+/** `45 minutes` or `23 hours`, rounded up. */
+export function timeLeft(seconds: number): string {
+	const minutes = Math.max(1, Math.ceil(seconds / 60));
+	const [n, unit] = minutes < 90 ? [minutes, 'minute'] : [Math.ceil(minutes / 60), 'hour'];
+	return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
