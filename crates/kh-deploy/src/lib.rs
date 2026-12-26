@@ -14,6 +14,7 @@ mod dns;
 mod files;
 mod firewall;
 mod helper;
+pub mod images;
 mod logs;
 pub mod monitor;
 pub mod notify;
@@ -30,6 +31,7 @@ pub use dns::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, CloudflareDns, Dns, DnsError, N
 pub use files::{FileAccess, FileOp, FileResult};
 pub use firewall::{FirewallAccess, FirewallOp, SshGuardOp};
 pub use helper::{Helper, HelperClient, HelperError};
+pub use images::{ImageCount, ImageUsage, Images};
 pub use logs::{LogReader, LogTail};
 pub use monitor::{Monitor, MonitorConfig, Notifier, WEBHOOK_NAME, WEBHOOK_SCOPE, WebhookNotifier};
 pub use plans::PlanRunner;

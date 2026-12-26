@@ -1,4 +1,5 @@
 <script lang="ts">
+	import GrowVolume from '#lib/components/app/GrowVolume.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { downloadDump } from '#lib/files.ts';
@@ -66,7 +67,8 @@
 			title: 'Remove the database?',
 			body:
 				`PostgreSQL is stopped and ${app.slug} can no longer reach it. The dump on this server is deleted. ` +
-				'The volume with the data is kept: a new database for this app finds it again.',
+				'The volume with the data is kept: a new database for this app finds it again. ' +
+				'You can delete it on the Storage page.',
 			action: 'Remove database',
 			danger: true,
 			typeToConfirm: app.slug
@@ -98,7 +100,7 @@
 					Size in MiB <input type="number" bind:value={size} min="512" max="1048576" required />
 				</label>
 				{@render memoryField()}
-				<p class="muted">The size cannot be changed later. The disk space is reserved right away.</p>
+				<p class="muted">The disk space is reserved right away. You can make it larger later, not smaller.</p>
 				<button type="submit" disabled={busy}>Create database</button>
 			</form>
 		{/if}
@@ -167,8 +169,14 @@
 				</form>
 			</section>
 			<section class="card">
+				<h2>Size</h2>
+				<GrowVolume {app} sizeMib={db.size_mib} database {onchange} />
+			</section>
+			<section class="card">
 				<h2>Remove</h2>
-				<p class="muted my-3">Stops PostgreSQL. The volume with the data is kept.</p>
+				<p class="muted my-3">
+					Stops PostgreSQL. The volume with the data is kept until you delete it on the Storage page.
+				</p>
 				<button class="danger" disabled={busy || !!job} onclick={remove}>Remove database</button>
 			</section>
 		</div>

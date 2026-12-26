@@ -52,8 +52,8 @@ fn disk(h: &HostFacts, notes: &mut Notes) {
             format!("The disk is {pct:.0}% full"),
             "Deploys, databases and backups fail when it runs out.",
         )
-        .advise("Old images are the usual cause: every deploy leaves one behind. `docker image prune -a` on the server removes those no container uses. Rolling back to a version built from Git needs its image, so keep the ones you may want.")
-        .advise("Look under Volumes for data of apps you have deleted. It stays until you remove it on the server."),
+        .advise("Press Remove old images on the Storage page. It says how much space they take, and keeps the versions you can still go back to.")
+        .advise("The Storage page also lists volumes of apps you have deleted. You can delete them there once you no longer need the data."),
         "host",
         &["disk_full"],
     );

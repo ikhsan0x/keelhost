@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use kh_deploy::backup::Backups;
 use kh_deploy::source::access::RepoCheck;
-use kh_deploy::{FileAccess, FirewallAccess, LogReader, TaskStarter, WebhookNotifier};
+use kh_deploy::{FileAccess, FirewallAccess, ImageCount, LogReader, TaskStarter, WebhookNotifier};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
@@ -54,6 +54,8 @@ pub struct Inner {
     pub(crate) backups: Option<Arc<Backups>>,
     /// Reads runtime logs through the helper; `None` when there is none.
     pub(crate) logs: Option<Arc<dyn LogReader>>,
+    /// Counts images through the helper; `None` when there is none.
+    pub(crate) images: Option<Arc<dyn ImageCount>>,
     /// Reads and changes files in volumes; `None` when there is no helper.
     pub(crate) files: Option<Files>,
     /// Runs scheduled tasks by hand; `None` when there is no scheduler.
@@ -109,6 +111,7 @@ impl AppState {
             challenges: Challenges::default(),
             backups: None,
             logs: None,
+            images: None,
             files: None,
             tasks: None,
             repos: None,
@@ -142,6 +145,21 @@ impl AppState {
             }
             Err(shared) => {
                 tracing::error!("logs were added after the state was shared; they stay off");
+                Self(shared)
+            }
+        }
+    }
+
+    /// Adds what counts images. Call right after [`AppState::new`].
+    #[must_use]
+    pub fn with_images(self, images: Arc<dyn ImageCount>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.images = Some(images);
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!("images were added after the state was shared; they stay off");
                 Self(shared)
             }
         }

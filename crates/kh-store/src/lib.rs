@@ -16,6 +16,7 @@ pub mod auth;
 pub mod auto_deploy;
 pub mod backups;
 pub mod databases;
+pub mod disk;
 pub mod jobs;
 pub mod kv;
 pub mod metrics;
@@ -114,6 +115,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0014_web_protection",
         include_str!("../../../migrations/state/0014_web_protection.sql"),
+    ),
+    (
+        "0017_image_cleanup",
+        include_str!("../../../migrations/state/0017_image_cleanup.sql"),
     ),
 ];
 

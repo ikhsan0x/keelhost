@@ -5,8 +5,8 @@ can reach it, at `db:5432`.
 
 ## Create one
 
-1. Open the app's **Database** tab, choose the size of its volume (it cannot
-   change later) and the memory limit, and press **Create database**.
+1. Open the app's **Database** tab, choose the size of its volume (you
+   can make it larger later, not smaller) and the memory limit, and press **Create database**.
 2. When it is running, press **Redeploy**. From then on the app has
    `DATABASE_URL`, `DB_URL` (the same address), `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
    `PGDATABASE`. A variable you set yourself under one of these names wins.
@@ -64,7 +64,9 @@ Delete the directory when every app works.
 - The Database tab shows the last line PostgreSQL wrote; `docker logs` has
   the rest.
 - **Volume full** ("No space left on device"): PostgreSQL stops and starts
-  over. Free space by deleting data with `psql`, right after a start.
+  over. Make the volume larger under **Size** in the Database tab. The
+  database finds the new space by itself. Restarting it afterwards also lets
+  its log use more of the space, which helps with many writes.
 - **Out of memory**: raise the memory limit.
 - **"password authentication failed"** after moving volumes by hand: the
   volume was made with another password. Set the panel's one again with
@@ -73,13 +75,8 @@ Delete the directory when every app works.
 
 ## Delete the data for good
 
-Removing a database keeps its volume. To delete it, remove the database in
-the panel first, then on the server:
-
-```sh
-umount /var/lib/keelhost-volumes/mnt/<app>.db
-```
-
-```sh
-rm /var/lib/keelhost-volumes/images/<app>.db.img
-```
+Removing a database keeps its volume. To delete the data as well, remove the
+database first, then open the **Storage** page and press **Delete** next to
+`<app> (database)`. Take a dump before you remove the database if you may
+need the data: the panel does not back up a database's volume, only dumps of
+a running database.

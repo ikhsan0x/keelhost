@@ -62,7 +62,7 @@ function findings(only: string | null): Pick<Run, 'findings' | 'plans'> {
 			app: app.slug,
 			title: `The volume of ${app.slug} is ${pct.toFixed(0)}% full`,
 			detail: 'Writes fail when it is full, and the app may stop working.',
-			advice: ['Delete what is not needed under Files, or make the volume larger (see the volumes runbook).']
+			advice: ["Delete what is not needed under Files, or make the volume larger on the app's Storage tab."]
 		});
 	}
 	return { findings: found, plans };

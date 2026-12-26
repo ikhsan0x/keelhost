@@ -136,6 +136,9 @@ impl Helper for HelperClient {
             Operation::DockerBuildImage(_) => self.build_timeout,
             // A dump may take the helper up to an hour.
             Operation::DatabaseDump(_) => self.timeout + Duration::from_secs(3600),
+            // A large image on a slow disk can take a minute, and there may
+            // be hundreds the first time.
+            Operation::DockerCleanImages(_) => self.timeout + Duration::from_secs(3600),
             // The helper ends the task; this only covers what comes on top.
             Operation::DockerRunTask(ref t) => {
                 self.timeout + Duration::from_secs(u64::from(t.timeout_secs))

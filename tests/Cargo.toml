@@ -27,6 +27,10 @@ name = "helper_database"
 path = "security/helper_database.rs"
 
 [[test]]
+name = "helper_disk"
+path = "security/helper_disk.rs"
+
+[[test]]
 name = "helper_firewall"
 path = "security/helper_firewall.rs"
 
@@ -61,6 +65,10 @@ path = "security/helper_volume_backup.rs"
 [[test]]
 name = "volume_backup"
 path = "integration/volume_backup.rs"
+
+[[test]]
+name = "volume_disk"
+path = "integration/volume_disk.rs"
 
 [dependencies]
 keelhost-helper = { path = "../bins/keelhost-helper" }

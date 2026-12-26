@@ -55,6 +55,21 @@ pub enum JobKind {
         /// stops the app and may run a second time.
         start_after: bool,
     },
+    /// Makes a volume larger while the app keeps running.
+    GrowVolume {
+        app: AppSlug,
+        /// The volume of the app's database, not the app's own.
+        database: bool,
+        size_mib: u32,
+    },
+    /// Deletes a volume that neither an app nor a database has any more,
+    /// with everything in it. The app may be gone too.
+    DestroyVolume {
+        app: AppSlug,
+        database: bool,
+    },
+    /// Removes images that no app needs, also not for a rollback.
+    CleanImages,
     /// Removes the app's route and containers, then its records.
     RemoveApp {
         app: AppSlug,
@@ -62,7 +77,8 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    pub fn app(&self) -> &AppSlug {
+    /// The app it is about; `None` for the whole server.
+    pub fn app(&self) -> Option<&AppSlug> {
         match self {
             JobKind::Deploy { app }
             | JobKind::Rollback { app, .. }
@@ -75,7 +91,10 @@ impl JobKind {
             | JobKind::DumpDatabase { app }
             | JobKind::RemoveDatabase { app }
             | JobKind::RestoreVolume { app, .. }
-            | JobKind::RemoveApp { app } => app,
+            | JobKind::GrowVolume { app, .. }
+            | JobKind::DestroyVolume { app, .. }
+            | JobKind::RemoveApp { app } => Some(app),
+            JobKind::CleanImages => None,
         }
     }
 }

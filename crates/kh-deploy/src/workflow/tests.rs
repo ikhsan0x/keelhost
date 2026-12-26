@@ -10,6 +10,7 @@ use super::*;
 use crate::NoDns;
 use crate::source::{Fetched, RepoAccess};
 
+mod disk;
 mod restore;
 
 const DIGEST: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
@@ -28,6 +29,12 @@ struct FakeHelper {
     not_ready: Mutex<u32>,
     /// The containers are gone, as on a new server.
     missing: Mutex<bool>,
+    /// The size volumes have, if it is not the one asked for.
+    volume_mib: Mutex<Option<u32>>,
+    /// Refuses with this code, instead of an invariant's.
+    refuse_code: Mutex<Option<ErrorCode>>,
+    /// Numbers the images it builds, so each build is another one.
+    builds: Mutex<Option<u8>>,
 }
 
 impl FakeHelper {
@@ -48,7 +55,7 @@ impl Helper for FakeHelper {
         if *self.refuse.lock().unwrap() == Some(name) {
             return Err(HelperError::Refused {
                 op: name,
-                code: ErrorCode::InvariantViolation,
+                code: (*self.refuse_code.lock().unwrap()).unwrap_or(ErrorCode::InvariantViolation),
                 message: "refused by test".into(),
             });
         }
@@ -64,8 +71,16 @@ impl Helper for FakeHelper {
                         message: m,
                     });
                 }
+                let mut builds = self.builds.lock().unwrap();
+                let id = match builds.as_mut() {
+                    Some(n) => {
+                        *n += 1;
+                        format!("sha256:{n:064x}")
+                    }
+                    None => BUILT.to_owned(),
+                };
                 OkDetail::ImageBuilt {
-                    image: ImageRef::built(&b.app, &ImageDigest::parse(BUILT).unwrap()),
+                    image: ImageRef::built(&b.app, &ImageDigest::parse(&id).unwrap()),
                     log: vec!["Step 1/1 : FROM nginx".into(), "Successfully built".into()],
                 }
             }
@@ -99,7 +114,18 @@ impl Helper for FakeHelper {
             Operation::DockerRemoveAppContainer(_) => OkDetail::AppRemoved { existed: true },
             Operation::VolumeEnsure(v) => OkDetail::VolumeReady {
                 created: true,
+                size_bytes: u64::from(self.volume_mib.lock().unwrap().unwrap_or(v.size_mib)) << 20,
+            },
+            Operation::VolumeGrow(v) => OkDetail::VolumeReady {
+                created: false,
                 size_bytes: u64::from(v.size_mib) << 20,
+            },
+            Operation::VolumeDestroy(_) => OkDetail::VolumeDestroyed { existed: true },
+            Operation::DockerCleanImages(_) => OkDetail::ImagesCleaned {
+                removed: 1,
+                freed_bytes: 1,
+                images: 1,
+                total_bytes: 1,
             },
             Operation::DatabaseRun(_) => OkDetail::AppStarted {
                 container: "kh-db-blog".into(),
@@ -250,6 +276,7 @@ fn setup_with(
         },
         clock: Arc::new(|| 100),
         backups: None,
+        volumes_changed: Arc::default(),
     };
     (d, store, helper, fetcher, builds)
 }
@@ -353,7 +380,11 @@ async fn remove_app_removes_route_containers_and_record() {
     d.run(&job(&remove)).await.unwrap();
     assert_eq!(
         helper.names(),
-        ["caddy.remove_route", "docker.remove_app_container"]
+        [
+            "caddy.remove_route",
+            "docker.remove_app_container",
+            "docker.clean_images"
+        ]
     );
     assert!(store.app("blog").unwrap().is_none());
     assert!(store.secrets(&env_scope("blog")).unwrap().is_empty());
@@ -857,7 +888,7 @@ async fn a_database_is_made_dumped_and_removed_with_the_app() {
     d.run(&database_job(|app| JobKind::RemoveApp { app }))
         .await
         .unwrap();
-    assert_eq!(helper.names().last(), Some(&"database.remove"));
+    assert!(helper.names().contains(&"database.remove"));
     assert!(store.app("blog").unwrap().is_none());
 }
 

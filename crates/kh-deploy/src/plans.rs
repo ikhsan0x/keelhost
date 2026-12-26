@@ -106,10 +106,15 @@ impl PlanRunner {
             return Err(because("the AI was turned off"));
         }
         match step {
-            PlanStep::RestartApp { app } => self.queue(row, JobKind::Restart { app: app.clone() }),
-            PlanStep::Redeploy { app } => self.queue(row, JobKind::Deploy { app: app.clone() }),
+            PlanStep::RestartApp { app } => {
+                self.queue(row, app, JobKind::Restart { app: app.clone() })
+            }
+            PlanStep::Redeploy { app } => {
+                self.queue(row, app, JobKind::Deploy { app: app.clone() })
+            }
             PlanStep::Rollback { app, to_deployment } => self.queue(
                 row,
+                app,
                 JobKind::Rollback {
                     app: app.clone(),
                     to: DeploymentId(*to_deployment),
@@ -119,7 +124,7 @@ impl PlanRunner {
                 if self.app(app)?.domains != *domains {
                     return Err(because("the app's domains have changed since"));
                 }
-                self.queue(row, JobKind::ApplyRoute { app: app.clone() })
+                self.queue(row, app, JobKind::ApplyRoute { app: app.clone() })
             }
             PlanStep::ScaleMemory { app, limit_mib } => self.set_memory(row, app, *limit_mib),
         }
@@ -131,9 +136,8 @@ impl PlanRunner {
             .ok_or_else(|| because("the app no longer exists"))
     }
 
-    fn queue(&self, row: &PlanRow, kind: JobKind) -> Result<Next, Stop> {
-        let app = kind.app().clone();
-        self.app(&app)?;
+    fn queue(&self, row: &PlanRow, app: &AppSlug, kind: JobKind) -> Result<Next, Stop> {
+        self.app(app)?;
         let json = serde_json::to_string(&kind).map_err(because)?;
         self.store
             .queue_plan_step(row.id, &json, app.as_str(), (self.clock)())?;

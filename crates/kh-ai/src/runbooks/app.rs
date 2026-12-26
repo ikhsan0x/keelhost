@@ -334,9 +334,9 @@ fn volumes(a: &AppFacts, notes: &mut Notes) {
             "Writes fail when it is full, and the app may stop working.",
         );
         let f = f.advise(if what == "volume" {
-            "Delete what is not needed under Files, or make the volume larger (see the volumes runbook)."
+            "Delete what is not needed under Files, or make the volume larger on the app's Storage tab."
         } else {
-            "Delete old rows, or make the volume larger (see the volumes runbook)."
+            "Delete old rows, or make the volume larger on the app's Database tab."
         });
         notes.add(f, &subject, &["volume_full"]);
     }

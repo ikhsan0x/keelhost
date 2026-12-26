@@ -32,6 +32,8 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0025](0025-assistant.md) | The assistant: checks, questions and approved plans | proposed |
 | [0028](0028-ssh-login-guard.md) | Blocking addresses that guess SSH passwords | proposed |
 | [0029](0029-web-protection.md) | Protecting apps before a request reaches them | proposed |
+| [0030](0030-larger-volumes-and-deleting-them.md) | Making volumes larger, and deleting them | proposed |
+| [0031](0031-image-cleanup.md) | Removing old images | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.
