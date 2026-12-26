@@ -11,7 +11,7 @@ function put(app: App, { body }: Context): Response {
 	const kept = state.leftovers.find((v) => v.database && v.app === app.slug);
 	const have = app.database?.size_mib ?? (kept && kept.size_bytes / MIB);
 	if (have && have !== b.size_mib) {
-		return fail(409, 'conflict', `the data of ${app.slug}'s database is on a volume of ${have} MiB; its size cannot change yet`);
+		return fail(409, 'conflict', `the data of ${app.slug}'s database is on a volume of ${have} MiB; ask for that size, and make it larger afterwards`);
 	}
 	app.database = { started_at: null, down: null, dump: null, dump_error: null, used_bytes: null, ...app.database, ...b };
 	record('database.apply', app.slug, `${b.size_mib} MiB, memory ${b.memory_mib} MiB`);

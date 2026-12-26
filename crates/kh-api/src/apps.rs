@@ -59,8 +59,8 @@ impl Limits {
     }
 }
 
-/// A persistent volume for the app (ADR-0012). Its size is fixed once the
-/// volume exists and is also the app's disk quota.
+/// A persistent volume for the app (ADR-0012). Its size is also the app's
+/// disk quota, and can only grow once the volume exists.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct VolumeBody {
@@ -336,7 +336,8 @@ fn check_leftover(state: &AppState, slug: &str, volume: &AppVolume) -> ApiResult
         && found.size_bytes != u64::from(volume.size_mib) << 20
     {
         return Err(ApiError::Conflict(format!(
-            "a {} MiB volume from an earlier app named {slug} is still on this server",
+            "a {} MiB volume from an earlier app named {slug} is still on this server; \
+             ask for that size to use its data again, or delete it on the Storage page",
             found.size_bytes >> 20
         )));
     }
@@ -533,7 +534,7 @@ pub(crate) async fn deploy_app(
     request_body = VolumeBody,
     responses((status = 200, body = AppView, description = "Saved; applies on the next deploy"),
         (status = 400, body = ErrorBody),
-        (status = 409, body = ErrorBody, description = "The size of an existing volume cannot change")))]
+        (status = 409, body = ErrorBody, description = "An existing volume has another size")))]
 pub(crate) async fn put_volume(
     State(state): State<AppState>,
     auth: Authed,
@@ -547,7 +548,7 @@ pub(crate) async fn put_volume(
         && old.size_mib != volume.size_mib
     {
         return Err(ApiError::Conflict(format!(
-            "the volume is {} MiB; changing its size is not supported yet",
+            "the volume has {} MiB; a volume that exists can only be made larger",
             old.size_mib
         )));
     }
@@ -578,6 +579,13 @@ pub(crate) struct VolumeListItem {
     pub(crate) database: bool,
     /// False when the app or its database was deleted and the data kept.
     pub(crate) has_app: bool,
+    /// An app or a database is set up to use it. Any other can be deleted.
+    pub(crate) attached: bool,
+    /// A job for this app waits or runs.
+    pub(crate) busy: bool,
+    /// When a backup last held it. Always absent for a database, which is
+    /// backed up as a dump.
+    pub(crate) backed_up_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -604,16 +612,24 @@ pub(crate) async fn list_volumes(
             volumes: Vec::new(),
         }));
     };
-    let apps = state.store.app_slugs()?;
     let mut volumes = Vec::with_capacity(usage.len());
     for u in usage {
-        let has_app = if u.database {
-            state.store.database(&u.app)?.is_some()
+        let (has_app, attached) = if u.database {
+            let exists = state.store.database(&u.app)?.is_some();
+            (exists, exists)
         } else {
-            apps.contains(&u.app)
+            let app = state.store.app(&u.app)?;
+            (app.is_some(), app.is_some_and(|a| a.volume.is_some()))
+        };
+        let backed_up_at = match u.database {
+            true => None,
+            false => state.store.volume_backed_up_at(&u.app)?,
         };
         volumes.push(VolumeListItem {
             has_app,
+            attached,
+            busy: state.store.has_open_job(&u.app)?,
+            backed_up_at,
             app: u.app,
             database: u.database,
             size_bytes: u.size_bytes,

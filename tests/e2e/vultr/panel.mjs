@@ -230,14 +230,71 @@ for (const app of apps) {
 	});
 }
 
-// 5. The audit log hash chain verifies.
+// 5. Disk space: a larger volume, old images, and a volume nobody needs.
+async function change(method, path, body, minutes = 3) {
+	const r = await write(method, path, body);
+	if (r.status !== 202) throw new Error(`${method} ${path}: HTTP ${r.status}: ${r.json?.message}`);
+	const job = await waitJob(r.json.id, minutes);
+	if (job.state !== 'succeeded') throw new Error(`${job.kind}: ${job.state} (${job.last_error ?? ''})`);
+}
+// The panel looks at the volumes once a minute, and after every change.
+async function findVolume(app, wanted) {
+	const end = Date.now() + 90_000;
+	for (;;) {
+		const list = (await call('GET', '/api/volumes')).json?.volumes ?? [];
+		const found = list.find((v) => v.app === app && !v.database);
+		if (wanted(found)) return found;
+		if (Date.now() > end) throw new Error(`the volume of ${app} is ${JSON.stringify(found)}`);
+		await new Promise((r) => setTimeout(r, 3000));
+	}
+}
+const MIB = 1024 * 1024;
+await step('larger volume', async () => {
+	await change('POST', '/api/apps/e2e-image/volume/grow', { size_mib: 128 });
+	// e2e.sh checks afterwards that the filesystem followed.
+	const v = await findVolume('e2e-image', (v) => v?.mounted && v.size_bytes === 128 * MIB);
+	const app = (await call('GET', '/api/apps/e2e-image')).json;
+	if (!app?.live || app.volume?.size_mib !== 128) throw new Error(`the app shows ${JSON.stringify(app?.volume)}`);
+	result('PASS', 'volume made larger in use', `${Math.round(v.size_bytes / MIB)} MiB, app still live`);
+});
+await step('delete a volume', async () => {
+	const slug = 'e2e-gone';
+	const source = { kind: 'oci_image', image: 'nginxinc/nginx-unprivileged:alpine' };
+	const spec = { slug, source, internal_port: 8080, domains: [`${slug}.${DASH}.sslip.io`] };
+	const c = await write('POST', '/api/apps', { ...spec, volume: { path: '/data', size_mib: 64 } });
+	if (c.status >= 300) throw new Error(`create: HTTP ${c.status}: ${c.json?.message}`);
+	await change('POST', `/api/apps/${slug}/deploy`, undefined, 10);
+	await findVolume(slug, (v) => v?.mounted);
+	const early = await write('DELETE', `/api/volumes/${slug}/app`);
+	if (early.status !== 409) throw new Error(`deleting it while in use answered ${early.status}`);
+	await change('DELETE', `/api/apps/${slug}`);
+	await findVolume(slug, (v) => v && !v.attached && !v.busy);
+	await change('DELETE', `/api/volumes/${slug}/app`);
+	await findVolume(slug, (v) => !v);
+	result('PASS', 'volume deleted after its app', 'refused while the app was there');
+});
+await step('old images', async () => {
+	const before = await call('GET', '/api/images');
+	if (before.status !== 200) throw new Error(`HTTP ${before.status}: ${before.json?.message}`);
+	await change('POST', '/api/images/clean');
+	const after = (await call('GET', '/api/images')).json;
+	const live = await Promise.all(apps.map(async (a) => (await call('GET', `/api/apps/${a.slug}`)).json?.live));
+	if (after.removable !== 0) throw new Error(`${after.removable} images are still not needed`);
+	if (after.count < 2) throw new Error(`only ${after.count} images are left`);
+	result('PASS', 'old images removed', `${before.json.count} -> ${after.count}, ${live.filter(Boolean).length} apps live`);
+	await page.goto('/volumes');
+	await page.waitForLoadState('networkidle');
+	await shot('page-storage-after');
+});
+
+// 6. The audit log hash chain verifies.
 await step('audit verify', async () => {
 	const r = await call('GET', '/api/audit/verify');
 	if (r.status !== 200 || !r.json?.intact) throw new Error(`HTTP ${r.status}: ${JSON.stringify(r.json)}`);
 	result('PASS', 'api: audit log verifies', 'hash chain intact');
 });
 
-// 6. Optional: a backup to the given S3/R2 bucket.
+// 7. Optional: a backup to the given S3/R2 bucket.
 if (env.E2E_S3_ENDPOINT && env.E2E_S3_BUCKET && env.E2E_S3_ACCESS_KEY_ID && env.E2E_S3_SECRET_ACCESS_KEY) {
 	await step('backup', async () => {
 		const password = randomBytes(24).toString('base64url');

@@ -2,6 +2,7 @@
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { buildLog, hex, MIB, now, runtimeLog } from '#lib/demo/data.ts';
 import { keepDatabaseVolume } from '#lib/demo/databases.ts';
+import { keepVolume } from '#lib/demo/disk.ts';
 import {
 	broken, detail, done, enqueue, fail, findApp, live, notFound, ok, record, state, stepUp, view, withApp,
 	type App, type Context, type Handler
@@ -47,14 +48,7 @@ function createApp({ body }: Context): Response {
 
 function removeApp(app: App): Response {
 	const job = enqueue('remove_app', app.slug);
-	if (app.volume?.mounted) {
-		state.leftovers.push({
-			app: app.slug,
-			database: false,
-			size_bytes: app.volume.size_mib * MIB,
-			used_bytes: app.volume.used_bytes ?? 0
-		});
-	}
+	keepVolume(app);
 	keepDatabaseVolume(app);
 	state.apps = state.apps.filter((a) => a !== app);
 	state.alerts = state.alerts.filter((a) => a.subject !== app.slug);
@@ -144,28 +138,17 @@ function putWebProtection(app: App, { body }: Context): Response {
 function putVolume(app: App, { body }: Context): Response {
 	const b = body as Schemas['VolumeBody'];
 	if (!b.path.startsWith('/')) return fail(400, 'bad_request', 'the volume path must start with /');
-	app.volume = { ...app.volume, ...b };
+	const kept = state.leftovers.find((v) => !v.database && v.app === app.slug);
+	const have = app.volume?.size_mib ?? (kept && kept.size_bytes / MIB);
+	if (have && b.size_mib !== have) {
+		return fail(409, 'conflict', `this app's volume has ${have} MiB; ask for that size to use its data again`);
+	}
+	// An app that gets a volume back finds its files in it.
+	if (kept) app.volume = { path: b.path, size_mib: have!, mounted: true, used_bytes: kept.used_bytes };
+	else app.volume = { ...app.volume, ...b };
+	state.leftovers = state.leftovers.filter((v) => v !== kept);
 	record('app.volume.set', app.slug, `${b.path} (${b.size_mib} MiB)`);
 	return ok(view(app));
-}
-
-function volumes(): Schemas['VolumeList'] {
-	const item = (app: string, database: boolean, size_mib: number, used_bytes?: number | null) => ({
-		app,
-		database,
-		size_bytes: size_mib * MIB,
-		used_bytes,
-		mounted: true,
-		has_app: true
-	});
-	const used = state.apps.flatMap(({ slug, volume, database }) => [
-		...(volume?.mounted ? [item(slug, false, volume.size_mib, volume.used_bytes)] : []),
-		...(database?.started_at ? [item(slug, true, database.size_mib, database.used_bytes)] : [])
-	]);
-	const kept = state.leftovers
-		.filter((v) => v.database || !findApp(v.app))
-		.map((v) => ({ ...v, mounted: true, has_app: false }));
-	return { checked_at: now() - 20, volumes: [...used, ...kept] };
 }
 
 export const appRoutes: Record<string, Handler> = {
@@ -226,6 +209,5 @@ export const appRoutes: Record<string, Handler> = {
 			return done();
 		})
 	),
-	'PUT /api/apps/{slug}/volume': withApp(putVolume),
-	'GET /api/volumes': () => ok(volumes())
+	'PUT /api/apps/{slug}/volume': withApp(putVolume)
 };

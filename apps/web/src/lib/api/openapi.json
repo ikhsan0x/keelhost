@@ -995,6 +995,86 @@
         }
       }
     },
+    "/api/apps/{slug}/database/grow": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "grow_database",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued. The database keeps running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not more than it has now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no database",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{slug}/deploy": {
       "post": {
         "tags": [
@@ -2864,7 +2944,145 @@
             }
           },
           "409": {
-            "description": "The size of an existing volume cannot change",
+            "description": "An existing volume has another size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "detach_volume",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved; from the next deploy on the app runs without it. The data is kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no volume",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/volume/grow": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "grow_volume",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued. The app keeps running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not more than it has now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no volume",
             "content": {
               "application/json": {
                 "schema": {
@@ -4015,6 +4233,115 @@
         }
       }
     },
+    "/api/images": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "list_images",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImagesView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The helper or Docker did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/images/clean": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "clean_images",
+        "responses": {
+          "202": {
+            "description": "Queued. It runs between deploys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/images/settings": {
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "put_image_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Saved; applies from the next cleanup on"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs": {
       "get": {
         "tags": [
@@ -4650,6 +4977,81 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/volumes/{app}/{of}": {
+      "delete": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "delete_volume",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "description": "Name of the app, which may be deleted",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "of",
+            "in": "path",
+            "description": "`app` or `database`",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Which of an app's volumes a request is about.",
+              "enum": [
+                "app",
+                "database"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued. Everything in the volume is deleted for good",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such volume",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An app or a database uses it, or a backup is running",
             "content": {
               "application/json": {
                 "schema": {
@@ -5316,7 +5718,7 @@
           "size_mib": {
             "type": "integer",
             "format": "int32",
-            "description": "Size of its volume, at least 512. Cannot change later.",
+            "description": "Size of its volume, at least 512. It can be made larger later.",
             "minimum": 0
           }
         },
@@ -5759,6 +6161,21 @@
           }
         }
       },
+      "GrowBody": {
+        "type": "object",
+        "required": [
+          "size_mib"
+        ],
+        "properties": {
+          "size_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The new size, more than the volume has now (at most 1048576).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -5879,6 +6296,62 @@
           "net_tx_bps": {
             "type": "number",
             "format": "double"
+          }
+        }
+      },
+      "ImageSettings": {
+        "type": "object",
+        "required": [
+          "keep_versions"
+        ],
+        "properties": {
+          "keep_versions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Earlier versions to keep for each app (1 to 50).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImagesView": {
+        "type": "object",
+        "description": "Images on the server, whoever they belong to.",
+        "required": [
+          "count",
+          "total_bytes",
+          "removable",
+          "removable_bytes",
+          "keep_versions"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "keep_versions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many earlier versions of each app stay ready for a rollback.",
+            "minimum": 0
+          },
+          "removable": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of them no app needs.",
+            "minimum": 0
+          },
+          "removable_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Space that removing those frees, at least.",
+            "minimum": 0
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -7330,7 +7803,7 @@
       },
       "VolumeBody": {
         "type": "object",
-        "description": "A persistent volume for the app (ADR-0012). Its size is fixed once the\nvolume exists and is also the app's disk quota.",
+        "description": "A persistent volume for the app (ADR-0012). Its size is also the app's\ndisk quota, and can only grow once the volume exists.",
         "required": [
           "path",
           "size_mib"
@@ -7379,11 +7852,29 @@
           "size_bytes",
           "mounted",
           "database",
-          "has_app"
+          "has_app",
+          "attached",
+          "busy"
         ],
         "properties": {
           "app": {
             "type": "string"
+          },
+          "attached": {
+            "type": "boolean",
+            "description": "An app or a database is set up to use it. Any other can be deleted."
+          },
+          "backed_up_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a backup last held it. Always absent for a database, which is\nbacked up as a dump."
+          },
+          "busy": {
+            "type": "boolean",
+            "description": "A job for this app waits or runs."
           },
           "database": {
             "type": "boolean",

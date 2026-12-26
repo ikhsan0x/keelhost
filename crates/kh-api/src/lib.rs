@@ -10,6 +10,7 @@ mod backups;
 mod challenges;
 mod credentials;
 mod databases;
+mod disk;
 mod error;
 mod files;
 mod firewall;
@@ -100,6 +101,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(runtime::restart_app))
         .routes(routes!(databases::put_database, databases::delete_database))
         .routes(routes!(databases::make_dump, databases::download_dump))
+        .routes(routes!(disk::grow_database))
         .routes(routes!(schedules::put_auto_deploy))
         .routes(routes!(
             schedules::list_schedules,
@@ -118,8 +120,13 @@ fn api() -> OpenApiRouter<AppState> {
             git_access::put_git_access,
             git_access::delete_git_access
         ))
-        .routes(routes!(apps::put_volume))
+        .routes(routes!(apps::put_volume, disk::detach_volume))
+        .routes(routes!(disk::grow_volume))
         .routes(routes!(apps::list_volumes))
+        .routes(routes!(disk::delete_volume))
+        .routes(routes!(disk::list_images))
+        .routes(routes!(disk::put_image_settings))
+        .routes(routes!(disk::clean_images))
         .routes(routes!(files::list_files, files::remove_file))
         .merge(file_bodies())
         .routes(routes!(files::make_folder))
