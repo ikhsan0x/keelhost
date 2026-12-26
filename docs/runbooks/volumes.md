@@ -102,8 +102,8 @@ This destroys the data; take a copy first if you may need it.
 
 ## Copy the data out
 
-Volumes are not in the off-site backups yet. To copy one by hand, stop
-writes first (delete the app's running deployment or stop the container),
+Every backup includes the volumes, and the **Backups** page puts them back
+([backups runbook](backups.md)). To copy one by hand, stop the app first,
 then:
 
 ```sh

@@ -190,3 +190,18 @@ A v8 peer gets `unsupported_version`. See ADR-0019 for the design.
 `volume.ensure` takes a `kind` (`app` or `database`), and `volume.list`
 reports it. Dumps have a lock of their own, so a long one does not hold up
 other operations.
+
+## Update: protocol v10 (volumes in backups)
+
+A v9 peer gets `unsupported_version`. See ADR-0021 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `volume.export` | `app` | Answers `stream_ready`, sends the app's volume as one archive, and then answers `volume_exported` with the number of files and bytes, whether nothing could change meanwhile, and which files were left out. |
+| `volume.import` | `app`, `delete_first` | Refuses (`conflict`) while a container of the app runs. Answers `stream_ready`, reads an archive, replaces the volume's files with it, and answers `volume_imported`. |
+
+A volume does not fit a frame, so its data travels between the two answers
+in chunks: a big-endian `u32` length of at most 64 KiB and that many bytes. A
+length of zero ends the data. A connection that ends anywhere else means
+that the data is not complete. The helper closes the connection after the
+second answer, and serves one transfer at a time.
