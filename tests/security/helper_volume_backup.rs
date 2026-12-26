@@ -567,7 +567,7 @@ fn there_is_no_field_for_a_path_or_a_database() {
         r#"{"name":"volume.import","args":{"app":"blog","delete_first":false,"path":"/etc"}}"#,
         r#"{"name":"volume.import","args":{"app":"blog","delete_first":"yes"}}"#,
     ] {
-        let body = format!(r#"{{"version":15,"id":1,"op":{args}}}"#);
+        let body = format!(r#"{{"version":16,"id":1,"op":{args}}}"#);
         let mut frame = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
         frame.extend(body.as_bytes());
         match v.h.call_raw(&frame).unwrap().outcome {

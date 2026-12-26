@@ -10,6 +10,7 @@
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import Settings from '@lucide/svelte/icons/settings';
+	import Shield from '@lucide/svelte/icons/shield';
 	import Menu from '@lucide/svelte/icons/menu';
 	import Server from '@lucide/svelte/icons/server';
 	import LogOut from '@lucide/svelte/icons/log-out';
@@ -32,6 +33,7 @@
 		{ route: '/alerts', label: 'Alerts', icon: Bell },
 		{ route: '/audit', label: 'Audit log', icon: History },
 		{ route: '/backups', label: 'Backups', icon: Database, group: 'System' },
+		{ route: '/firewall', label: 'Firewall', icon: Shield },
 		{ route: '/settings', label: 'Settings', icon: Settings }
 	] as const;
 	const demo = import.meta.env.MODE === 'demo';

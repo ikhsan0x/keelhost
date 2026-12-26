@@ -14,6 +14,7 @@ mod database;
 mod disk;
 mod error;
 mod files;
+mod firewall;
 mod frame;
 mod message;
 mod stream;
@@ -27,12 +28,16 @@ pub use files::{
     FileEntry, FileKind, FileVersion, HexBytes, ListDir, MakeDir, ReadFile, RemovePath, RenamePath,
     VolumePath, WriteFile, WriteMode,
 };
+pub use firewall::{
+    AllowRule, ApplyFirewall, BlockRule, FirewallRules, FirewallState, IpNet, Listening, PortRange,
+    ReleaseSsh, RuleNote, SetSshGuard, SshBlock, SshGuardState, Transport, Trial, TrialRef,
+};
 pub use frame::{FRAME_HEADER_LEN, MAX_FRAME_LEN, decode_len, encode_frame};
 pub use message::{
     AppDeployment, AppRef, ApplyRoute, BuildImage, ContainerSample, ContainerState, EnsureVolume,
     ErrorCode, LogLine, LogStream, OkDetail, Operation, Outcome, PROTOCOL_VERSION, PullImage,
-    ReadLogs, Request, Response, RouteChange, RunApp, VolumeInfo, VolumeKind, decode_request,
-    decode_response,
+    ReadLogs, Request, Response, RouteChange, RunApp, VolumeInfo, VolumeKind, WebProtection,
+    decode_request, decode_response,
 };
 pub use stream::{
     END_OF_DATA, ImportVolume, LeftOut, MAX_CHUNK_LEN, chunk_header, decode_chunk_len,

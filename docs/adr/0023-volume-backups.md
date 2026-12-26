@@ -28,7 +28,7 @@ large third-party program.
 
 Option 4.
 
-- **Helper** (protocol v11): `volume.export` and `volume.import`. A request
+- **Helper** (protocol v14): `volume.export` and `volume.import`. A request
   names the app and nothing else that could be a path. The data follows on
   the same connection in chunks of at most 64 KiB, and a final answer says
   whether it is complete (`kh_protocol::stream`). One transfer at a time.

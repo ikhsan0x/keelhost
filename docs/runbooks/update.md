@@ -47,6 +47,10 @@ apps keep running, but the panel no longer knows them. The newer database
 stays in `/var/lib/keelhost` as `state.db.before-rollback-<time>`. If the
 structure did not change, nothing is lost.
 
+Going back to a version from before the [host firewall](firewall.md) turns
+the firewall off, because that version could not change its rules. They are
+kept, and come back with the next update.
+
 ## If something goes wrong
 
 - **"the last update did not finish"**: the server restarted, or lost power,

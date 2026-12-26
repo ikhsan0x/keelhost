@@ -75,9 +75,12 @@ Working now (alpha):
 - **Security**: login with a password plus an authenticator app or a passkey,
   recovery codes, `keel recover` for a lost account, a fresh second factor for
   risky actions, a hash-chained audit log, secrets sealed with a master key
-  kept in `systemd-creds`, a firewall that keeps containers away from the
-  host and cloud metadata, key-only SSH with automatic rollback, and
-  automatic security updates.
+  kept in `systemd-creds`, a host firewall that closes every port but SSH, 80
+  and 443 and undoes a change that would lock you out, blocking of addresses
+  that guess SSH passwords, hidden files and security headers for every app and
+  an optional list of who can open it, network rules that keep
+  containers away from the host and cloud metadata, key-only SSH with
+  automatic rollback, and automatic security updates.
 - **Updates**: `keel update` installs a newer release after checking its
   signature, and goes back by itself when the new version does not start.
 
@@ -182,10 +185,15 @@ sudo packaging/installer/install.sh
 
 The installer checks the server, installs Docker with a hardened
 configuration (userns-remap, ports published on 127.0.0.1, no traffic
-between containers), the firewall service, Caddy, the panel and the helper,
+between containers), the firewall, Caddy, the panel and the helper,
 seals a new master key with `systemd-creds`, and prints a **setup token**
 that is valid for 30 minutes. Every step it takes:
 [packaging/installer/README.md](packaging/installer/README.md).
+
+On a first install it also turns on the **host firewall**: SSH, 80 and 443 stay
+open and every other port closes. It stays off when ufw is already on, or with
+`--no-firewall`. You change it in the panel under **Firewall**
+([docs/runbooks/firewall.md](docs/runbooks/firewall.md)).
 
 You can add `--harden-ssh` to allow SSH keys only right away; read
 [step 7](#7-allow-ssh-keys-only) first.
@@ -390,6 +398,10 @@ Run on the server over SSH. `keel help` prints the same list.
 | `keel update rollback` | Go back to the version before the last update (root). |
 | `keel snapshots` | List the off-site backups (root). |
 | `keel restore [SNAPSHOT\|latest] [--apply]` | Download a backup and check it; with `--apply`, replace `state.db` and the master key (root, panel stopped). |
+| `keel firewall status` | Show the firewall's rules and whether they are in use (root). |
+| `keel firewall off` | Turn the firewall off from your provider's console; the rules are kept (root). |
+| `keel firewall unblock ADDRESS` | Let an address that was blocked after failed SSH logins try again (root). |
+| `keel firewall on` | Turn it on again. Works only while you are logged in over SSH (root). |
 | `keel ssh status` | Show the SSH login settings and who can log in with a key. |
 | `keel ssh harden [--root-login no\|prohibit-password] [--minutes N] [--dry-run]` | Key-only SSH logins, rolled back after N minutes (default 10) unless confirmed (root). |
 | `keel ssh confirm` | Keep the hardened settings. Run it from a new SSH login (root). |
@@ -406,7 +418,7 @@ implemented yet.
 ## Documentation
 
 - [docs/runbooks/](docs/runbooks/README.md): install, update, monitoring and alerts,
-  Git builds, backups and restore, volumes and images, SSH, and the Caddy and port-scan
+  Git builds, backups and restore, volumes and images, SSH, the firewall, and the Caddy and port-scan
   spikes. Each one says what has and has not been tested.
 - [docs/adr/](docs/adr/README.md): architecture decisions. Most are still
   `proposed`.

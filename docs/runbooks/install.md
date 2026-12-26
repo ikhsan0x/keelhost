@@ -22,7 +22,9 @@ has the results). Debian 12 has not been tried on a real VPS yet.
 2. Preview: `sudo packaging/installer/install.sh --dry-run`
 3. Install: `sudo packaging/installer/install.sh`. Add
    `--harden-ssh` to allow SSH keys only; then confirm from a new SSH
-   login as the installer says (`docs/runbooks/ssh.md`).
+   login as the installer says (`docs/runbooks/ssh.md`). The installer
+   turns on the host firewall unless ufw is on; `--no-firewall` leaves it
+   off (`docs/runbooks/firewall.md`).
 4. On your computer: `ssh -L 8470:127.0.0.1:8470 you@server`, then open
    http://localhost:8470.
 5. Paste the setup token the installer printed (or run
@@ -46,6 +48,8 @@ has the results). Debian 12 has not been tried on a real VPS yet.
 - `sudo keel ssh status` shows "applied and confirmed" when you used
   `--harden-ssh` and confirmed it, and `sudo iptables -S KEELHOST-IN` has
   the SSH `hashlimit` rule (`docs/runbooks/ssh.md`).
+- `sudo keel firewall status` says "on", and after a restart of the server
+  still does (`systemctl status keelhost-hostfw`).
 - `sudo unattended-upgrade --dry-run --debug` lists only security pockets
   under "Allowed origins are".
 - `curl -sI https://<domain>` answers from the app with a valid certificate.

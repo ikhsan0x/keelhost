@@ -379,6 +379,8 @@ struct Fake {
     install: Installer,
     pauses: Cell<u32>,
     free: Cell<u64>,
+    /// Whether the host firewall's rules are loaded.
+    firewall: Cell<bool>,
 }
 
 impl Fake {
@@ -395,6 +397,7 @@ impl Fake {
             install: Box::new(install),
             pauses: Cell::new(0),
             free: Cell::new(u64::MAX),
+            firewall: Cell::new(false),
         };
         for (path, content) in [
             ("usr/lib/keelhost/keelhost", "panel 0.1.0"),
@@ -417,7 +420,8 @@ impl Fake {
             release.join("packaging/installer/managed-paths"),
             "# list\n/usr/lib/keelhost\n/usr/share/keelhost/web\n/usr/bin/caddy\n\
              /etc/docker/daemon.json\n/etc/systemd/system/keelhost.service\n\
-             /etc/systemd/system/keelhost-new.service\n/etc/new/keelhost.conf\n",
+             /etc/systemd/system/keelhost-new.service\n/etc/new/keelhost.conf\n\
+             /etc/systemd/system/keelhost-hostfw.service\n",
         )
         .unwrap();
         fake
@@ -522,6 +526,10 @@ impl Host for Fake {
     fn has_failed(&self, unit: &str) -> bool {
         unit == "keelhost.service" && self.failed.get()
     }
+    fn unload_firewall(&self) -> anyhow::Result<bool> {
+        self.calls.borrow_mut().push("unload firewall".into());
+        Ok(self.firewall.replace(false))
+    }
     fn run_installer(&self, release: &Path) -> anyhow::Result<()> {
         assert_eq!(release, self.release());
         assert!(self.releases_dir().join("update.pending").exists());
@@ -595,6 +603,42 @@ fn a_failed_installer_puts_files_and_databases_back() {
     );
     ensure_not_interrupted(&fake).unwrap();
     assert!(previous(&fake).is_err(), "nothing left to go back to");
+}
+
+/// The unit of the host firewall leaves its rules loaded when it stops.
+/// A version from before the firewall could not remove them.
+#[test]
+fn going_back_to_a_version_without_the_firewall_opens_the_ports_again() {
+    const UNIT: &str = "etc/systemd/system/keelhost-hostfw.service";
+    let updated = |had_it: bool| {
+        let fake = Fake::new(|f| {
+            f.become_new();
+            f.write(UNIT, "firewall");
+            Ok(())
+        });
+        if had_it {
+            fake.write(UNIT, "firewall");
+        }
+        apply(&fake, &fake.release(), v("0.2.0")).unwrap();
+        fake.firewall.set(true);
+        roll_back(&fake, Reason::Asked).unwrap();
+        fake
+    };
+    let fake = updated(false);
+    assert!(!fake.firewall.get());
+    let calls = fake.calls.borrow();
+    let at = |what: &str| calls.iter().position(|c| c == what).unwrap();
+    // Not while the helper runs: it would load the rules again.
+    assert!(at("unload firewall") > at("stop keelhost.service keelhost-helper.service"));
+    assert!(
+        fake.lines
+            .borrow()
+            .iter()
+            .any(|l| l.contains("firewall is off"))
+    );
+
+    let fake = updated(true);
+    assert!(fake.firewall.get(), "the old version looks after it");
 }
 
 #[test]

@@ -640,6 +640,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/web-protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_web_protection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audit": {
         parameters: {
             query?: never;
@@ -864,6 +880,90 @@ export interface paths {
         get: operations["list_volume_snapshots"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_firewall"];
+        put: operations["put_firewall"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * No step-up: the change it keeps already had one, and a confirmation
+         *     that waits for a code may come too late.
+         */
+        post: operations["confirm_firewall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revert_firewall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/ssh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_ssh_guard"];
+        put: operations["put_ssh_guard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/firewall/ssh/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["unblock_ssh"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1254,6 +1354,7 @@ export interface components {
             git_access?: components["schemas"]["GitAccessView"] | null;
             /** @description Recent jobs for this app, newest first. */
             jobs: components["schemas"]["JobView"][];
+            web_protection: components["schemas"]["AppWebProtection"];
         };
         AppHealth: {
             /** Format: double */
@@ -1303,6 +1404,18 @@ export interface components {
             /** @description The owner stopped the app; it stays down until started or deployed. */
             stopped: boolean;
             volume?: components["schemas"]["VolumeView"] | null;
+        };
+        AppWebProtection: {
+            /**
+             * @description Addresses or networks that may open the app, at most 32; empty means
+             *     everyone.
+             */
+            allow_from: string[];
+            /**
+             * @description Hides files such as `.env` and `.git`, and adds security headers the
+             *     app does not send itself.
+             */
+            enabled: boolean;
         };
         AuditEventView: {
             action: string;
@@ -1356,6 +1469,11 @@ export interface components {
             runs: components["schemas"]["RunView"][];
             schedule: components["schemas"]["ScheduleBody"];
             target?: components["schemas"]["TargetView"] | null;
+        };
+        BlockedAddress: {
+            /** @description An IP address or a network such as `203.0.113.0/24`. */
+            address: string;
+            note: string;
         };
         BuildLog: {
             /** @description The last lines of the build output, as the image builder printed them. */
@@ -1486,6 +1604,55 @@ export interface components {
              */
             next?: number | null;
         };
+        FirewallChange: {
+            /**
+             * Format: int64
+             * @description `revision` of the settings that were edited.
+             */
+            base: number;
+            settings: components["schemas"]["FirewallSettings"];
+        };
+        FirewallSettings: {
+            allow: components["schemas"]["OpenPort"][];
+            block: components["schemas"]["BlockedAddress"][];
+            enabled: boolean;
+        };
+        FirewallTrial: {
+            /**
+             * Format: int32
+             * @description After this the helper goes back to the earlier rules by itself.
+             */
+            seconds_left: number;
+            /**
+             * Format: int64
+             * @description Send this back to keep or undo the change.
+             */
+            trial: number;
+        };
+        FirewallTrialRef: {
+            /** Format: int64 */
+            trial: number;
+        };
+        FirewallView: {
+            /** @description Ports that programs on the server listen on beyond loopback. */
+            listening: components["schemas"]["ListeningPort"][];
+            /** @description False when the kernel does not have these rules right now. */
+            loaded: boolean;
+            /**
+             * Format: int64
+             * @description Send this as `base` with a change.
+             */
+            revision: number;
+            /** @description The rules in use, confirmed or on trial. */
+            settings: components["schemas"]["FirewallSettings"];
+            /** @description Always open while the firewall is on, for every address. */
+            ssh_ports: number[];
+            trial?: components["schemas"]["FirewallTrial"] | null;
+            /** @description ufw is on too, so an open port also needs a ufw rule. */
+            ufw: boolean;
+            /** @description Always open while the firewall is on, except for blocked addresses. */
+            web_ports: number[];
+        };
         GitAccessBody: {
             /**
              * @description An access token that may read the repository. It is tried before it
@@ -1612,6 +1779,11 @@ export interface components {
              */
             pids: number;
         };
+        ListeningPort: {
+            /** Format: int32 */
+            port: number;
+            transport: components["schemas"]["PortTransport"];
+        };
         LogLineView: {
             /** @description RFC 3339 time; empty if the server has none for this line. */
             at: string;
@@ -1642,6 +1814,19 @@ export interface components {
         };
         NewFolder: {
             path: string;
+        };
+        OpenPort: {
+            /** Format: int32 */
+            first: number;
+            /** @description Addresses or networks that may connect; empty means everyone. */
+            from: string[];
+            /**
+             * Format: int32
+             * @description The same as `first` for a single port.
+             */
+            last: number;
+            note: string;
+            transport: components["schemas"]["PortTransport"];
         };
         Overview: {
             apps: components["schemas"]["AppHealth"][];
@@ -1727,6 +1912,8 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        /** @enum {string} */
+        PortTransport: "tcp" | "udp";
         RecoverBegin: {
             /** @description Printed by `keel recover` on the server. */
             token: string;
@@ -1887,6 +2074,28 @@ export interface components {
             /** @enum {string} */
             kind: "static_site";
             url: string;
+        };
+        SshBlocked: {
+            /** @description An IPv4 address, or an IPv6 network of the size one server gets. */
+            address: string;
+            /** Format: int32 */
+            seconds_left: number;
+        };
+        SshGuardChange: {
+            enabled: boolean;
+        };
+        SshGuardView: {
+            /** @description The longest blocks first; `total` counts those left out here too. */
+            blocked: components["schemas"]["SshBlocked"][];
+            enabled: boolean;
+            /** Format: int32 */
+            total: number;
+            /** @description False when it is on, but the server's SSH log cannot be read. */
+            watching: boolean;
+        };
+        SshUnblock: {
+            /** @description As in `blocked`, or one address in it. */
+            address: string;
         };
         StepUp: {
             code?: string | null;
@@ -4588,6 +4797,58 @@ export interface operations {
             };
         };
     };
+    put_web_protection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppWebProtection"];
+            };
+        };
+        responses: {
+            /** @description Saved; the job updates the route */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     audit_log: {
         parameters: {
             query?: {
@@ -5111,6 +5372,324 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The helper runs without a firewall */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallChange"];
+            };
+        };
+        responses: {
+            /** @description In use, on trial until it is confirmed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            /** @description A rule the helper does not allow */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another change is waiting, or the settings changed since */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    confirm_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallTrialRef"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            /** @description Too late; the earlier rules are back */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revert_firewall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirewallTrialRef"];
+            };
+        };
+        responses: {
+            /** @description The earlier rules are back */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirewallView"];
+                };
+            };
+            /** @description Nothing was waiting */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ssh_guard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshGuardView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The helper runs without a firewall */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_ssh_guard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshGuardChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshGuardView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unblock_ssh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshUnblock"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshGuardView"];
+                };
+            };
+            /** @description Not one address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -129,6 +129,12 @@ function putDomains(app: App, { body }: Context): Response {
 	return ok(enqueue('apply_route', app.slug), 202);
 }
 
+function putWebProtection(app: App, { body }: Context): Response {
+	app.web_protection = body as Schemas['AppWebProtection'];
+	record('app.web_protection', app.slug);
+	return ok(enqueue('apply_route', app.slug), 202);
+}
+
 function putVolume(app: App, { body }: Context): Response {
 	const b = body as Schemas['VolumeBody'];
 	if (!b.path.startsWith('/')) return fail(400, 'bad_request', 'the volume path must start with /');
@@ -151,6 +157,7 @@ export const appRoutes: Record<string, Handler> = {
 	'GET /api/apps/{slug}': withApp((app) => ok(detail(app))),
 	'PUT /api/apps/{slug}': stepUp(withApp(update)),
 	'PUT /api/apps/{slug}/domains': stepUp(withApp(putDomains)),
+	'PUT /api/apps/{slug}/web-protection': stepUp(withApp(putWebProtection)),
 	'DELETE /api/apps/{slug}': stepUp(withApp(removeApp)),
 	'POST /api/apps/{slug}/deploy': stepUp(withApp(deploy)),
 	'POST /api/apps/{slug}/deployments/{id}/rollback': stepUp(withApp(rollBack)),

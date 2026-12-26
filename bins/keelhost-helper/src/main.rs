@@ -8,14 +8,20 @@
 //!                   [--build-dir <path>] [--build-timeout-secs <n>]
 //!                   [--upload-dir <path>]
 //!                   [--volume-dir <path>] [--volume-owner remap|<uid>:<gid>]
+//!                   [--firewall-dir <path>]
 //!   keelhost-helper mount-volumes --volume-dir <path>
 //!
+//!   keelhost-helper firewall load|on|off|status|unblock <address> --firewall-dir <path>
+//!
 //! `mount-volumes` is run by `keelhost-volumes.service`, in the host's
-//! mount namespace, not by the helper service (ADR-0012).
+//! mount namespace, not by the helper service (ADR-0012). `firewall` works
+//! without the service: at boot, and for `keel firewall` (ADR-0022).
 
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
+use keelhost_helper::firewall::command::FirewallCommand;
+use keelhost_helper::firewall::{Firewall, FirewallConfig};
 use keelhost_helper::volume::{VolumeConfig, VolumeOwner};
 use keelhost_helper::{Config, Server};
 
@@ -45,6 +51,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
                 config.build_timeout = std::time::Duration::from_secs(secs);
             }
             "--volume-dir" => config.volumes = Some(VolumeConfig::new(absolute(&value()?)?)),
+            "--firewall-dir" => config.firewall = Some(FirewallConfig::new(absolute(&value()?)?)),
             "--volume-owner" => volume_owner = Some(parse_owner(&value()?)?),
             other => bail!("unknown argument {other:?}"),
         }
@@ -106,6 +113,27 @@ fn mount_volumes(args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `keelhost-helper firewall <command> --firewall-dir <path>`.
+#[allow(clippy::print_stdout, reason = "the answer is this command's output")]
+fn firewall(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let word = args.next().unwrap_or_default();
+    let command = if word == "unblock" {
+        let address = args.next().context("which address?")?;
+        FirewallCommand::unblock(&address).map_err(anyhow::Error::msg)?
+    } else {
+        FirewallCommand::parse(&word)
+            .with_context(|| format!("expected load, on, off, status or unblock, not {word:?}"))?
+    };
+    let (Some("--firewall-dir"), Some(dir), None) =
+        (args.next().as_deref(), args.next(), args.next())
+    else {
+        bail!("--firewall-dir <path> is required");
+    };
+    let firewall = Firewall::new(FirewallConfig::new(absolute(&dir)?));
+    print!("{}", firewall.run(command)?);
+    Ok(())
+}
+
 /// Parses `20000-29999`. Ports below 1024 are refused.
 fn parse_port_range(s: &str) -> anyhow::Result<std::ops::RangeInclusive<u16>> {
     let (a, b) = s
@@ -124,6 +152,10 @@ fn main() -> anyhow::Result<()> {
         args.next();
         return mount_volumes(args);
     }
+    if args.peek().map(String::as_str) == Some("firewall") {
+        args.next();
+        return firewall(args);
+    }
     let config = parse_args(args)?;
     if !config.build_dir.is_absolute() {
         bail!("--build-dir must be an absolute path");
@@ -138,6 +170,18 @@ fn main() -> anyhow::Result<()> {
         server.config().allowed_uids
     );
     server.sweep_tasks();
+    if server.config().firewall.is_some() {
+        let guard = std::sync::Arc::clone(&server);
+        let server = std::sync::Arc::clone(&server);
+        std::thread::Builder::new()
+            .name("firewall".into())
+            .spawn(move || server.watch_firewall())
+            .context("starting the firewall thread")?;
+        std::thread::Builder::new()
+            .name("ssh-guard".into())
+            .spawn(move || guard.watch_ssh())
+            .context("starting the SSH guard thread")?;
+    }
     server.resume_paused();
     server.serve(&listener).context("accept loop failed")
 }

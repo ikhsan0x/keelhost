@@ -20,7 +20,9 @@ fn unit(name: &str) -> Vec<(String, String)> {
         .join("../packaging/systemd")
         .join(name);
     let text = std::fs::read_to_string(&path).expect("read the unit");
-    text.lines()
+    // A trailing backslash continues the line.
+    text.replace("\\\n", " ")
+        .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
         .filter_map(|l| l.split_once('='))
@@ -111,4 +113,26 @@ fn the_volume_unit_can_mount_and_resize_but_no_more() {
         start[0].starts_with("/usr/lib/keelhost/keelhost-helper mount-volumes "),
         "it runs one fixed command: {start:?}"
     );
+}
+
+/// The panel's user must not be able to write the firewall's saved rules,
+/// and the service, the boot unit and `keel` must mean the same directory.
+#[test]
+fn firewall_rules_live_in_one_directory_for_root_only() {
+    const DIR: &str = "/var/lib/keelhost-firewall";
+    let flag = format!("--firewall-dir {DIR}");
+    assert!(values("ExecStart").iter().any(|v| v.contains(&flag)));
+    assert_eq!(values("StateDirectory"), ["keelhost-firewall"]);
+    assert_eq!(values("StateDirectoryMode"), ["0700"]);
+    let boot = unit("keelhost-hostfw.service");
+    let has = |key: &str, part: &str| boot.iter().any(|(k, v)| k == key && v.contains(part));
+    assert!(has("ExecStart", &format!("firewall load {flag}")));
+    assert!(has("Before", "network-pre.target"));
+    assert!(
+        !boot.iter().any(|(k, _)| k == "ExecStop"),
+        "stopping the boot unit must not open the server"
+    );
+    let keel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bins/keel/src/main.rs");
+    let keel = std::fs::read_to_string(keel).expect("read keel");
+    assert!(keel.contains(&format!("FIREWALL_DIR: &str = \"{DIR}\"")));
 }

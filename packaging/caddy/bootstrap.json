@@ -10,6 +10,9 @@
             ":443",
             ":80"
           ],
+          "read_header_timeout": "10s",
+          "idle_timeout": "2m",
+          "max_header_bytes": 65536,
           "routes": [
             {
               "@id": "keelhost-fallback",

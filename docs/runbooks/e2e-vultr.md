@@ -72,7 +72,10 @@ each panel page and the build logs.
 6. From outside: a port scan of 1-10000 finds only 22, 80 and 443; an
    unknown host name gets Caddy's 404; SSH offers keys only; root cannot
    log in.
-7. Browser (Chromium through an SSH tunnel): first-account setup with
+7. The host firewall without ufw: a test program on port 9876 is reachable,
+   `keel firewall on` closes it, and SSH, 80 and 443 still answer. After
+   the restart in step 12 the rules must be loaded again.
+8. Browser (Chromium through an SSH tunnel): first-account setup with
    TOTP, sign out, sign in, then every page (Apps, Dashboard, Alerts,
    Audit log, Backups, Settings) without console or server errors. Then
    three deploys: an image with a 64 MiB volume, a Git repository with a
@@ -81,22 +84,22 @@ each panel page and the build logs.
    to 128 MiB while its app runs, old images are removed without touching a
    live app, and the volume of a fourth app is deleted after that app. The
    audit log hash chain must verify.
-8. HTTPS: each app has a name under `<ip-with-dashes>.sslip.io`, which
+9. HTTPS: each app has a name under `<ip-with-dashes>.sslip.io`, which
    points at the server, so Caddy can get a real Let's Encrypt certificate
    over HTTP-01 without Cloudflare. Let's Encrypt limits how many
    certificates all of sslip.io gets in a week, so a failure here is a
    WARN, not a FAIL.
-9. With the `E2E_S3_*` secrets: a backup from the panel, then
-   `keel restore latest` and `keel restore latest --apply`.
-10. `keel ssh harden --minutes 2` without confirm: the timer must undo it.
-11. `harden --minutes 30` without confirm, then a restart: the boot guard
+10. With the `E2E_S3_*` secrets: a backup from the panel, then
+    `keel restore latest` and `keel restore latest --apply`.
+11. `keel ssh harden --minutes 2` without confirm: the timer must undo it.
+12. `harden --minutes 30` without confirm, then a restart: the boot guard
     must undo it, and every service, app container and volume must come
     back.
-12. Fetches the journals, then 15 quick SSH connections from outside: some
+13. Fetches the journals, then 15 quick SSH connections from outside: some
     must be dropped by the rate limit.
-13. `install.sh --uninstall --yes`: services and binaries removed, data
+14. `install.sh --uninstall --yes`: services and binaries removed, data
     kept.
-14. Deletes the server and waits until the Vultr API no longer knows it. A
+15. Deletes the server and waits until the Vultr API no longer knows it. A
     last job deletes every server with this run's tag, in case the test job
     died, and fails if one is left.
 
@@ -108,6 +111,8 @@ each panel page and the build logs.
 - Backups and restore without the `E2E_S3_*` secrets, and so restic 0.14 on
   Debian 12.
 - Private Git repositories: needs a repository and its token.
+- The host firewall over IPv6 from outside, and turning it on from the panel.
+  The firewall checks above were added on 2026-12-26 and have not run yet.
 
 ## If a run fails
 

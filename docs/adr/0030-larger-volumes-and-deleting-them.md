@@ -31,7 +31,7 @@ works once nothing uses the volume.
 
 Option 1, and deleting only what nothing uses.
 
-- **Growing** (`volume.grow`, protocol v15). The helper takes the additional
+- **Growing** (`volume.grow`, protocol v16). The helper takes the additional
   space with `fallocate` before the size of the image changes, with the same
   reserve as for a new volume. So a full disk refuses the request and changes
   nothing. Then it asks the service, which makes the loop device

@@ -30,7 +30,7 @@ Option 3.
 - **What stays:** the image of the running version and those of the last 5
   different versions before it, for each app. The number is a setting, 1 to
   50. Versions with the same image count once.
-- **What goes** (`docker.clean_images`, protocol v15):
+- **What goes** (`docker.clean_images`, protocol v16):
   - images that Keelhost built and the panel does not list as needed;
   - images that a deploy pulled and that no version needs any more, each
     named by the panel with its digest;
