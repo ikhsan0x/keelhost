@@ -10,8 +10,13 @@ stops at a draft; publishing it is your click. The design is in
 1. **Make the release key**, on your own computer:
 
    ```sh
-   ssh-keygen -t ed25519 -N '' -C keelhost-release -f keelhost-release
+   ssh-keygen -t ed25519 -C keelhost-release -f keelhost-release
    ```
+
+   Press Enter twice when it asks for a passphrase: the workflow cannot type
+   one. `ssh-keygen -y -f keelhost-release` must print the public key without
+   asking for anything. If it asks, remove the passphrase with
+   `ssh-keygen -p -f keelhost-release`; the public key stays the same.
 
    `keelhost-release` is the private key. Keep a copy in your password
    manager: without it you cannot sign an update that existing servers
@@ -22,8 +27,8 @@ stops at a draft; publishing it is your click. The design is in
    - Required reviewers: yourself. Every release then waits for your approval
      before anything is signed.
    - Deployment branches and tags: only tags `v*`.
-   - Environment secrets: `KEELHOST_RELEASE_KEY`, with the whole content of
-     the file `keelhost-release`.
+   - Environment secrets, not repository secrets: `KEELHOST_RELEASE_KEY`,
+     with the whole content of the file `keelhost-release`.
 
 3. **Commit the public key**: add one line to
    `packaging/release/release-keys`, with the content of
@@ -56,12 +61,11 @@ stops at a draft; publishing it is your click. The design is in
    environment. The workflow signs and creates a draft release.
    If a job stops with "this GitHub machine uses port 443 itself", choose
    **Re-run failed jobs**: it then gets another machine.
+   If signing stops because of the key, correct the secret and choose
+   **Re-run failed jobs** too. The tag can stay.
 4. Releases > the draft: read the notes, then **Publish release**. From then
    on `keel update` finds it. Do not mark it as a pre-release: servers look
    at the newest normal release.
-
-After the first release, change the texts that still say there is none: the
-start of `README.md`, its step 1, and `landing/content.mjs`.
 
 To take back a bad release, publish a fixed one with a higher version.
 Servers never go to a lower version by themselves, and deleting a release does

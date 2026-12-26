@@ -31,7 +31,7 @@ replace Cargo.toml "version = \"$old\""
 replace apps/web/package.json "  \"version\": \"$old\","
 replace bun.lock "      \"version\": \"$old\","
 replace apps/web/src/lib/api/openapi.json "    \"version\": \"$old\""
-replace landing/content.mjs "  version: \"$old\","
+replace landing/content.mjs "const version = \"$old\";"
 replace README.md "v=$old"
 cargo update --quiet --workspace --offline
 [[ $(packaging/release/version.sh) == "$new" ]]
