@@ -15,6 +15,12 @@ mkdir -p "$work/release/bundle/web"
 touch "$work/release/bundle/"{keelhost,keelhost-helper,keel,caddy,web/200.html}
 cp -R "$here/.." "$work/release/packaging"
 
+# The preflight stops when a program listens on port 80 or 443. That says
+# nothing about the files, so the dry run sees no listeners.
+mkdir "$work/bin"
+printf '#!/bin/sh\n' >"$work/bin/ss"
+chmod +x "$work/bin/ss"
+
 # targets: the files a dry run says it writes, one per line.
 targets() {
 	awk '
@@ -66,7 +72,7 @@ check() { # check NAME: dry-run output on stdin
 
 for mode in "" --update; do
 	# shellcheck disable=SC2086 # an empty mode is no argument
-	if ! "$work/release/packaging/installer/install.sh" --dry-run --yes $mode >"$work/out" 2>&1; then
+	if ! PATH="$work/bin:$PATH" "$work/release/packaging/installer/install.sh" --dry-run --yes $mode >"$work/out" 2>&1; then
 		cat "$work/out" >&2
 		echo "FAIL: install.sh --dry-run $mode" >&2
 		exit 1

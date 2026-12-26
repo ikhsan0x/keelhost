@@ -1,16 +1,131 @@
 name: release
 
+# Builds the archive a server installs, tries it on a real machine, signs it
+# and leaves a DRAFT GitHub release. Publishing the draft is a click a
+# person makes. Steps for a release: docs/runbooks/release.md.
+#
+# On a pull request that touches packaging, the installer or the updater it
+# does the same without signing, so a broken release shows up before the tag.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - bins/keel/**
+      - tests/e2e/update/**
+      - xtask/src/third_party.rs
+      - Cargo.toml
+  workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write   # Sigstore keyless signing via OIDC
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # Actions are pinned to full commit SHAs; the comment names the tag.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check the version, and on a tag what a public release needs
+        id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          version=$(packaging/release/version.sh ${TAG:+"$TAG"})
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          [[ -n $TAG ]] || exit 0
+          if grep -q '^license = "UNLICENSED"' Cargo.toml; then
+            echo "::error::the license is not decided yet (docs/adr/0002-lisensi.md)"; exit 1
+          fi
+          if ! grep -q '^keelhost-release ' packaging/release/release-keys; then
+            echo "::error::packaging/release/release-keys has no key yet (docs/runbooks/release.md)"; exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.97.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+          cache: false
+      - name: Build the web UI
+        run: bun install --frozen-lockfile && bun run build
+      - name: Build Caddy with the Cloudflare DNS module
+        run: packaging/caddy/build-caddy.sh dist/
+      - name: Build the Rust programs on Debian 12
+        run: |
+          # Debian 12's glibc (2.36) is the older of the two supported systems.
+          # rust:1.97.0-slim-bookworm, pinned by digest (Google's mirror of Docker Hub).
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
+            -e RUSTUP_TOOLCHAIN=1.97.0 -e CARGO_HOME=/src/target/cargo-home -e CARGO_TERM_COLOR=always \
+            mirror.gcr.io/library/rust@sha256:6d220bf85c74e842a79da63997af8d2e74455c0b8847d8bb3a5888572334991d \
+            cargo build --release --locked -p keelhost -p keelhost-helper -p keel
+      - name: Pack
+        run: |
+          cp target/release/{keelhost,keelhost-helper,keel} dist/
+          cp -R apps/web/build dist/web
+          packaging/release/pack.sh dist release
+          cat release/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release
+          path: release/
+          retention-days: 7
+          if-no-files-found: error
+
+  # The archive itself: it unpacks, its programs run on both systems, and it
+  # installs on a machine with systemd. The runner is a throwaway VM.
+  install:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+      - run: sha256sum --check SHA256SUMS && tar -xzf "keelhost-$VERSION-linux-amd64.tar.gz"
+      - name: The programs run on Debian 12
+        run: |
+          docker run --rm -v "$PWD/keelhost-$VERSION/bundle:/b:ro" mirror.gcr.io/library/debian:12 sh -ec '
+            test "$(/b/keel version)" = "$1"
+            /b/keelhost openapi > /dev/null
+            /b/caddy version
+            /b/keelhost-helper mount-volumes --volume-dir /mnt' sh "$VERSION"
+      - name: Make room for the distribution's Docker and for Caddy
+        run: |
+          sudo apt-get purge -y -q docker-ce docker-ce-cli docker-buildx-plugin docker-compose-plugin containerd.io
+          sudo ss -Hltnp '( sport = :80 or sport = :443 )'
+          for unit in apache2 nginx lighttpd; do sudo systemctl disable --now "$unit" 2>/dev/null || true; done
+      - name: Install
+        run: sudo "keelhost-$VERSION/packaging/installer/install.sh" --yes
+      - name: The panel runs
+        run: |
+          curl -sS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8470/api/healthz | tee health.json
+          [[ $(jq -r .version health.json) == "$VERSION" && $(keel version) == "$VERSION" ]]
+          curl -sS http://127.0.0.1:8470/ | grep -qi '<!doctype html>'
+          systemctl is-active keelhost keelhost-helper caddy docker keelhost-firewall
+      - name: Journals
+        if: failure()
+        run: sudo journalctl --no-pager -u keelhost -u keelhost-helper -u caddy -u docker | tail -100
+
+  # `keel update` for real, between two test versions signed with a
+  # throwaway key: update, rollback, a lost connection, a broken version.
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -19,17 +134,60 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+          cache: false
       - run: bun install --frozen-lockfile && bun run build
-      - run: cargo build --release --locked -p keelhost -p keelhost-helper -p keel
-      - name: Build Caddy with the Cloudflare DNS module
-        run: packaging/caddy/build-caddy.sh dist/
-      - name: Collect artifacts
+      - run: packaging/caddy/build-caddy.sh "$RUNNER_TEMP/dist"
+      - name: Build three test versions
+        run: tests/e2e/update/build.sh "$RUNNER_TEMP/dist/caddy" "$RUNNER_TEMP/releases"
+      - name: Make room for the distribution's Docker and for Caddy
         run: |
-          mkdir -p dist
-          cp target/release/keelhost target/release/keelhost-helper target/release/keel dist/
-          (cd dist && sha256sum * > SHA256SUMS)
+          sudo apt-get purge -y -q docker-ce docker-ce-cli docker-buildx-plugin docker-compose-plugin containerd.io
+          sudo ss -Hltnp '( sport = :80 or sport = :443 )'
+          for unit in apache2 nginx lighttpd; do sudo systemctl disable --now "$unit" 2>/dev/null || true; done
+      - name: Install, update, roll back
+        run: sudo KEELHOST_E2E_DISPOSABLE=yes tests/e2e/update/run.sh "$RUNNER_TEMP/releases"
+      - name: Journals
+        if: failure()
+        run: |
+          sudo cat /var/lib/keelhost-releases/update.log || true
+          sudo journalctl --no-pager -u keelhost -u keelhost-helper -u keelhost-update | tail -100
+
+  # Only for a tag, and only after the approval that the `release`
+  # environment asks for (Settings > Environments). The signing key is a
+  # secret of that environment, so no other job or workflow can read it.
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, install, update]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write   # create the draft release
+      id-token: write   # Sigstore keyless signing via OIDC
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+          path: release
+      - name: Sign for keel update
+        env:
+          KEELHOST_RELEASE_KEY: ${{ secrets.KEELHOST_RELEASE_KEY }}
+        run: packaging/release/sign.sh release
+      # A public record (Rekor) of which workflow run and commit built this.
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-      - name: Sign checksums
-        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
-      # TODO(MVP): SBOM (cargo-cyclonedx), GitHub release upload, updater
-      # pinned-key verification and downgrade refusal.
+      - name: Sign for the public transparency log
+        run: cosign sign-blob --yes --bundle release/SHA256SUMS.sigstore.json release/SHA256SUMS
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sed "s/@VERSION@/$VERSION/g" packaging/release/notes.md > notes.md
+          gh release create "$TAG" --draft --verify-tag --title "Keelhost $VERSION" \
+            --notes-file notes.md --generate-notes release/*
