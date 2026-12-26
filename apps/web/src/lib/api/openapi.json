@@ -2876,6 +2876,75 @@
         }
       }
     },
+    "/api/apps/{slug}/web-protection": {
+      "put": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "put_web_protection",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppWebProtection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Saved; the job updates the route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [
@@ -4575,6 +4644,7 @@
             "required": [
               "deployments",
               "env",
+              "web_protection",
               "jobs"
             ],
             "properties": {
@@ -4620,6 +4690,9 @@
                   "$ref": "#/components/schemas/JobView"
                 },
                 "description": "Recent jobs for this app, newest first."
+              },
+              "web_protection": {
+                "$ref": "#/components/schemas/AppWebProtection"
               }
             }
           }
@@ -4807,6 +4880,27 @@
             ]
           }
         }
+      },
+      "AppWebProtection": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "allow_from"
+        ],
+        "properties": {
+          "allow_from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses or networks that may open the app, at most 32; empty means\neveryone."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Hides files such as `.env` and `.git`, and adds security headers the\napp does not send itself."
+          }
+        },
+        "additionalProperties": false
       },
       "AuditEventView": {
         "type": "object",
