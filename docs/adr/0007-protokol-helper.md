@@ -216,3 +216,12 @@ An older peer gets `unsupported_version`. See ADR-0028 for the design.
 | `ssh_guard.release` | `net` (an IPv4 address, or an IPv6 address or /64) | Lifts one block. |
 
 No operation can block an address.
+
+## Update: protocol v13 (web protection)
+
+An older peer gets `unsupported_version`. See ADR-0029 for the design.
+
+`caddy.apply_route` has a new required field `protection`: `enabled`, and
+`allow_from` with at most 32 addresses or networks (empty means everyone).
+The helper turns it into Caddy handlers in front of the app, and also sets
+the server's time and size limits when they are missing.

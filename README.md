@@ -74,7 +74,8 @@ Working now (alpha):
   risky actions, a hash-chained audit log, secrets sealed with a master key
   kept in `systemd-creds`, a host firewall that closes every port but SSH, 80
   and 443 and undoes a change that would lock you out, blocking of addresses
-  that guess SSH passwords, network rules that keep
+  that guess SSH passwords, hidden files and security headers for every app and
+  an optional list of who can open it, network rules that keep
   containers away from the host and cloud metadata, key-only SSH with
   automatic rollback, and automatic security updates.
 - **Updates**: `keel update` installs a newer release after checking its

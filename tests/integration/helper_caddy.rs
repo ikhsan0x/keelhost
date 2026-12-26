@@ -8,6 +8,7 @@
 use keelhost_tests::Harness;
 use kh_protocol::{
     AppName, ApplyRoute, Hostname, OkDetail, Operation, Outcome, Request, RouteChange, Upstream,
+    WebProtection,
 };
 use serde_json::json;
 
@@ -18,6 +19,11 @@ fn apply(app: &str, hosts: &[&str], upstream: Upstream) -> Request {
             app: AppName::parse(app).unwrap(),
             hosts: hosts.iter().map(|h| Hostname::parse(h).unwrap()).collect(),
             upstream,
+            // The plain route; what protection adds is tested below.
+            protection: WebProtection {
+                enabled: false,
+                allow_from: vec![],
+            },
         }),
     )
 }
@@ -82,7 +88,9 @@ fn creates_then_replaces_a_route() {
     // Every admin call used Host: localhost (Caddy's origin check).
     let seen = h.caddy.requests();
     assert!(seen.iter().all(|r| r.host == "localhost"));
-    let methods: Vec<_> = seen.iter().map(|r| r.method.as_str()).collect();
+    // The POSTs set the server's limits, once (see below).
+    let methods = seen.iter().map(|r| r.method.as_str());
+    let methods: Vec<_> = methods.filter(|m| *m != "POST").collect();
     assert_eq!(methods, ["GET", "PUT", "GET", "GET", "PATCH", "GET"]);
 }
 
@@ -151,4 +159,26 @@ fn several_requests_on_one_connection() {
         let resp = keelhost_tests::read_response(&mut s).unwrap();
         assert_eq!(resp.id, id);
     }
+}
+
+#[test]
+fn an_older_server_gets_its_limits_with_the_next_route() {
+    let h = Harness::start(None, vec![]);
+    let blog = || {
+        apply(
+            "blog",
+            &["blog.example.com"],
+            Upstream::Loopback { port: 20001 },
+        )
+    };
+    let limits = |h: &Harness| {
+        let all = h.caddy.requests();
+        all.iter().filter(|r| r.method == "POST").count()
+    };
+    h.call(&blog()).unwrap();
+    assert_eq!(limits(&h), 3);
+    assert_eq!(h.caddy.server.lock().unwrap()["read_header_timeout"], "10s");
+    // Set once: later routes leave the server's settings alone.
+    h.call(&blog()).unwrap();
+    assert_eq!(limits(&h), 3);
 }

@@ -16,6 +16,7 @@ use crate::git_access::{GitAccessBody, GitAccessView, git_access_view, save_toke
 use crate::jobs::{JobView, enqueue};
 use crate::schedules::{AutoDeployView, auto_deploy_view};
 use crate::session::Authed;
+use crate::web_protection::AppWebProtection;
 use crate::{ApiError, ApiResult, AppState};
 
 pub(crate) const MAX_DOMAINS: usize = 16;
@@ -275,6 +276,7 @@ pub(crate) struct AppDetail {
     pub(crate) git_access: Option<GitAccessView>,
     /// The app's PostgreSQL database, if it has one.
     pub(crate) database: Option<DatabaseView>,
+    pub(crate) web_protection: AppWebProtection,
     /// Recent jobs for this app, newest first.
     pub(crate) jobs: Vec<JobView>,
 }
@@ -472,12 +474,14 @@ pub(crate) async fn get_app(
         Ok(source) => git_access_view(&state, &slug, &source)?,
         Err(_) => None,
     };
+    let web_protection = state.store.web_protection(&row.slug)?.into();
     Ok(Json(AppDetail {
         app: view(&state, row)?,
         deployments,
         env,
         git_access,
         database,
+        web_protection,
         jobs,
     }))
 }
