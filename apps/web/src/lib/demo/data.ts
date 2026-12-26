@@ -8,7 +8,10 @@ export const DAY = 24 * HOUR;
 
 export const now = () => Math.floor(Date.now() / 1000);
 
-type App = Omit<Schemas['AppDetail'], 'live' | 'jobs'>;
+type App = Omit<Schemas['AppDetail'], 'live' | 'jobs' | 'web_protection'> & {
+	/** Absent until it is changed. */
+	web_protection?: Schemas['AppWebProtection'];
+};
 
 export type DemoSchedule = Omit<Schemas['TaskScheduleView'], 'last_run'> & {
 	app: string;
