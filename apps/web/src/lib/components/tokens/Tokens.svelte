@@ -78,8 +78,8 @@
 			</div>
 		</div>
 		<p class="muted">
-			A token lets a script or a CI job use this panel's API without signing in, with only the rights you choose. No
-			token can delete apps, change your account or the firewall, or make other tokens.
+			A token lets a script, a CI job or an AI app (over MCP) use this panel without signing in, with only the rights
+			you choose. No token can delete apps, change your account or the firewall, or make other tokens.
 		</p>
 		{#each tokens as token (token.id)}
 			{@const state = ending(token)}

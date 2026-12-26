@@ -150,6 +150,7 @@ export const assistantRoutes: Record<string, Handler> = {
 			error: null,
 			model: null,
 			plans: [],
+			proposed_by: null,
 			created_at: now(),
 			finished_at: null
 		};
@@ -162,7 +163,7 @@ export const assistantRoutes: Record<string, Handler> = {
 			if ((body as Schemas['ApprovePlan']).plan_hash !== p.plan_hash) {
 				return fail(409, 'conflict', 'this is not the plan you were shown; reload the page');
 			}
-			const app = findApp(run.findings[p.finding ?? 0]?.app ?? '');
+			const app = findApp(run.findings[p.finding ?? 0]?.app ?? run.app ?? '');
 			if (!app) return fail(409, 'conflict', 'the app no longer exists');
 			Object.assign(p, { state: 'running', approved_by: state.me?.username ?? 'admin' });
 			record('plan.approve', String(p.id), p.steps.join(' '));
@@ -183,8 +184,24 @@ export const assistantRoutes: Record<string, Handler> = {
 	})
 };
 
-// A finished check to look at, so the page is not empty at first.
+// A finished check and a proposal over MCP to look at, so the page is not
+// empty at first.
 runs = [
+	{
+		id: 2,
+		question: null,
+		app: 'docs',
+		state: 'done',
+		findings: [],
+		unexplained: [],
+		answer: null,
+		error: null,
+		model: null,
+		plans: [{ ...plan('docs'), origin: 'ai', finding: null, summary: 'docs is three commits behind its branch' }],
+		proposed_by: 'claude',
+		created_at: now() - 120,
+		finished_at: now() - 120
+	},
 	{
 		id: 1,
 		question: null,
@@ -196,6 +213,7 @@ runs = [
 		error: null,
 		model: null,
 		plans: [],
+		proposed_by: null,
 		created_at: now() - 240,
 		finished_at: null
 	}

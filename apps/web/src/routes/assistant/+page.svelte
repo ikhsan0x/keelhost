@@ -62,7 +62,8 @@
 <h1>Assistant</h1>
 <p class="muted">
 	Keelhost looks for known problems by itself: apps that crash, run out of memory or do not answer, failed
-	deploys, full disks, domains that lead nowhere. That needs no AI and sends nothing anywhere.
+	deploys, full disks, domains that lead nowhere. That needs no AI and sends nothing anywhere. Plans from an AI app
+	that is connected over MCP wait here too.
 </p>
 
 <section class="card">

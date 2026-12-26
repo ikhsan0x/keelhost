@@ -201,6 +201,11 @@ async fn ask(
     if status.is_success() {
         return Ok(Ok(value));
     }
+    if status == StatusCode::NOT_FOUND {
+        return Ok(Err(
+            "there is nothing with that name or id; look it up with the tool that lists it".into(),
+        ));
+    }
     let message = value["message"].as_str().unwrap_or("it did not work");
     Ok(Err(message.to_owned()))
 }

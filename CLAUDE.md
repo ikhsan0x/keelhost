@@ -19,8 +19,8 @@ relevant ADR before changing a crate's responsibilities.
 1. `kh-core` and `kh-protocol` are pure: no Tokio, no I/O, no network crates.
 2. `keelhost-helper` depends only on `kh-protocol` among workspace crates, and
    never on `kh-api`, `kh-ai`, `kh-store`, `kh-core` or any HTTP crate.
-3. `kh-ai` never depends on `kh-deploy` or `kh-protocol`. AI produces `Plan`
-   values; it can never call the helper.
+3. `kh-ai` and `kh-mcp` never depend on `kh-deploy` or `kh-protocol`. AI
+   produces `Plan` values and API requests; it can never call the helper.
 4. Only `kh-api` depends on an HTTP server framework. The web UI calls the
    generated client in `apps/web/src/lib/api/` and never uses `fetch(` elsewhere.
 

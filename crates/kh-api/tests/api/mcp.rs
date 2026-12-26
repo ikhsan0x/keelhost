@@ -166,6 +166,11 @@ async fn a_change_is_queued_and_the_audit_log_says_an_ai_did_it() {
         "{actor}"
     );
     assert_eq!(target, "blog");
+    let gone = call(&h, &token, "get_job", json!({"job": 999})).await;
+    assert!(
+        gone.unwrap_err()
+            .starts_with("there is nothing with that name or id")
+    );
     // The same token in a script is not marked.
     let r = raw(&h, &token, "POST", "/api/apps/blog/restart", None, &[]).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);

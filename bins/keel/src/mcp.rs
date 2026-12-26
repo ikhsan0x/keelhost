@@ -258,7 +258,8 @@ fn summary(token: &Value, now: i64) -> String {
         Value::Null => "every app".to_owned(),
         apps => list(apps),
     };
-    let days = (token["expires_at"].as_i64().unwrap_or(now) - now).max(0) / DAY;
+    let left = token["expires_at"].as_i64().unwrap_or(now) - now;
+    let days = (left.max(0) + DAY - 1) / DAY;
     let mut out = format!(
         "Stored the token {:?}: {} on {apps}, for {days} more days.",
         token["name"].as_str().unwrap_or_default(),
@@ -423,7 +424,7 @@ mod tests {
     #[test]
     fn the_owner_sees_what_was_stored() {
         let token = json!({"name": "claude", "rights": ["read", "configure"], "apps": ["blog"],
-            "expires_at": 1000 + 3 * DAY});
+            "expires_at": 990 + 3 * DAY});
         let text = summary(&token, 1000);
         assert!(
             text.contains("\"claude\": read, configure on blog, for 3 more days"),

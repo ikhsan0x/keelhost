@@ -1817,6 +1817,11 @@ export interface components {
             id: number;
             model?: string | null;
             plans: components["schemas"]["PlanView"][];
+            /**
+             * @description Name of the API token whose AI proposed this plan over MCP. Absent
+             *     for what was asked here in the panel.
+             */
+            proposed_by?: string | null;
             /** @description Absent for a check without the AI. */
             question?: string | null;
             /** @description running, done or failed. */

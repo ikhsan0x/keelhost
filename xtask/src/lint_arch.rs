@@ -6,8 +6,8 @@
 //! 2. `keelhost-helper` depends on no workspace crate except `kh-protocol`,
 //!    and never (even transitively) on `kh-api`, `kh-ai`, `kh-store` or an
 //!    HTTP crate.
-//! 3. `kh-ai` never depends (even transitively) on `kh-deploy` or
-//!    `kh-protocol`, so AI cannot reach the helper by construction.
+//! 3. `kh-ai` and `kh-mcp` never depend (even transitively) on `kh-deploy`
+//!    or `kh-protocol`, so AI cannot reach the helper by construction.
 //! 4. `kh-api` is the only workspace crate that depends directly on an HTTP
 //!    server framework. The web UI calls the generated client only: no
 //!    `fetch(` in `apps/web/src` outside `src/lib/api/`.
@@ -81,6 +81,7 @@ pub(crate) const HTTP_SERVER_CRATES: &[&str] = &[
 pub(crate) const HELPER: &str = "keelhost-helper";
 pub(crate) const HELPER_ALLOWED_WORKSPACE_DEPS: &[&str] = &["kh-protocol"];
 pub(crate) const HELPER_FORBIDDEN: &[&str] = &["kh-api", "kh-ai", "kh-store"];
+pub(crate) const AI: &[&str] = &["kh-ai", "kh-mcp"];
 pub(crate) const AI_FORBIDDEN: &[&str] = &["kh-deploy", "kh-protocol"];
 pub(crate) const HTTP_SERVER_OWNER: &str = "kh-api";
 
@@ -230,14 +231,10 @@ pub(crate) fn check(graph: &Graph) -> Vec<Violation> {
     }
 
     // Rule 3: AI cannot reach the helper.
-    if graph.deps.contains_key("kh-ai") {
-        let all = graph.transitive("kh-ai");
+    for ai in AI.iter().filter(|c| graph.deps.contains_key(**c)) {
+        let all = graph.transitive(ai);
         for bad in AI_FORBIDDEN.iter().filter(|c| all.contains(**c)) {
-            flag(
-                "ai-isolated",
-                "kh-ai",
-                format!("must not depend on `{bad}`"),
-            );
+            flag("ai-isolated", ai, format!("must not depend on `{bad}`"));
         }
     }
 
@@ -333,6 +330,7 @@ mod tests {
             "kh-policy",
             "kh-deploy",
             "kh-ai",
+            "kh-mcp",
             "kh-api",
             "kh-store",
             "keelhost",
@@ -345,6 +343,7 @@ mod tests {
         g.add("kh-policy", &["kh-core", "sha2"]);
         g.add("kh-deploy", &["kh-core", "kh-protocol"]);
         g.add("kh-ai", &["kh-core"]);
+        g.add("kh-mcp", &["kh-ai", "kh-core"]);
         g.add("kh-api", &["axum", "kh-core", "tokio"]);
         g.add("axum", &["hyper", "tower"]);
         g.add("keelhost", &["kh-api", "kh-deploy", "tokio"]);
@@ -401,8 +400,13 @@ mod tests {
         g.add("kh-ai", &["kh-deploy"]);
         let r = rules(&g);
         assert!(r.iter().all(|x| *x == "ai-isolated"));
-        // Reaches both kh-deploy and (through it) kh-protocol.
-        assert_eq!(r.len(), 2);
+        // Reaches both kh-deploy and (through it) kh-protocol, and so does
+        // kh-mcp.
+        assert_eq!(r.len(), 4);
+
+        let mut g = healthy();
+        g.add("kh-mcp", &["kh-protocol"]);
+        assert_eq!(rules(&g), vec!["ai-isolated"]);
     }
 
     #[test]

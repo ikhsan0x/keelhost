@@ -342,6 +342,7 @@ function tokens(t: number): Schemas['ApiTokenView'][] {
 		expired: days <= age
 	});
 	return [
+		{ ...token(83, 'claude', 3, 90), rights: ['read', 'logs'], apps: null, last_used_at: t - 600 },
 		{ ...token(82, 'github-actions', 12, 90), rights: ['deploy'], apps: ['blog'], last_used_at: t - 2 * HOUR },
 		{ ...token(81, 'uptime dashboard', 21, 30), rights: ['read', 'logs'], apps: null, last_used_at: t - 60 }
 	];

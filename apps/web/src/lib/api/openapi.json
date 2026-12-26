@@ -7363,6 +7363,13 @@
               "$ref": "#/components/schemas/PlanView"
             }
           },
+          "proposed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of the API token whose AI proposed this plan over MCP. Absent\nfor what was asked here in the panel."
+          },
           "question": {
             "type": [
               "string",
