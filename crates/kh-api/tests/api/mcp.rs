@@ -1,7 +1,7 @@
 //! The MCP endpoint (ADR-0036) as a client uses it: what a token lets an AI
 //! see and do, what stays with the owner, and what never leaves the server.
 
-use super::tokens::{make, raw, step_up, two_apps};
+use super::tokens::{Reach, check_guide, endpoints, make, raw, step_up, two_apps};
 use super::*;
 
 const URI: &str = "/api/mcp";
@@ -394,4 +394,43 @@ async fn an_ai_in_a_loop_is_slowed_down() {
         assert_eq!(failed, i == 60, "{i}: {:?}", r.body);
     }
     assert_eq!(h.store.recent_jobs(None, 100).unwrap().len(), 60);
+}
+
+/// The tools in the guide, by the right their endpoint needs according to
+/// the OpenAPI document.
+#[test]
+fn the_guide_lists_every_tool() {
+    let endpoints = endpoints();
+    let mut rows = [const { String::new() }; 5];
+    for tool in kh_mcp::TOOLS {
+        // The two tools about plans need to see the apps, nothing else.
+        let (right, reach) = match tool.endpoint() {
+            None => (Some("read"), Reach::Listed),
+            Some((method, path)) => {
+                let e = (endpoints.iter()).find(|e| e.method == method && e.path == path);
+                let e = e.unwrap();
+                (e.token.as_ref().unwrap().as_deref(), e.reach.unwrap())
+            }
+        };
+        let at = match right {
+            None => 0,
+            Some("read") => 1,
+            Some("logs") => 2,
+            Some("deploy") => 3,
+            Some("operate") => 4,
+            Some(other) => panic!("{} needs {other}", tool.name),
+        };
+        let right = right.map_or("any".to_owned(), |r| format!("`{r}`"));
+        let reach = match reach {
+            Reach::Server => "every app",
+            Reach::App | Reach::Listed => "any",
+        };
+        let title = tool.definition()["title"].as_str().unwrap().to_owned();
+        rows[at].push_str(&format!(
+            "| `{}` | {title} | {right} | {reach} |\n",
+            tool.name
+        ));
+    }
+    let head = "\n| Tool | What it does | Right | Token for |\n| --- | --- | --- | --- |\n";
+    check_guide("mcp.md", &format!("{head}{}", rows.concat()));
 }

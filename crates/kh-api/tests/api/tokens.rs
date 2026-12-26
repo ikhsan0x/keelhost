@@ -96,7 +96,7 @@ pub(super) async fn two_apps() -> Harness {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reach {
+pub(super) enum Reach {
     App,
     Server,
     Listed,
@@ -104,16 +104,16 @@ enum Reach {
 
 /// How the OpenAPI document says an endpoint can be called.
 #[derive(Debug)]
-struct Endpoint {
-    method: String,
-    path: String,
+pub(super) struct Endpoint {
+    pub(super) method: String,
+    pub(super) path: String,
     public: bool,
     /// `None`: closed to tokens. `Some(None)`: open to every token.
-    token: Option<Option<String>>,
-    reach: Option<Reach>,
+    pub(super) token: Option<Option<String>>,
+    pub(super) reach: Option<Reach>,
 }
 
-fn endpoints() -> Vec<Endpoint> {
+pub(super) fn endpoints() -> Vec<Endpoint> {
     let doc = serde_json::to_value(kh_api::openapi()).unwrap();
     let mut all = Vec::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
@@ -489,23 +489,28 @@ fn tables() -> String {
     out
 }
 
-/// `docs/runbooks/api.md` lists what tokens can use. Run with
-/// `UPDATE_OPENAPI=1` to rewrite its tables.
+/// `docs/runbooks/api.md` lists what tokens can use.
 #[test]
 fn the_guide_lists_every_open_endpoint() {
+    check_guide("api.md", &tables());
+}
+
+/// Compares the generated part of a guide with what it should say. Run with
+/// `UPDATE_OPENAPI=1` to rewrite it.
+pub(super) fn check_guide(name: &str, new: &str) {
     const START: &str = "<!-- made by `UPDATE_OPENAPI=1 cargo test -p kh-api --test api` -->\n";
     const END: &str = "\n<!-- end -->";
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/runbooks/api.md");
+    let guides = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/runbooks");
+    let path = guides.join(name);
     let guide = std::fs::read_to_string(&path).unwrap();
     let (before, rest) = guide.split_once(START).unwrap();
     let (old, after) = rest.split_once(END).unwrap();
-    let new = tables();
     if std::env::var_os("UPDATE_OPENAPI").is_some() {
         std::fs::write(&path, format!("{before}{START}{new}{END}{after}")).unwrap();
         return;
     }
     assert!(
         old == new,
-        "docs/runbooks/api.md is stale: run `UPDATE_OPENAPI=1 cargo test -p kh-api --test api`"
+        "docs/runbooks/{name} is stale: run `UPDATE_OPENAPI=1 cargo test -p kh-api --test api`"
     );
 }
