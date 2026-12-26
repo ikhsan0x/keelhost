@@ -26,7 +26,23 @@ folder decides:
 
 1. **`Dockerfile`**: it is used as it is. The app has to listen on the port
    of its first `EXPOSE` line, or on 8080 without one.
-2. **`package.json`**: an app for Node.js or Bun.
+2. **`go.mod`**: an app for Go. It builds the program in the folder, or the
+   one in `cmd`. If there are several, enter the folder of one, such as
+   `cmd/server`. In a start command of your own the program is called `app`,
+   for example `app` and `serve`.
+3. **`requirements.txt`, `pyproject.toml` or `Pipfile`**: an app for Python.
+   - The packages are installed with uv, Poetry, PDM, Pipenv or pip, by the
+     lock file that is there. Pin the versions if you use
+     `requirements.txt`.
+   - The version of Python comes from `.python-version` or
+     `requires-python`, otherwise it is 3.13.
+   - It starts the `web` line of a `Procfile`, or finds a Django project, a
+     line such as `app = FastAPI()` or `app = Flask(__name__)`, a Streamlit
+     page, or a `main.py`. Uvicorn or Gunicorn is added if it is missing.
+   - Django: migrations do not run by themselves. Make a scheduled task with
+     `python`, `manage.py` and `migrate` on a line each, and press **Run now**
+     after a deploy that needs it.
+4. **`package.json`**: an app for Node.js or Bun.
    - The package manager is that of the `packageManager` field or of the lock
      file: npm, pnpm, Yarn or Bun. Commit the lock file.
    - The version of Node.js comes from `.nvmrc`, `.node-version` or `engines`,
@@ -35,7 +51,7 @@ folder decides:
      script it uses what the framework needs, or a file such as `server.js`.
    - If the build only makes pages, as with Vite or Astro, they are served
      without Node.js.
-3. **`index.html`**: the files are served as they are.
+5. **`index.html`**: the files are served as they are.
 
 The first lines of the **Build log** say what was found:
 
@@ -64,7 +80,7 @@ Good to know:
   the repository. They are public anyway: every visitor gets them.
 - SvelteKit needs `@sveltejs/adapter-node` or `adapter-static`.
 - The first deploy installs the dependencies. The next ones reuse them until
-  a `package.json` or the lock file changes.
+  the lock file, or a file such as `package.json` or `go.mod`, changes.
 
 ## Private repositories
 

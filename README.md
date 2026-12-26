@@ -51,7 +51,8 @@ Working now (alpha):
 
 - **Deploy apps** from a Git repository or a public container image.
   Keelhost uses the repository's Dockerfile, or finds out by itself how to
-  build and start an app for Node.js or Bun, or serves the pages. Private
+  build and start an app for Node.js, Bun, Python or Go, or serves the pages.
+  Private
   repositories work with a read-only access token. Each app gets
   its own Docker network, memory and CPU limits, a health check before
   traffic switches, and build logs for Git builds. Runtime logs, stop, start
@@ -254,8 +255,8 @@ On the **Apps** page, fill in **New app**:
 1. A name (lowercase letters, digits and dashes).
 2. A source:
    - **Git repository**: an `https://` Git URL and the branch. Keelhost
-     uses the `Dockerfile`, or finds out how to build an app for Node.js or
-     Bun. The [Git runbook](docs/runbooks/git-builds.md#what-keelhost-finds-out)
+     uses the `Dockerfile`, or finds out how to build an app for Node.js, Bun,
+     Python or Go. The [Git runbook](docs/runbooks/git-builds.md#what-keelhost-finds-out)
      says how, and what you can set yourself.
    - **Git repository with a Dockerfile elsewhere**: the same, with the
      path of the Dockerfile and the port the app listens on.
