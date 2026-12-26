@@ -47,8 +47,9 @@ your browser) or [browse all eleven pages on desktop and mobile](screenshots/REA
 
 Working now (alpha):
 
-- **Deploy apps** from a public container image, from a public Git
-  repository with a Dockerfile, or as a static site from Git. Each app gets
+- **Deploy apps** from a public container image, from a Git repository with
+  a Dockerfile, or as a static site from Git. Private repositories work with
+  a read-only access token. Each app gets
   its own Docker network, memory and CPU limits, a health check before
   traffic switches, and build logs for Git builds. Runtime logs, stop, start
   and restart from the app page. Optionally, new commits deploy by themselves
@@ -75,9 +76,8 @@ Working now (alpha):
 
 Planned, not built yet: the AI operations layer and MCP server (AI may only
 propose plans that you approve), `keel recover`, `keel lockdown` and
-`keel ai off`, remote nodes, private Git repositories, app volumes in
-backups, and signed release builds. Architecture decisions are in
-[docs/adr/](docs/adr/README.md).
+`keel ai off`, remote nodes, app volumes in backups, and signed release
+builds. Architecture decisions are in [docs/adr/](docs/adr/README.md).
 
 ## How it works
 
@@ -215,10 +215,15 @@ On the **Apps** page, fill in **New app**:
 2. A source:
    - **Container image**, for example `nginxinc/nginx-unprivileged:alpine`
      with port `8080`.
-   - **Git repository with a Dockerfile**: a public `https://` Git URL, the
+   - **Git repository with a Dockerfile**: an `https://` Git URL, the
      branch and the Dockerfile path, plus the port the app listens on.
-   - **Static site from Git**: a public `https://` Git URL and the branch.
+   - **Static site from Git**: an `https://` Git URL and the branch.
      Every file in the branch is served as is; nothing is built.
+
+   If the repository is private, tick **The repository is private** and paste
+   an access token that can only read it. The
+   [Git runbook](docs/runbooks/git-builds.md#private-repositories) says where
+   to make one on GitHub, GitLab, Bitbucket and Forgejo.
 3. One or more domains, for example `app.example.com`.
 4. Optional: **Keep data in a volume**, with the path inside the container
    (for example `/data`) and the size in MiB. The size cannot be changed
