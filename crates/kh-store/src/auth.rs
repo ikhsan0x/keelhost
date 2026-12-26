@@ -13,16 +13,80 @@ pub struct UserRow {
     pub password_hash: String,
     pub totp_sealed: Vec<u8>,
     pub totp_last_step: i64,
+    /// The random user handle passkeys are stored under.
+    pub webauthn_id: Vec<u8>,
+    pub password_changed_at: i64,
+    pub totp_changed_at: i64,
+}
+
+/// The second factor a session was started with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Factor {
+    Authenticator,
+    RecoveryCode,
+    Passkey,
+}
+
+impl Factor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Factor::Authenticator => "authenticator",
+            Factor::RecoveryCode => "recovery_code",
+            Factor::Passkey => "passkey",
+        }
+    }
+
+    pub(crate) fn parse(s: &str) -> Self {
+        match s {
+            "recovery_code" => Factor::RecoveryCode,
+            "passkey" => Factor::Passkey,
+            _ => Factor::Authenticator,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct NewSession<'a> {
+    pub token_hash: &'a str,
+    pub user_id: i64,
+    pub signed_in_with: Factor,
+    /// What the browser calls itself, to recognise the session later.
+    pub browser: &'a str,
+    pub expires_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
+    /// Names the session in the API; says nothing about its token.
+    pub public_id: String,
     pub user_id: i64,
     pub username: String,
     pub created_at: i64,
     pub last_seen: i64,
     pub expires_at: i64,
     pub step_up_at: Option<i64>,
+    pub signed_in_with: Factor,
+    pub browser: String,
+}
+
+pub(crate) const SESSION_COLUMNS: &str = "s.public_id, s.user_id, u.username, s.created_at, \
+     s.last_seen, s.expires_at, s.step_up_at, s.signed_in_with, s.browser \
+     FROM sessions s JOIN users u ON u.id = s.user_id";
+
+impl SessionRow {
+    pub(crate) fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(SessionRow {
+            public_id: r.get(0)?,
+            user_id: r.get(1)?,
+            username: r.get(2)?,
+            created_at: r.get(3)?,
+            last_seen: r.get(4)?,
+            expires_at: r.get(5)?,
+            step_up_at: r.get(6)?,
+            signed_in_with: Factor::parse(&r.get::<_, String>(7)?),
+            browser: r.get(8)?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +95,7 @@ pub struct Throttle {
     pub locked_until: i64,
 }
 
-/// A bootstrap token that exists, is unused and has not expired.
+/// A one-time token that exists, is unused and has not expired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BootstrapRow {
     pub pending_totp: Option<Vec<u8>>,
@@ -63,15 +127,16 @@ impl Store {
         }
         let consumed = tx.execute(
             "UPDATE bootstrap_tokens SET used_at = ?2, pending_totp = NULL
-             WHERE token_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
+             WHERE token_hash = ?1 AND purpose = 'setup'
+                 AND used_at IS NULL AND expires_at > ?2",
             (bootstrap_hash, now),
         )?;
         if consumed != 1 {
             return Err(StoreError::NotFound("bootstrap token".into()));
         }
         tx.execute(
-            "INSERT INTO users (username, password_hash, totp_sealed, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO users (username, password_hash, totp_sealed, created_at, webauthn_id)
+             VALUES (?1, ?2, ?3, ?4, randomblob(32))",
             (username, password_hash, totp_sealed, now),
         )?;
         let id = tx.last_insert_rowid();
@@ -95,7 +160,10 @@ impl Store {
 
     fn user_where(&self, clause: &str, arg: impl rusqlite::ToSql) -> Result<Option<UserRow>> {
         let sql = format!(
-            "SELECT id, username, password_hash, totp_sealed, totp_last_step FROM users WHERE {clause}"
+            "SELECT id, username, password_hash, totp_sealed, totp_last_step, webauthn_id,
+                    COALESCE(password_changed_at, created_at),
+                    COALESCE(totp_changed_at, created_at)
+             FROM users WHERE {clause}"
         );
         Ok(self
             .conn()
@@ -106,6 +174,9 @@ impl Store {
                     password_hash: r.get(2)?,
                     totp_sealed: r.get(3)?,
                     totp_last_step: r.get(4)?,
+                    webauthn_id: r.get(5)?,
+                    password_changed_at: r.get(6)?,
+                    totp_changed_at: r.get(7)?,
                 })
             })
             .optional()?)
@@ -137,39 +208,28 @@ impl Store {
         )?)
     }
 
-    pub fn create_session(
-        &self,
-        token_hash: &str,
-        user_id: i64,
-        now: i64,
-        expires_at: i64,
-    ) -> Result<()> {
+    pub fn create_session(&self, new: &NewSession<'_>, now: i64) -> Result<()> {
         self.conn().execute(
-            "INSERT INTO sessions (token_hash, user_id, created_at, last_seen, expires_at, step_up_at)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?3)",
-            (token_hash, user_id, now, expires_at),
+            "INSERT INTO sessions (token_hash, user_id, created_at, last_seen, expires_at,
+                                   step_up_at, public_id, signed_in_with, browser)
+             VALUES (?1, ?2, ?3, ?3, ?4, ?3, lower(hex(randomblob(8))), ?5, ?6)",
+            (
+                new.token_hash,
+                new.user_id,
+                now,
+                new.expires_at,
+                new.signed_in_with.as_str(),
+                new.browser,
+            ),
         )?;
         Ok(())
     }
 
     pub fn session(&self, token_hash: &str) -> Result<Option<SessionRow>> {
+        let sql = format!("SELECT {SESSION_COLUMNS} WHERE s.token_hash = ?1");
         Ok(self
             .conn()
-            .query_row(
-                "SELECT s.user_id, u.username, s.created_at, s.last_seen, s.expires_at, s.step_up_at
-                 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?1",
-                [token_hash],
-                |r| {
-                    Ok(SessionRow {
-                        user_id: r.get(0)?,
-                        username: r.get(1)?,
-                        created_at: r.get(2)?,
-                        last_seen: r.get(3)?,
-                        expires_at: r.get(4)?,
-                        step_up_at: r.get(5)?,
-                    })
-                },
-            )
+            .query_row(&sql, [token_hash], SessionRow::read)
             .optional()?)
     }
 
@@ -195,7 +255,7 @@ impl Store {
         Ok(())
     }
 
-    /// Removes expired sessions and stale bootstrap tokens.
+    /// Removes expired sessions and stale one-time tokens.
     pub fn purge_expired(&self, now: i64, idle_secs: i64) -> Result<()> {
         let conn = self.conn();
         conn.execute(
@@ -250,13 +310,28 @@ impl Store {
         Ok(())
     }
 
+    /// A token for first setup (`keel bootstrap-token`).
     pub fn bootstrap_token(&self, token_hash: &str, now: i64) -> Result<Option<BootstrapRow>> {
+        self.one_time_token(token_hash, "setup", now)
+    }
+
+    /// A token that resets the account (`keel recover`).
+    pub fn recovery_token(&self, token_hash: &str, now: i64) -> Result<Option<BootstrapRow>> {
+        self.one_time_token(token_hash, "recover", now)
+    }
+
+    fn one_time_token(
+        &self,
+        token_hash: &str,
+        purpose: &str,
+        now: i64,
+    ) -> Result<Option<BootstrapRow>> {
         Ok(self
             .conn()
             .query_row(
                 "SELECT pending_totp FROM bootstrap_tokens
-                 WHERE token_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
-                (token_hash, now),
+                 WHERE token_hash = ?1 AND purpose = ?2 AND used_at IS NULL AND expires_at > ?3",
+                (token_hash, purpose, now),
                 |r| {
                     Ok(BootstrapRow {
                         pending_totp: r.get(0)?,
@@ -336,9 +411,18 @@ mod tests {
     fn sessions_and_throttle() {
         let s = Store::open_in_memory().unwrap();
         let id = setup(&s);
-        s.create_session("h1", id, 50, 1000).unwrap();
+        let new = NewSession {
+            token_hash: "h1",
+            user_id: id,
+            signed_in_with: Factor::Passkey,
+            browser: "Firefox",
+            expires_at: 1000,
+        };
+        s.create_session(&new, 50).unwrap();
         let row = s.session("h1").unwrap().unwrap();
         assert_eq!((row.username.as_str(), row.step_up_at), ("owner", Some(50)));
+        assert_eq!(row.signed_in_with, Factor::Passkey);
+        assert_eq!(row.public_id.len(), 16);
         s.touch_session("h1", 60).unwrap();
         s.purge_expired(60 + 1800, 1800).unwrap();
         assert!(s.session("h1").unwrap().is_none());

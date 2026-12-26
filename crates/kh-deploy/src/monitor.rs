@@ -109,6 +109,17 @@ impl WebhookNotifier {
         notify::post_webhook(&url, &notify::payload(signal, at)).await?;
         Ok(true)
     }
+
+    /// Passes on something the owner should know that is not an alert, such
+    /// as a new passkey. Does nothing without a webhook.
+    pub async fn notice(&self, message: &str, at: i64) {
+        let Some(url) = self.url() else {
+            return;
+        };
+        if let Err(e) = notify::post_webhook(&url, &notify::notice(message, at)).await {
+            tracing::warn!(error = %e, "account notice was not delivered");
+        }
+    }
 }
 
 impl Notifier for WebhookNotifier {

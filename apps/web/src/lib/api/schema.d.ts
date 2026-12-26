@@ -4,6 +4,162 @@
  */
 
 export interface paths {
+    "/api/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_account"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/authenticator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Switches to the new authenticator and ends every other session. */
+        put: operations["confirm_authenticator"];
+        /**
+         * Makes a secret for a new authenticator. The current one keeps working
+         *     until the new one is confirmed with a code.
+         */
+        post: operations["begin_authenticator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_passkey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/passkeys/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts adding a passkey. The answer goes to `/api/account/passkeys`. */
+        post: operations["begin_adding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_passkey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Also ends every other session. */
+        put: operations["change_password"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["replace_recovery_codes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Ends every session but the one that asks. */
+        delete: operations["end_other_sessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Ending sessions needs no fresh second factor: it only takes access
+         *     away, and it is what the owner does first when something looks wrong.
+         */
+        delete: operations["end_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alerts": {
         parameters: {
             query?: never;
@@ -484,6 +640,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/login/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a sign-in with a passkey. The answer goes to `/api/auth/login`
+         *     with the username and password. Says nothing about which accounts or
+         *     passkeys exist.
+         */
+        post: operations["begin_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/logout": {
         parameters: {
             query?: never;
@@ -526,6 +703,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["step_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/step-up/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a step-up with a passkey. The answer goes to `/api/auth/step-up`. */
+        post: operations["begin_step_up"];
         delete?: never;
         options?: never;
         head?: never;
@@ -708,6 +902,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recover/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts resetting the account with a token from `keel recover`. */
+        post: operations["recover_begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recover/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replaces the password, the authenticator and the recovery codes, and
+         *     removes every passkey and session.
+         */
+        post: operations["recover_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -856,6 +1087,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountView: {
+            /** Format: int64 */
+            authenticator_changed_at: number;
+            passkeys: components["schemas"]["PasskeyView"][];
+            /** Format: int64 */
+            password_changed_at: number;
+            /** Format: int64 */
+            recovery_codes_left: number;
+            sessions: components["schemas"]["SessionView"][];
+            username: string;
+        };
         AlertView: {
             /** Format: int64 */
             id: number;
@@ -960,6 +1202,10 @@ export interface components {
             broken_at?: number | null;
             /** @description True when every event's hash matches the chain. */
             intact: boolean;
+        };
+        AuthenticatorCode: {
+            /** @description Current code from the new authenticator. */
+            code: string;
         };
         AutoDeployBody: {
             enabled: boolean;
@@ -1210,13 +1456,17 @@ export interface components {
         };
         Login: {
             /** @description A TOTP code, or a recovery code (`xxxx-xxxx-xxxx-xxxx`). */
-            code: string;
+            code?: string | null;
+            passkey?: components["schemas"]["PasskeyAnswer"] | null;
             password: string;
             username: string;
         };
         Me: {
+            /** @description True if one of the account's passkeys works at this address. */
+            passkey_works_here: boolean;
             /** Format: int64 */
             recovery_codes_left: number;
+            signed_in_with: components["schemas"]["SignedInWith"];
             /**
              * Format: int64
              * @description Unix time until which step-up is valid, if it is.
@@ -1231,6 +1481,105 @@ export interface components {
             apps: components["schemas"]["AppHealth"][];
             host?: components["schemas"]["HostNow"] | null;
             open_alerts: components["schemas"]["AlertView"][];
+        };
+        /** @description What `navigator.credentials.get()` answered. */
+        PasskeyAnswer: {
+            authenticator_data: string;
+            client_data_json: string;
+            id: string;
+            signature: string;
+            user_handle?: string | null;
+        };
+        /** @description What `navigator.credentials.create()` answered. */
+        PasskeyCreated: {
+            /**
+             * Format: int64
+             * @description From `getPublicKeyAlgorithm()`.
+             */
+            algorithm: number;
+            /** @description From `getAuthenticatorData()`. */
+            authenticator_data: string;
+            client_data_json: string;
+            /** @description Shown in the list of passkeys. */
+            name: string;
+            /** @description From `getPublicKey()`: DER SubjectPublicKeyInfo. */
+            public_key: string;
+            /** @description From `getTransports()`. */
+            transports: string[];
+        };
+        /** @description Options for `navigator.credentials.create()`. */
+        PasskeyCreation: {
+            /** @description COSE algorithm numbers in order of preference. */
+            algorithms: number[];
+            challenge: string;
+            /** @description Devices that already hold a passkey for this account. */
+            exclude: components["schemas"]["PasskeyRef"][];
+            rp_id: string;
+            /** Format: int64 */
+            timeout_ms: number;
+            /** @description Random, so it says nothing about the account. */
+            user_id: string;
+            username: string;
+        };
+        /**
+         * @description Points at a passkey the browser may use. Binary values are base64url
+         *     without padding throughout.
+         */
+        PasskeyRef: {
+            id: string;
+            /** @description Hints on how to reach the device, such as `usb` or `internal`. */
+            transports: string[];
+        };
+        /** @description Options for `navigator.credentials.get()`. */
+        PasskeyRequest: {
+            challenge: string;
+            /**
+             * @description Empty when signing in: the panel does not say which passkeys exist,
+             *     and the browser offers those it has for this host name.
+             */
+            credentials: components["schemas"]["PasskeyRef"][];
+            rp_id: string;
+            /** Format: int64 */
+            timeout_ms: number;
+        };
+        PasskeyView: {
+            /** Format: int64 */
+            created_at: number;
+            /** @description The host name it works at. */
+            host: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            last_used_at?: number | null;
+            name: string;
+            /** @description True if the device keeps a copy elsewhere, such as a cloud account. */
+            synced: boolean;
+            /** @description True if that is where the panel is open now. */
+            works_here: boolean;
+        };
+        PasswordChange: {
+            current_password: string;
+            new_password: string;
+        };
+        RecoverBegin: {
+            /** @description Printed by `keel recover` on the server. */
+            token: string;
+        };
+        RecoverBegun: {
+            enrollment: components["schemas"]["TotpEnrollment"];
+            /** @description The account that will be reset. */
+            username: string;
+        };
+        RecoverComplete: {
+            /** @description Current code from the new authenticator. */
+            code: string;
+            /** @description The new password. */
+            password: string;
+            token: string;
+        };
+        RecoveryCodes: {
+            /** @description Shown once. The earlier codes stop working. */
+            recovery_codes: string[];
         };
         RenameFile: {
             from: string;
@@ -1290,6 +1639,21 @@ export interface components {
             public_ipv4?: string | null;
             public_ipv6?: string | null;
         };
+        SessionView: {
+            /** @description Browser and system, such as `Firefox on Windows`. */
+            browser: string;
+            /** Format: int64 */
+            created_at: number;
+            /** @description True for the session that asked. */
+            current: boolean;
+            id: string;
+            /** Format: int64 */
+            last_seen: number;
+            signed_in_with: components["schemas"]["SignedInWith"];
+        };
+        SessionsEnded: {
+            ended: number;
+        };
         Settings: components["schemas"]["ServerAddresses"] & {
             /** @description True when an alert webhook is stored. The URL is never returned. */
             alerts_webhook_configured: boolean;
@@ -1316,7 +1680,14 @@ export interface components {
         SetupStatus: {
             /** @description True until the first account exists. */
             needed: boolean;
+            /** @description True if a passkey can be used to sign in at this address. */
+            passkeys: boolean;
         };
+        /**
+         * @description The second factor a session was started with.
+         * @enum {string}
+         */
+        SignedInWith: "authenticator" | "recovery_code" | "passkey";
         SnapshotView: {
             id: string;
             /** @description When the backup ran (RFC 3339, as restic reports it). */
@@ -1341,7 +1712,8 @@ export interface components {
             url: string;
         };
         StepUp: {
-            code: string;
+            code?: string | null;
+            passkey?: components["schemas"]["PasskeyAnswer"] | null;
         };
         TargetBody: {
             access_key_id: string;
@@ -1438,7 +1810,7 @@ export interface components {
             version: string;
         };
         TotpEnrollment: {
-            /** @description `otpauth://` URI for authenticator apps. */
+            /** @description `otpauth://` URI for authenticator apps, shown as a QR code. */
             otpauth_uri: string;
             /** @description Base32 secret for manual entry. */
             secret: string;
@@ -1517,6 +1889,341 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    confirm_authenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthenticatorCode"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_authenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollment"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyCreated"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_adding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCreation"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The account has 20 passkeys */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Passkey id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replace_recovery_codes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    end_other_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionsEnded"];
+                };
+            };
+        };
+    };
+    end_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_alerts: {
         parameters: {
             query?: {
@@ -3526,6 +4233,14 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3535,6 +4250,33 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequest"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3610,6 +4352,14 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3619,6 +4369,41 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    begin_step_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequest"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4017,6 +4802,77 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    recover_begin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverBegin"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoverBegun"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    recover_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverComplete"];
+            };
+        };
+        responses: {
+            /** @description Sets the session cookie */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupDone"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

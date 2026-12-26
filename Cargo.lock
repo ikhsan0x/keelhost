@@ -1090,6 +1090,7 @@ dependencies = [
 name = "kh-api"
 version = "0.0.1"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "data-encoding",
  "futures-util",
