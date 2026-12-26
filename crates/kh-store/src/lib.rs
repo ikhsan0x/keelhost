@@ -27,7 +27,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -203,6 +203,17 @@ pub fn migrate(conn: &mut Connection, migrations: &[(&'static str, &str)]) -> Re
     Ok(())
 }
 
+/// The migrations recorded in the database at `path`, without applying any
+/// and without refusing a newer database. For `keel update`, which has to
+/// know whether an older panel can still open it. Give it a copy: SQLite may
+/// write next to the file, and `keel` runs as root.
+pub fn applied_migrations(path: &Path) -> Result<Vec<String>> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut stmt = conn.prepare("SELECT name FROM schema_migrations ORDER BY name")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +276,28 @@ mod tests {
             .query_row("SELECT purpose FROM bootstrap_tokens", [], |r| r.get(0))
             .unwrap();
         assert_eq!(purpose, "setup");
+    }
+
+    #[test]
+    fn applied_migrations_reads_a_newer_database_and_creates_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        assert!(applied_migrations(&path).is_err());
+        assert!(!path.exists());
+        let store = Store::open(&path).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO schema_migrations VALUES ('9999_future', 0)",
+                [],
+            )
+            .unwrap();
+        drop(store);
+        let names = applied_migrations(&path).unwrap();
+        assert_eq!(names.len(), STATE_MIGRATIONS.len() + 1);
+        assert_eq!(names.last().unwrap(), "9999_future");
+        // Nothing is left behind for the panel's user to trip over.
+        assert!(!dir.path().join("state.db-wal").exists());
     }
 
     #[test]
