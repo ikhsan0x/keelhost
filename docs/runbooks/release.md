@@ -33,6 +33,10 @@ stops at a draft; publishing it is your click. The design is in
    keelhost-release namespaces="keelhost-release" ssh-ed25519 AAAA... keelhost-release
    ```
 
+   The first key is there since 2026-12-26. To see whether the file you kept
+   is that key, compare `ssh-keygen -lf keelhost-release` with the
+   fingerprint in `release-keys`.
+
 4. Recommended: Settings > Rules, a tag ruleset for `v*` so that only you can
    create, move or delete those tags.
 
@@ -50,6 +54,8 @@ stops at a draft; publishing it is your click. The design is in
 
 3. Actions > release: when the tests passed, approve the `release`
    environment. The workflow signs and creates a draft release.
+   If a job stops with "this GitHub machine uses port 443 itself", choose
+   **Re-run failed jobs**: it then gets another machine.
 4. Releases > the draft: read the notes, then **Publish release**. From then
    on `keel update` finds it. Do not mark it as a pre-release: servers look
    at the newest normal release.

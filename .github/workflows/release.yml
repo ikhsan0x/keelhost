@@ -90,6 +90,13 @@ jobs:
     env:
       VERSION: ${{ needs.build.outputs.version }}
     steps:
+      # Some GitHub machines run a proxy of their own on port 443, and then
+      # Caddy cannot listen there. Another machine is the only way out.
+      - name: Port 443 is free on this machine
+        run: |
+          if sudo ss -Hltnp '( sport = :443 )' | grep outbound-proxy; then
+            echo "::error::this GitHub machine uses port 443 itself; choose Re-run failed jobs to get another one"; exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release
@@ -124,6 +131,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
+      # Some GitHub machines run a proxy of their own on port 443, and then
+      # Caddy cannot listen there. Another machine is the only way out.
+      - name: Port 443 is free on this machine
+        run: |
+          if sudo ss -Hltnp '( sport = :443 )' | grep outbound-proxy; then
+            echo "::error::this GitHub machine uses port 443 itself; choose Re-run failed jobs to get another one"; exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
