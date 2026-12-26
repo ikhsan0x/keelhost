@@ -1,5 +1,5 @@
 //! Security regression tests for whole volumes on the helper socket
-//! (ADR-0020): a backup never leaves an app paused, a restore never
+//! (ADR-0021): a backup never leaves an app paused, a restore never
 //! touches anything but the volume's `data/`, and old files only make
 //! room for a complete archive.
 

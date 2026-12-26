@@ -51,6 +51,7 @@ fn restic(cache: PathBuf) -> Restic {
         cache_dir: cache,
         timeout: Duration::from_secs(60),
         long_timeout: Duration::from_secs(120),
+        volume_timeout: Duration::from_secs(120),
         ca_file: Some(
             std::env::var("KH_TEST_S3_CA")
                 .expect("KH_TEST_S3_CA")

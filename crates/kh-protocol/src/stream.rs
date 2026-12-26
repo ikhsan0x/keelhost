@@ -1,4 +1,4 @@
-//! Whole volumes on the helper socket (ADR-0020). A volume does not fit a
+//! Whole volumes on the helper socket (ADR-0021). A volume does not fit a
 //! frame, so `volume.export` and `volume.import` carry raw data between
 //! two ordinary answers:
 //!

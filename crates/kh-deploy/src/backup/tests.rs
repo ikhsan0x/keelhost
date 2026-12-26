@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicI64;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use kh_core::backup::TargetFields;
 use tokio::sync::Semaphore;
@@ -80,6 +80,10 @@ impl FakeRestic {
                 ResticCommand::Snapshots => "snapshots",
                 ResticCommand::Forget(_) => "forget",
                 ResticCommand::Restore { .. } => "restore",
+                ResticCommand::Unlock => "unlock",
+                ResticCommand::VolumeSnapshots
+                | ResticCommand::SaveVolume { .. }
+                | ResticCommand::LoadVolume { .. } => panic!("see volumes/tests.rs"),
             })
             .collect()
     }
@@ -126,6 +130,24 @@ impl ResticRunner for FakeRestic {
             }
             (self.behaviour)(cmd)
         })
+    }
+
+    fn feed<'a>(
+        &'a self,
+        _: &'a Repo,
+        _: &'a ResticCommand,
+        _: Receiver<Piece>,
+    ) -> BoxFuture<'a, Result<String, BackupError>> {
+        panic!("see volumes/tests.rs")
+    }
+
+    fn pour<'a>(
+        &'a self,
+        _: &'a Repo,
+        _: &'a ResticCommand,
+        _: Sender<Piece>,
+    ) -> BoxFuture<'a, Result<(), BackupError>> {
+        panic!("see volumes/tests.rs")
     }
 }
 
@@ -245,7 +267,7 @@ async fn a_backup_uploads_the_panel_and_cleans_up() {
         .open_alert(ALERT_KEY, "backup_failed", "Backups", "old", 1)
         .unwrap();
     let id = e.backups.run_now(BackupTrigger::Manual).await.unwrap();
-    assert_eq!(e.restic.names(), ["backup", "forget"]);
+    assert_eq!(e.restic.names(), ["unlock", "backup", "forget"]);
     let run = e.store.last_backup_run().unwrap().unwrap();
     assert_eq!(run.id, id);
     assert_eq!(run.state, "succeeded");
@@ -257,7 +279,7 @@ async fn a_backup_uploads_the_panel_and_cleans_up() {
     assert!(!e.staging.path().join("backup-staging/panel").exists());
     // The default retention was applied after the snapshot was stored.
     let calls = e.restic.calls.lock().unwrap().clone();
-    assert_eq!(calls[1], ResticCommand::Forget(Retention::default()));
+    assert_eq!(calls[2], ResticCommand::Forget(Retention::default()));
     // What was uploaded is a complete, restorable backup.
     let v = verify(&e.restic.uploaded.path().join("panel")).unwrap();
     assert_eq!(v.manifest.format, Manifest::FORMAT);
@@ -272,7 +294,7 @@ async fn a_failed_backup_is_recorded_and_alerts() {
     .await;
     e.backups.run_now(BackupTrigger::Schedule).await.unwrap();
     // No retention pass without a new snapshot.
-    assert_eq!(e.restic.names(), ["backup"]);
+    assert_eq!(e.restic.names(), ["unlock", "backup"]);
     let run = e.store.last_backup_run().unwrap().unwrap();
     assert_eq!(run.state, "failed");
     assert!(run.error.unwrap().contains("unable to save"));
@@ -289,26 +311,29 @@ async fn one_run_at_a_time() {
     // Configure through the gate too.
     let b = e.backups.clone();
     let cfg = tokio::spawn(async move { b.configure(target(), SECRET, PASSWORD).await });
-    while !e.backups.is_running() {
+    while e.backups.activity().is_none() {
         tokio::task::yield_now().await;
     }
     assert!(matches!(
         e.backups.start(BackupTrigger::Manual),
-        Err(BackupError::Busy)
+        Err(BackupError::Busy(Activity::Backup))
     ));
     gate.add_permits(1);
     cfg.await.unwrap().unwrap();
 
     let id = e.backups.start(BackupTrigger::Manual).unwrap();
-    assert!(e.backups.is_running());
+    assert_eq!(e.backups.activity(), Some(Activity::Backup));
     assert!(matches!(
         e.backups.start(BackupTrigger::Manual),
-        Err(BackupError::Busy)
+        Err(BackupError::Busy(Activity::Backup))
     ));
-    assert!(matches!(e.backups.remove_target(), Err(BackupError::Busy)));
-    gate.add_permits(2); // backup and forget
+    assert!(matches!(
+        e.backups.remove_target(),
+        Err(BackupError::Busy(Activity::Backup))
+    ));
+    gate.add_permits(3); // unlock, backup and forget
     tokio::time::timeout(Duration::from_secs(30), async {
-        while e.backups.is_running() {
+        while e.backups.activity().is_some() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -437,13 +462,21 @@ fn restic_arguments_carry_no_secrets() {
         password: Zeroizing::new(PASSWORD.into()),
     };
     let config = ResticConfig::default();
+    let blog = AppName::parse("blog").unwrap();
     for cmd in [
         ResticCommand::Init,
         ResticCommand::CheckAccess,
         ResticCommand::Backup {
             dir: "/var/lib/keelhost/backup-staging/panel".into(),
         },
+        ResticCommand::SaveVolume { app: blog.clone() },
+        ResticCommand::LoadVolume {
+            snapshot: SNAP.into(),
+            app: blog,
+        },
         ResticCommand::Snapshots,
+        ResticCommand::VolumeSnapshots,
+        ResticCommand::Unlock,
         ResticCommand::Forget(Retention::default()),
         ResticCommand::Restore {
             snapshot: SNAP.into(),
@@ -488,6 +521,33 @@ fn restic_arguments_carry_no_secrets() {
         "2".into(),
         "--prune".into()
     ]));
+    // The panel and the volumes: either tag will do.
+    let tags = forget.windows(2).filter(|w| w[0] == "--tag");
+    let tags: Vec<&str> = tags.map(|w| w[1].as_str()).collect();
+    assert_eq!(tags, [SNAPSHOT_TAG, VOLUME_TAG]);
+}
+
+#[test]
+fn a_volume_is_stored_and_read_under_one_name() {
+    let repo = Repo {
+        target: target(),
+        secret_access_key: Zeroizing::new(SECRET.into()),
+        password: Zeroizing::new(PASSWORD.into()),
+    };
+    let app = AppName::parse("blog").unwrap();
+    let args = |cmd| -> Vec<String> {
+        let all = restic::args(&ResticConfig::default(), &repo, &cmd);
+        let all = all.into_iter().skip(4);
+        all.map(|a| a.into_string().unwrap()).collect()
+    };
+    let save = args(ResticCommand::SaveVolume { app: app.clone() });
+    assert_eq!(
+        save.join(" "),
+        "backup --json --stdin --stdin-filename blog.tar --host keelhost --tag keelhost-volume"
+    );
+    let snapshot = SNAP.to_owned();
+    let load = args(ResticCommand::LoadVolume { snapshot, app });
+    assert_eq!(load, ["dump", SNAP, "/blog.tar"]);
 }
 
 #[test]

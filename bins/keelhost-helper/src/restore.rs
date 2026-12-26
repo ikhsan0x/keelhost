@@ -1,4 +1,4 @@
-//! Puts an archive in place of what a volume holds (ADR-0020).
+//! Puts an archive in place of what a volume holds (ADR-0021).
 //!
 //! The new files are unpacked into `.restore/data` on the volume itself,
 //! above the directory that containers see. Only when the archive turned
