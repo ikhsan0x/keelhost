@@ -6,6 +6,8 @@ use crate::{Result, Store};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatabaseRow {
+    /// `postgres` or `mariadb`.
+    pub engine: String,
     pub size_mib: u32,
     pub memory_mib: u32,
     /// When the server first answered.
@@ -18,14 +20,21 @@ pub struct DatabaseRow {
 }
 
 impl Store {
-    /// Adds the app's database or changes its memory. The size of one that
-    /// exists stays as it is.
-    pub fn put_database(&self, app: &str, size_mib: u32, memory_mib: u32, now: i64) -> Result<()> {
+    /// Adds the app's database or changes its memory. The engine and size
+    /// of one that exists stay as they are.
+    pub fn put_database(
+        &self,
+        app: &str,
+        engine: &str,
+        size_mib: u32,
+        memory_mib: u32,
+        now: i64,
+    ) -> Result<()> {
         self.conn().execute(
-            "INSERT INTO databases (app_slug, size_mib, memory_mib, created_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (app_slug) DO UPDATE SET memory_mib = ?3",
-            (app, size_mib, memory_mib, now),
+            "INSERT INTO databases (app_slug, engine, size_mib, memory_mib, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (app_slug) DO UPDATE SET memory_mib = ?4",
+            (app, engine, size_mib, memory_mib, now),
         )?;
         Ok(())
     }
@@ -34,7 +43,7 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT size_mib, memory_mib, started_at, dumped_at, dump_bytes, dump_error
+                "SELECT size_mib, memory_mib, started_at, dumped_at, dump_bytes, dump_error, engine
                  FROM databases WHERE app_slug = ?1",
                 [app],
                 |r| {
@@ -45,6 +54,7 @@ impl Store {
                         dumped_at: r.get(3)?,
                         dump_bytes: r.get(4)?,
                         dump_error: r.get(5)?,
+                        engine: r.get(6)?,
                     })
                 },
             )
@@ -117,14 +127,16 @@ mod tests {
         };
         s.create_app(&app, 1).unwrap();
         assert_eq!(s.database("blog").unwrap(), None);
-        s.put_database("blog", 1024, 256, 1).unwrap();
+        s.put_database("blog", "mariadb", 1024, 256, 1).unwrap();
         assert!(s.started_databases().unwrap().is_empty());
         s.set_database_started("blog", 2).unwrap();
         s.set_database_started("blog", 3).unwrap();
-        s.put_database("blog", 9999, 512, 2).unwrap();
+        s.put_database("blog", "postgres", 9999, 512, 2).unwrap();
         s.record_dump("blog", Ok(77), 3).unwrap();
         s.record_dump("blog", Err("no space"), 4).unwrap();
         let row = s.database("blog").unwrap().unwrap();
+        assert_eq!(row.engine, "mariadb");
+        assert!(s.put_database("blog", "oracle", 1, 1, 1).is_err());
         assert_eq!(
             (row.size_mib, row.memory_mib, row.started_at),
             (1024, 512, Some(2))

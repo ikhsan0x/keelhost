@@ -89,8 +89,8 @@ export const download = (slug: string, path: string, name: string, size: number)
 			})
 	);
 
-/** The newest dump of the app's database. */
-export const downloadDump = (slug: string, size: number): Promise<void> =>
-	save(`/api/apps/${encodeURIComponent(slug)}/database/dump`, `${slug}.dump`, size, () =>
+/** The newest dump of the app's database; its engine decides the ending. */
+export const downloadDump = (slug: string, extension: string, size: number): Promise<void> =>
+	save(`/api/apps/${encodeURIComponent(slug)}/database/dump`, `${slug}.${extension}`, size, () =>
 		api.GET('/api/apps/{slug}/database/dump', { params: { path: { slug } }, parseAs: 'blob' })
 	);

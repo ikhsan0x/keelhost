@@ -366,6 +366,22 @@ fn dependencies(s: &Snapshot, a: &AppFacts, notes: &mut Notes) {
             &["database_down"],
         );
     }
+    if let Some(alert) = open("cache_down") {
+        let f = Finding::new(
+            "cache_down",
+            Severity::Critical,
+            Some(&a.slug),
+            format!("The Redis of {slug} does not answer"),
+            alert.message.clone(),
+        );
+        notes.add(
+            f.advise(
+                "Restart it on the app's Database tab. That empties it, as every restart does.",
+            ),
+            slug,
+            &["cache_down"],
+        );
+    }
     if let Some(alert) = open("cpu_high") {
         let f = Finding::new(
             "cpu_high",

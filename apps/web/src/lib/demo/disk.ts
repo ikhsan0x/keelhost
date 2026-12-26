@@ -59,6 +59,7 @@ export function keepVolume(app: App): void {
 
 function detach(app: App): Response {
 	if (!app.volume) return fail(409, 'conflict', 'the app has no volume');
+	if (app.source.kind === 'template') return fail(409, 'conflict', 'WordPress keeps its files in this volume');
 	keepVolume(app);
 	app.volume = null;
 	record('app.volume.detach', app.slug);

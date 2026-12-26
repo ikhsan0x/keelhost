@@ -95,7 +95,7 @@ mod tests {
         s.set_volume_size("blog", 2048, 4).unwrap();
         assert_eq!(volume(&s), None);
 
-        s.put_database("blog", 1024, 256, 1).unwrap();
+        s.put_database("blog", "postgres", 1024, 256, 1).unwrap();
         s.set_database_size("blog", 4096).unwrap();
         assert_eq!(s.database("blog").unwrap().unwrap().size_mib, 4096);
     }

@@ -18,6 +18,7 @@
 //! up images (v16, ADR-0030 and ADR-0031).
 
 pub mod archive;
+pub mod cache;
 pub mod caddy;
 pub mod config;
 pub mod container;

@@ -4,12 +4,12 @@ use crate::{
     AppName, ApplyFirewall, BuildLimits, CleanImages, ContextPath, DestroyVolume, EnvVar,
     FileEntry, FileVersion, FirewallState, HexBytes, Hostname, ImageDigest, ImageRef, ImportVolume,
     IpNet, LeftOut, Limits, ListDir, MakeDir, MountPath, ProtocolError, ReadDump, ReadFile,
-    ReleaseSsh, RemovePath, RenamePath, RunDatabase, RunTask, SetSshGuard, SshGuardState, TrialRef,
-    Upstream, WriteFile,
+    ReleaseSsh, RemovePath, RenamePath, RunCache, RunDatabase, RunTask, SetSshGuard, SshGuardState,
+    TrialRef, Upstream, WriteFile,
 };
 
 /// Bumped on any incompatible change. Both sides must match exactly.
-pub const PROTOCOL_VERSION: u16 = 16;
+pub const PROTOCOL_VERSION: u16 = 17;
 
 /// Panel -> helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +121,7 @@ pub enum Operation {
     /// while no container uses it.
     #[serde(rename = "volume.import")]
     VolumeImport(ImportVolume),
-    /// Start the app's PostgreSQL server, in place of an earlier one.
+    /// Start the app's database server, in place of an earlier one.
     #[serde(rename = "database.run")]
     DatabaseRun(RunDatabase),
     /// Read how the app's database is doing.
@@ -157,6 +157,15 @@ pub enum Operation {
     /// Lift the block of one address.
     #[serde(rename = "ssh_guard.release")]
     SshGuardRelease(ReleaseSsh),
+    /// Start the app's Redis, in place of an earlier one.
+    #[serde(rename = "cache.run")]
+    CacheRun(RunCache),
+    /// Read how the app's Redis is doing; answered like `database.status`.
+    #[serde(rename = "cache.status")]
+    CacheStatus(AppRef),
+    /// Remove the app's Redis container.
+    #[serde(rename = "cache.remove")]
+    CacheRemove(AppRef),
 }
 
 impl Operation {
@@ -201,6 +210,9 @@ impl Operation {
             Operation::SshGuardStatus => "ssh_guard.status",
             Operation::SshGuardSet(_) => "ssh_guard.set",
             Operation::SshGuardRelease(_) => "ssh_guard.release",
+            Operation::CacheRun(_) => "cache.run",
+            Operation::CacheStatus(_) => "cache.status",
+            Operation::CacheRemove(_) => "cache.remove",
         }
     }
 }
@@ -712,18 +724,18 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":16,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]}}}}"#
+            r#"{"version":17,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]}}}}"#
         );
     }
 
     #[test]
     fn rejects_other_versions_before_parsing_the_rest() {
-        let body = br#"{"version":17,"id":1,"op":{"name":"future.op"}}"#;
+        let body = br#"{"version":18,"id":1,"op":{"name":"future.op"}}"#;
         assert!(matches!(
             decode_request(body),
             Err(ProtocolError::UnsupportedVersion {
-                got: 17,
-                supported: 16
+                got: 18,
+                supported: 17
             })
         ));
     }
@@ -731,11 +743,11 @@ mod tests {
     #[test]
     fn rejects_unknown_operations_and_fields() {
         for body in [
-            r#"{"version":16,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
-            r#"{"version":16,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
-            r#"{"version":16,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]},"raw":"{}"}}}"#,
-            r#"{"version":16,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]}}}}"#,
-            r#"{"version":16,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]}}}}"#,
+            r#"{"version":17,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
+            r#"{"version":17,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
+            r#"{"version":17,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]},"raw":"{}"}}}"#,
+            r#"{"version":17,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]}}}}"#,
+            r#"{"version":17,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]}}}}"#,
         ] {
             assert!(decode_request(body.as_bytes()).is_err(), "{body}");
         }
@@ -745,7 +757,7 @@ mod tests {
     fn run_app_rejects_unsafe_extras() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":16,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":17,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = wrap(&format!("{base}}}"));
         assert!(decode_request(ok.as_bytes()).is_ok(), "{ok}");
@@ -768,7 +780,7 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_env_values() {
-        let body = r#"{"version":16,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
+        let body = r#"{"version":17,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
         let req = decode_request(body.as_bytes()).unwrap();
         assert!(!format!("{req:?}").contains("canary-7f3a"));
     }
@@ -803,9 +815,9 @@ mod tests {
 
     #[test]
     fn stats_takes_no_arguments() {
-        let ok = br#"{"version":16,"id":1,"op":{"name":"docker.stats"}}"#;
+        let ok = br#"{"version":17,"id":1,"op":{"name":"docker.stats"}}"#;
         assert_eq!(decode_request(ok).unwrap().op, Operation::DockerStats);
-        let extra = br#"{"version":16,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
+        let extra = br#"{"version":17,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
         assert!(decode_request(extra).is_err());
     }
 
@@ -813,7 +825,7 @@ mod tests {
     fn build_image_takes_no_path_or_options() {
         let base = r#"{"app":"blog","build":12,"dockerfile":"Dockerfile","limits":{"memory_mib":1024,"cpu_millis":1000}"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":16,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
+            format!(r#"{{"version":17,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
         };
         assert!(decode_request(wrap(&format!("{base}}}")).as_bytes()).is_ok());
         for extra in [
@@ -855,7 +867,7 @@ mod tests {
     fn run_app_volume_is_only_a_container_path() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":16,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":17,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = decode_request(wrap(&format!(r#"{base},"volume":"/data"}}"#)).as_bytes()).unwrap();
         let Operation::DockerRunApp(run) = ok.op else {
@@ -876,7 +888,7 @@ mod tests {
 
     #[test]
     fn volume_ops_take_no_paths() {
-        let wrap = |op: &str| format!(r#"{{"version":16,"id":1,"op":{op}}}"#);
+        let wrap = |op: &str| format!(r#"{{"version":17,"id":1,"op":{op}}}"#);
         let ok =
             wrap(r#"{"name":"volume.ensure","args":{"app":"blog","kind":"app","size_mib":1024}}"#);
         assert!(decode_request(ok.as_bytes()).is_ok());
@@ -900,7 +912,7 @@ mod tests {
     #[test]
     fn destroying_a_volume_names_it_and_nothing_else() {
         let wrap = |args: &str| {
-            format!(r#"{{"version":16,"id":1,"op":{{"name":"volume.destroy","args":{args}}}}}"#)
+            format!(r#"{{"version":17,"id":1,"op":{{"name":"volume.destroy","args":{args}}}}}"#)
         };
         let ok = wrap(r#"{"app":"blog","kind":"database"}"#);
         assert!(decode_request(ok.as_bytes()).is_ok());
@@ -957,7 +969,7 @@ mod tests {
     fn firewall_rules_have_no_field_for_ssh_or_raw_code() {
         let wrap = |rules: &str| {
             format!(
-                r#"{{"version":16,"id":1,"op":{{"name":"firewall.apply","args":{{"base":0,"rules":{rules}}}}}}}"#
+                r#"{{"version":17,"id":1,"op":{{"name":"firewall.apply","args":{{"base":0,"rules":{rules}}}}}}}"#
             )
         };
         let ok = r#"{"enabled":true,"allow":[{"transport":"udp","ports":{"first":51820,"last":51820},"from":["203.0.113.0/24"],"note":"vpn"}],"block":[{"net":"198.51.100.7","note":""}]}"#;
@@ -978,7 +990,7 @@ mod tests {
         ] {
             assert!(decode_request(wrap(&bad).as_bytes()).is_err(), "{bad}");
         }
-        let extra = br#"{"version":16,"id":1,"op":{"name":"firewall.status","args":{"all":1}}}"#;
+        let extra = br#"{"version":17,"id":1,"op":{"name":"firewall.status","args":{"all":1}}}"#;
         assert!(decode_request(extra).is_err());
     }
 
@@ -1045,7 +1057,7 @@ mod tests {
 
     #[test]
     fn nothing_on_the_wire_can_block_an_ssh_address() {
-        let wrap = |op: &str| format!(r#"{{"version":16,"id":1,"op":{op}}}"#);
+        let wrap = |op: &str| format!(r#"{{"version":17,"id":1,"op":{op}}}"#);
         for ok in [
             r#"{"name":"ssh_guard.status"}"#,
             r#"{"name":"ssh_guard.set","args":{"enabled":false}}"#,

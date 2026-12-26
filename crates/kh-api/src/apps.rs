@@ -3,14 +3,14 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use kh_core::{AppSlug, JobKind, RiskLevel, Source};
+use kh_core::{AppSlug, JobKind, RiskLevel, Source, Template};
 use kh_deploy::env_scope;
 use kh_protocol::{EnsureVolume, EnvName, EnvValue, Hostname, ImageRef, MountPath};
 use kh_store::apps::{AppLimits, AppRow, AppVolume, DeploymentRow, NewApp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::databases::{DatabaseView, database_view};
+use crate::databases::{CacheView, DatabaseView, cache_view, database_view};
 use crate::error::ErrorBody;
 use crate::git_access::{GitAccessBody, GitAccessView, git_access_view, save_token, try_token};
 use crate::jobs::{JobView, enqueue};
@@ -72,7 +72,7 @@ pub(crate) struct VolumeBody {
 }
 
 impl VolumeBody {
-    fn validate(&self) -> ApiResult<AppVolume> {
+    pub(crate) fn validate(&self) -> ApiResult<AppVolume> {
         let path = MountPath::parse(self.path.trim()).map_err(ApiError::BadRequest)?;
         if path.is_reserved() {
             return Err(ApiError::bad(format!(
@@ -122,6 +122,30 @@ pub(crate) enum SourceBody {
     },
     /// A Git repository whose files are served as a static site.
     StaticSite { url: String, branch: String },
+    /// An app from a template, which has a way of its own to be created.
+    Template { template: TemplateName },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TemplateName {
+    Wordpress,
+}
+
+impl From<TemplateName> for Template {
+    fn from(t: TemplateName) -> Self {
+        match t {
+            TemplateName::Wordpress => Template::Wordpress,
+        }
+    }
+}
+
+impl From<Template> for TemplateName {
+    fn from(t: Template) -> Self {
+        match t {
+            Template::Wordpress => TemplateName::Wordpress,
+        }
+    }
 }
 
 fn default_dockerfile() -> String {
@@ -154,6 +178,9 @@ impl SourceBody {
                 url: url.trim().to_owned(),
                 branch: branch.trim().to_owned(),
             },
+            SourceBody::Template { template } => Source::Template {
+                template: template.into(),
+            },
         };
         source
             .validate()
@@ -174,6 +201,9 @@ impl SourceBody {
                 dockerfile,
             },
             Source::StaticSite { url, branch } => SourceBody::StaticSite { url, branch },
+            Source::Template { template } => SourceBody::Template {
+                template: template.into(),
+            },
         }
     }
 
@@ -183,14 +213,23 @@ impl SourceBody {
             SourceBody::OciImage { image } => image.clone(),
             SourceBody::GitDockerfile { url, branch, .. }
             | SourceBody::StaticSite { url, branch } => format!("{url}#{branch}"),
+            SourceBody::Template { template } => Template::from(*template).title().to_owned(),
         }
     }
 }
 
-/// The port the app listens on; static sites have a fixed one.
+/// The template an app was made from.
+pub(crate) fn template_of(row: &AppRow) -> ApiResult<Option<Template>> {
+    let source: Source = serde_json::from_str(&row.source_json)
+        .map_err(|e| ApiError::Internal(format!("stored source of {}: {e}", row.slug)))?;
+    Ok(source.template())
+}
+
+/// The port the app listens on; static sites and templates have a fixed one.
 pub(crate) fn container_port(source: &Source, asked: Option<u16>) -> ApiResult<u16> {
     match (source, asked) {
         (Source::StaticSite { .. }, _) => Ok(Source::STATIC_SITE_PORT),
+        (Source::Template { template }, _) => Ok(template.port()),
         (_, Some(p)) if p != 0 => Ok(p),
         _ => Err(ApiError::bad("internal_port must be 1-65535")),
     }
@@ -274,9 +313,11 @@ pub(crate) struct AppDetail {
     pub(crate) env: Vec<String>,
     /// The saved access token for the app's repository, if there is one.
     pub(crate) git_access: Option<GitAccessView>,
-    /// The app's PostgreSQL database, if it has one.
+    /// The app's own database, if it has one.
     pub(crate) database: Option<DatabaseView>,
     pub(crate) web_protection: AppWebProtection,
+    /// The app's own Redis, if it has one.
+    pub(crate) cache: Option<CacheView>,
     /// Recent jobs for this app, newest first.
     pub(crate) jobs: Vec<JobView>,
 }
@@ -329,7 +370,7 @@ pub(crate) fn view(state: &AppState, row: AppRow) -> ApiResult<AppView> {
 
 /// A volume can outlive its app (deleting an app keeps the data), so a new
 /// app with the same slug finds it again. Its size must match.
-fn check_leftover(state: &AppState, slug: &str, volume: &AppVolume) -> ApiResult<()> {
+pub(crate) fn check_leftover(state: &AppState, slug: &str, volume: &AppVolume) -> ApiResult<()> {
     if let Some(found) = latest_volumes(state)?
         .into_iter()
         .find(|u| u.app == slug && !u.database)
@@ -412,6 +453,11 @@ pub(crate) async fn create_app(
     kh_deploy::app_name(&s).map_err(|e| ApiError::bad(e.to_string()))?;
     let described = req.source.describe();
     let source = req.source.into_source()?;
+    if source.template().is_some() {
+        return Err(ApiError::bad(
+            "an app from a template is created with /api/templates",
+        ));
+    }
     let internal_port = container_port(&source, req.internal_port)?;
     let domains = validate_domains(&req.domains)?;
     let limits = req.limits.unwrap_or_default().validate()?;
@@ -475,6 +521,7 @@ pub(crate) fn detail(state: &AppState, raw: &str) -> ApiResult<AppDetail> {
         .map(JobView::from)
         .collect();
     let database = database_view(state, &slug)?;
+    let cache = cache_view(state, &slug)?;
     let git_access = match serde_json::from_str(&row.source_json) {
         Ok(source) => git_access_view(state, &slug, &source)?,
         Err(_) => None,
@@ -487,6 +534,7 @@ pub(crate) fn detail(state: &AppState, raw: &str) -> ApiResult<AppDetail> {
         git_access,
         database,
         web_protection,
+        cache,
         jobs,
     })
 }
@@ -548,6 +596,15 @@ pub(crate) async fn put_volume(
     auth.require(RiskLevel::Medium, state.now())?;
     let row = load(&state, &raw)?;
     let volume = body.validate()?;
+    if let Some(t) = template_of(&row)?
+        && t.volume_path() != volume.path
+    {
+        return Err(ApiError::Conflict(format!(
+            "{} keeps its files at {}",
+            t.title(),
+            t.volume_path()
+        )));
+    }
     if let Some(old) = &row.volume
         && old.size_mib != volume.size_mib
     {

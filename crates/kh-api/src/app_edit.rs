@@ -9,7 +9,7 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::apps::{
-    AppView, Limits, SourceBody, container_port, load, slug, validate_domains, view,
+    AppView, Limits, SourceBody, container_port, load, slug, template_of, validate_domains, view,
 };
 use crate::error::ErrorBody;
 use crate::git_access::drop_unused;
@@ -43,7 +43,8 @@ pub(crate) struct DomainsBody {
     responses((status = 200, body = AppView, description = "Saved; applies on the next deploy"),
         (status = 400, body = ErrorBody),
         (status = 403, body = ErrorBody, description = "Step-up required"),
-        (status = 404, body = ErrorBody)))]
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "An app does not change to or from a template")))]
 pub(crate) async fn update_app(
     State(state): State<AppState>,
     auth: Authed,
@@ -54,6 +55,12 @@ pub(crate) async fn update_app(
     let row = load(&state, &raw)?;
     let described = body.source.describe();
     let source = body.source.into_source()?;
+    // The volume and database of a template fit no other app.
+    if source.template() != template_of(&row)? {
+        return Err(ApiError::Conflict(
+            "an app cannot be changed to or from a template; create a new one".into(),
+        ));
+    }
     let internal_port = container_port(&source, body.internal_port)?;
     let limits = body.limits.validate()?;
     let source_json =

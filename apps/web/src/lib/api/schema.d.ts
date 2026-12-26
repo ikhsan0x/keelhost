@@ -224,6 +224,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_cache"];
+        post?: never;
+        delete: operations["delete_cache"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{slug}/database": {
         parameters: {
             query?: never;
@@ -1407,6 +1423,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/templates/wordpress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_wordpress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/volumes": {
         parameters: {
             query?: never;
@@ -1474,6 +1506,7 @@ export interface components {
             url: string;
         };
         AppDetail: components["schemas"]["AppView"] & {
+            cache?: components["schemas"]["CacheView"] | null;
             database?: components["schemas"]["DatabaseView"] | null;
             /** @description Newest first. */
             deployments: components["schemas"]["DeploymentView"][];
@@ -1643,6 +1676,25 @@ export interface components {
             /** @description The last lines of the build output, as the image builder printed them. */
             log: string;
         };
+        CacheBody: {
+            /**
+             * Format: int32
+             * @description Memory limit of the container (32 to 16384). Redis stores up to
+             *     three quarters of it.
+             */
+            memory_mib: number;
+        };
+        CacheView: {
+            /** @description Why it does not answer; absent while it does. */
+            down?: string | null;
+            /** Format: int32 */
+            memory_mib: number;
+            /**
+             * Format: int64
+             * @description When it first ran. Deployments from then on know its address.
+             */
+            started_at?: number | null;
+        };
         CloudflareToken: {
             /** @description API token with Zone:Read and Zone:DNS:Edit for the zones to manage. */
             token: string;
@@ -1662,7 +1714,37 @@ export interface components {
             source: components["schemas"]["SourceBody"];
             volume?: components["schemas"]["VolumeBody"] | null;
         };
+        CreateWordpress: {
+            admin_email: string;
+            /** @description At least 12 characters. Kept, encrypted, only until the site is live. */
+            admin_password: string;
+            /** @description Login name of the administrator: 3 to 60 letters, digits and `._@-`. */
+            admin_user: string;
+            /**
+             * Format: int32
+             * @description Memory limit of the database.
+             */
+            database_memory_mib: number;
+            /**
+             * Format: int32
+             * @description Size of the database's volume, at least 512 MiB.
+             */
+            database_mib: number;
+            /** @description The first one becomes the address of the site. */
+            domains: string[];
+            limits?: components["schemas"]["Limits"] | null;
+            /** @description Name of the app: lowercase letters, digits and single dashes. */
+            slug: string;
+            title: string;
+            /**
+             * Format: int32
+             * @description Size of the volume with the site's files, at least 512 MiB.
+             */
+            volume_mib: number;
+        };
         DatabaseBody: {
+            /** @description Cannot change while the database exists. PostgreSQL if left out. */
+            engine?: components["schemas"]["Engine"];
             /**
              * Format: int32
              * @description Memory limit (128 to 16384).
@@ -1680,6 +1762,7 @@ export interface components {
             dump?: components["schemas"]["DumpView"] | null;
             /** @description Why the last attempt to dump failed. */
             dump_error?: string | null;
+            engine: components["schemas"]["Engine"];
             /** Format: int32 */
             memory_mib: number;
             /** Format: int32 */
@@ -1730,6 +1813,11 @@ export interface components {
         EnabledBody: {
             enabled: boolean;
         };
+        /**
+         * @description Which database server an app has.
+         * @enum {string}
+         */
+        Engine: "postgres" | "mariadb";
         EnvValueBody: {
             value: string;
         };
@@ -2314,6 +2402,10 @@ export interface components {
             /** @enum {string} */
             kind: "static_site";
             url: string;
+        } | {
+            /** @enum {string} */
+            kind: "template";
+            template: components["schemas"]["TemplateName"];
         };
         SshBlocked: {
             /** @description An IPv4 address, or an IPv6 network of the size one server gets. */
@@ -2439,6 +2531,8 @@ export interface components {
             /** Format: int32 */
             timeout_secs: number;
         };
+        /** @enum {string} */
+        TemplateName: "wordpress";
         TextFile: {
             text: string;
             /** @description Send it back when saving, so newer changes are not overwritten. */
@@ -3090,6 +3184,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description An app does not change to or from a template */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     delete_app: {
@@ -3177,6 +3280,107 @@ export interface operations {
             };
         };
     };
+    put_cache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CacheBody"];
+            };
+        };
+        responses: {
+            /** @description Queued. One that exists restarts empty, with the newest version */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_cache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no Redis */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     put_database: {
         parameters: {
             query?: never;
@@ -3227,7 +3431,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The size differs from that of the existing data */
+            /** @description The size differs from that of the existing data, or the app has a database of the other engine */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3299,7 +3503,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The newest dump, for pg_restore */
+            /** @description The newest dump: for pg_restore, or SQL from MariaDB */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4912,7 +5116,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The app has no volume */
+            /** @description The app has no volume, or comes from a template that needs it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6972,6 +7176,55 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_wordpress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWordpress"];
+            };
+        };
+        responses: {
+            /** @description Created; its database and first deploy are queued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -41,6 +41,8 @@ mod git_access;
 mod passkeys;
 #[path = "api/schedules.rs"]
 mod schedules;
+#[path = "api/templates.rs"]
+mod templates;
 
 const HOST: &str = "panel.example.com";
 const ORIGIN: &str = "https://panel.example.com";
@@ -50,6 +52,7 @@ const PASSWORD: &str = "correct horse battery staple";
 struct Harness {
     app: Router,
     store: Arc<Store>,
+    key: Arc<MasterKey>,
     metrics: Arc<MetricsDb>,
     time: Arc<AtomicI64>,
     jobs: Arc<Notify>,
@@ -141,7 +144,7 @@ impl Harness {
             let dir = tempfile::tempdir().unwrap();
             let backups = Backups::new(
                 store.clone(),
-                key,
+                key.clone(),
                 runner,
                 dir.path().join("backup-staging"),
                 clock,
@@ -154,6 +157,7 @@ impl Harness {
         Self {
             app: kh_api::router(state),
             store,
+            key,
             metrics,
             time,
             jobs,
@@ -632,6 +636,8 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/git-access",
         "/api/apps/{slug}/database",
         "/api/apps/{slug}/database/dump",
+        "/api/apps/{slug}/cache",
+        "/api/templates/wordpress",
         "/api/apps/{slug}/schedules",
         "/api/apps/{slug}/schedules/{id}",
         "/api/apps/{slug}/schedules/{id}/run",
@@ -987,7 +993,7 @@ async fn build_logs_are_scoped_to_their_app() {
     assert_eq!(r.status, StatusCode::CREATED);
 
     let id = h.store.create_deployment("blog", h.now()).unwrap();
-    h.store.start_build(id, &"a".repeat(40)).unwrap();
+    h.store.start_build(id, Some(&"a".repeat(40))).unwrap();
     h.store.set_build_log(id, "Step 1/2 : FROM alpine").unwrap();
     let plain = h.store.create_deployment("blog", h.now()).unwrap();
 

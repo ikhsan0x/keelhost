@@ -312,44 +312,60 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
         self.apply(signals).await
     }
 
-    /// Asks about every database that should run, except while a job for
-    /// its app may be replacing it.
+    /// Asks about every database and Redis that should run.
     pub async fn databases_tick(&mut self) -> Result<(), MonitorError> {
-        let slugs: BTreeSet<String> = self.store.started_databases()?.into_iter().collect();
-        let mut signals = self.eval.retain_databases(&slugs);
-        for slug in &slugs {
-            let Ok(app) = AppName::parse(slug) else {
-                continue;
-            };
-            if self.store.has_open_job(slug)? {
-                continue;
+        let databases: BTreeSet<String> = self.store.started_databases()?.into_iter().collect();
+        let caches: BTreeSet<String> = self.store.started_caches()?.into_iter().collect();
+        let mut signals = self.eval.retain_databases(&databases);
+        signals.extend(self.eval.retain_caches(&caches));
+        for slug in &databases {
+            if let Some((ready, detail)) = self.ask(slug, Operation::DatabaseStatus).await? {
+                signals.extend(self.eval.database(slug, ready, &detail));
             }
-            let status = self
-                .helper
-                .call(Operation::DatabaseStatus(AppRef { app }))
-                .await?;
-            let OkDetail::DatabaseStatus {
-                state,
-                ready,
-                oom_killed,
-                lines,
-            } = status
-            else {
-                return Err(MonitorError::UnexpectedAnswer("database.status"));
-            };
-            // Asked while a job began: a failure says nothing.
-            if !ready && self.store.has_open_job(slug)? {
-                continue;
+        }
+        for slug in &caches {
+            if let Some((ready, detail)) = self.ask(slug, Operation::CacheStatus).await? {
+                signals.extend(self.eval.cache(slug, ready, &detail));
             }
-            let detail = if oom_killed {
-                "it ran out of memory".to_owned()
-            } else {
-                let last = lines.last().map_or("", |l| l.text.as_str());
-                format!("container {}: {last}", state_name(state))
-            };
-            signals.extend(self.eval.database(slug, ready, &detail));
         }
         self.apply(signals).await
+    }
+
+    /// Whether a server of the app answers, and what is known if not.
+    /// `None` while a job for the app may be replacing it.
+    async fn ask(
+        &self,
+        slug: &str,
+        op: fn(AppRef) -> Operation,
+    ) -> Result<Option<(bool, String)>, MonitorError> {
+        let Ok(app) = AppName::parse(slug) else {
+            return Ok(None);
+        };
+        if self.store.has_open_job(slug)? {
+            return Ok(None);
+        }
+        let op = op(AppRef { app });
+        let name = op.name();
+        let OkDetail::DatabaseStatus {
+            state,
+            ready,
+            oom_killed,
+            lines,
+        } = self.helper.call(op).await?
+        else {
+            return Err(MonitorError::UnexpectedAnswer(name));
+        };
+        // Asked while a job began: a failure says nothing.
+        if !ready && self.store.has_open_job(slug)? {
+            return Ok(None);
+        }
+        let detail = if oom_killed {
+            "it ran out of memory".to_owned()
+        } else {
+            let last = lines.last().map_or("", |l| l.text.as_str());
+            format!("container {}: {last}", state_name(state))
+        };
+        Ok(Some((ready, detail)))
     }
 
     /// Stores the usage of every app volume and checks it against the

@@ -2,37 +2,28 @@
 	import Paged from '#lib/components/Paged.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import GitAccessFields from '#lib/components/app/GitAccessFields.svelte';
-	import LimitFields from '#lib/components/app/LimitFields.svelte';
-	import SourceFields from '#lib/components/app/SourceFields.svelte';
+	import NewApp from '#lib/components/app/NewApp.svelte';
+	import NewWordpress from '#lib/components/app/NewWordpress.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
-	import { api, guarded, when, message, type Schemas } from '#lib/panel.svelte.ts';
+	import { api, when, type Schemas } from '#lib/panel.svelte.ts';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Box from '@lucide/svelte/icons/box';
-	import { sourceBody, sourceForm, splitDomains, tokenBody, tokenForm } from '#lib/source.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { page } from '$app/state';
 
 	let creating = $state(false);
-	let busy = $state(false);
-	let customLimits = $state(false);
-	let limits = $state({ cpu_millis: 1000, memory_mib: 512, pids: 256 });
+	const KINDS = [
+		{ id: 'own', name: 'Your own app' },
+		{ id: 'wordpress', name: 'WordPress' }
+	];
+	let kind = $state('own');
 	let loadError = $state('');
 	let loaded = $state(false);
 	$effect(() => {
 		if (page.url.searchParams.get('new') === '1') creating = true;
 	});
 	let apps = $state<Schemas['AppView'][]>([]);
-	let slug = $state('');
-	let source = $state(sourceForm());
-	let isPrivate = $state(false);
-	let access = $state(tokenForm());
-	let domains = $state('');
-	let withVolume = $state(false);
-	let volumePath = $state('/data');
-	let volumeMib = $state(1024);
-	let error = $state('');
 
 	async function load() {
 		const { data } = await api.GET('/api/apps');
@@ -50,29 +41,13 @@
 
 	function close() {
 		creating = false;
-		error = '';
-		access = tokenForm();
 		if (page.url.searchParams.has('new')) void goto(resolve('/'), { replaceState: true });
 	}
 
-	async function create(e: SubmitEvent) {
-		e.preventDefault();
-		const body = {
-			slug,
-			...sourceBody(source),
-			domains: splitDomains(domains),
-			limits: customLimits ? limits : null,
-			volume: withVolume ? { path: volumePath, size_mib: volumeMib } : null,
-			git_access: isPrivate && source.kind !== 'oci_image' ? tokenBody(access) : null
-		};
-		busy = true;
-		const { data, error: err } = await guarded(() => api.POST('/api/apps', { body }));
-		busy = false;
-		if (!data) return (error = message(err));
+	async function oncreated(slug: string, done: string) {
 		creating = false;
-		access = tokenForm();
-		toasts.success(`${data.slug} created. Deploy it to go live.`);
-		await goto(resolve('/apps/[slug]', { slug: data.slug }));
+		toasts.success(done);
+		await goto(resolve('/apps/[slug]', { slug }));
 	}
 </script>
 
@@ -123,38 +98,20 @@
 
 {#if creating}
 	<Modal title="New app" onclose={close}>
-		<form class="stack" onsubmit={create}>
-			<label>Name (lowercase, digits, dashes) <input bind:value={slug} required /></label>
-			<SourceFields bind:form={source} />
-			{#if source.kind !== 'oci_image'}
-				<label><input type="checkbox" bind:checked={isPrivate} /> The repository is private</label>
-				{#if isPrivate}<GitAccessFields bind:form={access} />{/if}
-			{/if}
-			<label>
-				Domains (comma separated) <input bind:value={domains} placeholder="app.example.com" required />
-			</label>
-			<label><input type="checkbox" bind:checked={customLimits} /> Custom resource limits</label>
-			{#if customLimits}
-				<LimitFields bind:limits />
-			{/if}
-			<label><input type="checkbox" bind:checked={withVolume} /> Keep data in a volume</label>
-			{#if withVolume}
-				<label>
-					Path inside the container <input bind:value={volumePath} placeholder="/data" required />
-				</label>
-				<label>
-					Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required />
-				</label>
-				<p class="muted">
-					The size is the app's disk quota and cannot be changed later from the panel. The data stays on the
-					server if the app is deleted.
-				</p>
-			{/if}
-			{#if error}<p class="error" role="alert">{error}</p>{/if}
-			<div class="modal-actions">
-				<button type="button" onclick={close}>Cancel</button>
-				<button type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create'}</button>
-			</div>
-		</form>
+		<div class="range mb-4">
+			{#each KINDS as { id, name } (id)}
+				<button
+					type="button"
+					class="flex-1"
+					class:active={kind === id}
+					aria-pressed={kind === id}
+					onclick={() => (kind = id)}
+				>
+					{name}
+				</button>
+			{/each}
+		</div>
+		{#if kind === 'wordpress'}<NewWordpress {oncreated} oncancel={close} />
+		{:else}<NewApp {oncreated} oncancel={close} />{/if}
 	</Modal>
 {/if}

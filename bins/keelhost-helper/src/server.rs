@@ -27,7 +27,7 @@ use kh_protocol::{
 use crate::caddy::{CaddyAdmin, CaddyError};
 use crate::config::Config;
 use crate::context;
-use crate::database::Storage;
+use crate::database::{Status, Storage};
 use crate::docker::{DockerApi, DockerError};
 use crate::dumps::Dumps;
 use crate::files::{FileError, VolumeFiles};
@@ -491,12 +491,7 @@ impl Server {
             Operation::DatabaseStatus(args) => {
                 invariants::check_app(&args.app).map_err(violation)?;
                 let s = self.docker.database_status(&args.app).map_err(docker_err)?;
-                Ok(OkDetail::DatabaseStatus {
-                    state: s.state,
-                    ready: s.ready,
-                    oom_killed: s.oom_killed,
-                    lines: s.lines,
-                })
+                Ok(server_status(s))
             }
             Operation::DatabaseRemove(args) => {
                 invariants::check_app(&args.app).map_err(violation)?;
@@ -548,6 +543,24 @@ impl Server {
             Operation::SshGuardRelease(args) => {
                 invariants::check_ssh_release(&args.net).map_err(violation)?;
                 guard_answer(self.firewall()?.guard.release(args.net))
+            }
+            Operation::CacheRun(args) => {
+                invariants::check_run_cache(args).map_err(violation)?;
+                let (container, container_id) = self.docker.run_cache(args).map_err(docker_err)?;
+                Ok(OkDetail::AppStarted {
+                    container,
+                    container_id,
+                })
+            }
+            Operation::CacheStatus(args) => {
+                invariants::check_app(&args.app).map_err(violation)?;
+                let s = self.docker.cache_status(&args.app).map_err(docker_err)?;
+                Ok(server_status(s))
+            }
+            Operation::CacheRemove(args) => {
+                invariants::check_app(&args.app).map_err(violation)?;
+                let existed = self.docker.remove_cache(&args.app).map_err(docker_err)?;
+                Ok(OkDetail::AppRemoved { existed })
             }
         }
     }
@@ -669,6 +682,15 @@ impl Server {
 }
 
 type OpError = (ErrorCode, String);
+
+fn server_status(s: Status) -> OkDetail {
+    OkDetail::DatabaseStatus {
+        state: s.state,
+        ready: s.ready,
+        oom_killed: s.oom_killed,
+        lines: s.lines,
+    }
+}
 
 /// Turns the result of an operation into its answer and logs it.
 fn answer(cred: &PeerCred, req: &Request, result: Result<OkDetail, OpError>) -> Response {

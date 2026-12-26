@@ -127,11 +127,11 @@ impl Helper for FakeHelper {
                 images: 1,
                 total_bytes: 1,
             },
-            Operation::DatabaseRun(_) => OkDetail::AppStarted {
+            Operation::DatabaseRun(_) | Operation::CacheRun(_) => OkDetail::AppStarted {
                 container: "kh-db-blog".into(),
                 container_id: "c".into(),
             },
-            Operation::DatabaseStatus(_) => {
+            Operation::DatabaseStatus(_) | Operation::CacheStatus(_) => {
                 let mut left = self.not_ready.lock().unwrap();
                 let ready = *left == 0;
                 *left = left.saturating_sub(1);
@@ -147,7 +147,9 @@ impl Helper for FakeHelper {
                 }
             }
             Operation::DatabaseDump(_) => OkDetail::DatabaseDumped { size: 9 },
-            Operation::DatabaseRemove(_) => OkDetail::AppRemoved { existed: true },
+            Operation::DatabaseRemove(_) | Operation::CacheRemove(_) => {
+                OkDetail::AppRemoved { existed: true }
+            }
             _ => OkDetail::Pong,
         })
     }
@@ -838,7 +840,9 @@ async fn a_database_is_made_dumped_and_removed_with_the_app() {
     let apply = database_job(|app| JobKind::ApplyDatabase { app });
     let err = d.run(&apply).await.unwrap_err();
     assert!(err.message.contains("no database"), "{}", err.message);
-    store.put_database("blog", 1024, 256, 1).unwrap();
+    store
+        .put_database("blog", "postgres", 1024, 256, 1)
+        .unwrap();
     *helper.not_ready.lock().unwrap() = 1;
     d.run(&apply).await.unwrap();
     assert_eq!(
@@ -896,7 +900,9 @@ async fn a_database_is_made_dumped_and_removed_with_the_app() {
 async fn a_database_that_never_answers_fails_with_its_last_words() {
     let (mut d, store, helper) = setup(true);
     d.config.database_deadline = Duration::ZERO;
-    store.put_database("blog", 1024, 256, 1).unwrap();
+    store
+        .put_database("blog", "postgres", 1024, 256, 1)
+        .unwrap();
     *helper.not_ready.lock().unwrap() = u32::MAX;
     let err = d
         .run(&database_job(|app| JobKind::ApplyDatabase { app }))
@@ -905,4 +911,111 @@ async fn a_database_that_never_answers_fails_with_its_last_words() {
     assert!(err.message.contains("still starting"), "{}", err.message);
     assert!(!err.retryable);
     assert!(store.started_databases().unwrap().is_empty());
+}
+
+/// The value of a variable in the container that was started last.
+fn started_with(helper: &FakeHelper, name: &str) -> Option<String> {
+    let run = last_run(helper);
+    let var = run.env.iter().find(|e| e.name.as_str() == name);
+    var.map(|e| e.value.expose().to_owned())
+}
+
+#[tokio::test]
+async fn a_redis_is_made_and_goes_with_the_app() {
+    let (d, store, helper) = setup(true);
+    let apply = database_job(|app| JobKind::ApplyCache { app });
+    let err = d.run(&apply).await.unwrap_err();
+    assert!(err.message.contains("no Redis"), "{}", err.message);
+    store.put_cache("blog", 64, 1).unwrap();
+    d.run(&apply).await.unwrap();
+    assert_eq!(
+        helper.names(),
+        [
+            "docker.ensure_network",
+            "docker.pull_image",
+            "cache.run",
+            "cache.status"
+        ]
+    );
+    d.run(&deploy()).await.unwrap();
+    let password = started_with(&helper, "REDIS_PASSWORD").unwrap();
+    let url = started_with(&helper, "REDIS_URL").unwrap();
+    assert_eq!(url, format!("redis://:{password}@redis:6379/0"));
+    // A restart must not lock out the app that runs.
+    d.run(&apply).await.unwrap();
+    d.run(&deploy()).await.unwrap();
+    assert_eq!(started_with(&helper, "REDIS_PASSWORD").unwrap(), password);
+
+    d.run(&database_job(|app| JobKind::RemoveApp { app }))
+        .await
+        .unwrap();
+    assert!(helper.names().contains(&"cache.remove"));
+    assert_eq!(store.secret("cache:blog", "password").unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_wordpress_site_is_built_here_and_forgets_what_set_it_up() {
+    let source = r#"{"kind":"template","template":"wordpress"}"#;
+    let (d, store, helper, fetcher, builds) = setup_with(true, source);
+    let volume = AppVolume {
+        path: "/var/www/html".into(),
+        size_mib: 1024,
+    };
+    store.set_app_volume("blog", &volume, 1).unwrap();
+    let scope = env_scope("blog");
+    for name in crate::WORDPRESS_SETUP {
+        let sealed = d.key.seal(&scope, name, b"typed").unwrap();
+        store.put_secret(&scope, name, &sealed, 1).unwrap();
+    }
+
+    // Without its database it is not even started, but tried again.
+    let err = d.run(&deploy()).await.unwrap_err();
+    assert!(err.retryable && err.message.contains("database"), "{err:?}");
+    assert!(helper.names().is_empty());
+
+    store.put_database("blog", "mariadb", 1024, 256, 1).unwrap();
+    d.run(&database_job(|app| JobKind::ApplyDatabase { app }))
+        .await
+        .unwrap();
+    // A first start that fails keeps them for the next one.
+    *helper.refuse.lock().unwrap() = Some("docker.run_app");
+    d.run(&deploy()).await.unwrap_err();
+    assert!(
+        store
+            .secret(&scope, "KEELHOST_ADMIN_PASSWORD")
+            .unwrap()
+            .is_some()
+    );
+    *helper.refuse.lock().unwrap() = None;
+    d.run(&deploy()).await.unwrap();
+    assert!(
+        fetcher.requests.lock().unwrap().is_empty(),
+        "nothing to clone"
+    );
+    assert_eq!(*helper.context_seen.lock().unwrap(), Some(true));
+    assert_eq!(
+        std::fs::read_dir(builds.path().join("blog"))
+            .unwrap()
+            .count(),
+        0
+    );
+    let run = last_run(&helper);
+    assert!(run.image.is_built());
+    assert_eq!(run.volume.unwrap().as_str(), "/var/www/html");
+    for (name, value) in [
+        ("WORDPRESS_DB_HOST", "db:3306"),
+        ("WORDPRESS_DB_USER", "app"),
+        ("KEELHOST_ADMIN_PASSWORD", "typed"),
+    ] {
+        assert_eq!(started_with(&helper, name).as_deref(), Some(value));
+    }
+    let url = started_with(&helper, "DATABASE_URL").unwrap();
+    assert!(url.starts_with("mysql://app:") && url.ends_with("@db:3306/app"));
+
+    let left: Vec<_> = store.secrets(&scope).unwrap();
+    let left: Vec<_> = left.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(left, ["GREETING"]);
+    let live = store.live_deployment("blog").unwrap().unwrap();
+    assert_eq!(live.source_commit, None);
+    assert!(store.build_log("blog", live.id).unwrap().is_some());
 }

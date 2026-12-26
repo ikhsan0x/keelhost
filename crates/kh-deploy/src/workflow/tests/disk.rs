@@ -46,7 +46,9 @@ async fn a_volume_grows_without_touching_the_app() {
         .await
         .unwrap();
 
-    store.put_database("blog", 1024, 256, 1).unwrap();
+    store
+        .put_database("blog", "postgres", 1024, 256, 1)
+        .unwrap();
     d.run(&grow(true, 4096)).await.unwrap();
     assert_eq!(store.database("blog").unwrap().unwrap().size_mib, 4096);
     assert_eq!(size(&store), 2048);
@@ -84,7 +86,9 @@ async fn a_deploy_learns_the_size_that_is_really_there() {
 async fn only_a_volume_nothing_wants_is_deleted() {
     let (d, store, helper) = setup(true);
     with_volume(&store);
-    store.put_database("blog", 1024, 256, 1).unwrap();
+    store
+        .put_database("blog", "postgres", 1024, 256, 1)
+        .unwrap();
     for database in [false, true] {
         let err = d.run(&destroy(database)).await.unwrap_err();
         assert!(err.message.contains("in use again"), "{}", err.message);

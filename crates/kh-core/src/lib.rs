@@ -12,7 +12,7 @@ pub mod net;
 mod plan;
 pub mod source;
 
-pub use app::{App, AppSlug, Deployment, DeploymentId, DeploymentState, Source};
+pub use app::{App, AppSlug, Deployment, DeploymentId, DeploymentState, Source, Template};
 pub use error::CoreError;
 pub use job::{Job, JobId, JobKind, JobState};
 pub use plan::{Plan, PlanStep, ResourceRef, RiskLevel};

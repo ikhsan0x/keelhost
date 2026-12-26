@@ -42,7 +42,7 @@ function settings(b: Schemas['TaskScheduleBody']) {
 export const scheduleRoutes: Record<string, Handler> = {
 	'PUT /api/apps/{slug}/auto-deploy': stepUp(
 		withApp((app, { body }) => {
-			if (app.source.kind === 'oci_image') {
+			if (!('url' in app.source)) {
 				return fail(409, 'conflict', 'only an app from a Git repository can deploy new commits');
 			}
 			const { enabled } = body as Schemas['AutoDeployBody'];

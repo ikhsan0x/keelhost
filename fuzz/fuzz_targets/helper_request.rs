@@ -100,7 +100,18 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(cfg["HostConfig"]["PortBindings"], serde_json::json!({}));
             }
         }
+        Operation::CacheRun(args) => {
+            if invariants::check_run_cache(args).is_ok() {
+                let cfg = keelhost_helper::cache::container_config(args).unwrap();
+                assert!(keelhost_helper::cache::verify_container(&cfg, args).is_ok());
+                assert_eq!(cfg["HostConfig"]["PortBindings"], serde_json::json!({}));
+                // Nothing of the request but its memory limit is in the command.
+                assert!(!cfg["Cmd"].to_string().contains(args.password.expose()));
+            }
+        }
         Operation::DatabaseStatus(args)
+        | Operation::CacheStatus(args)
+        | Operation::CacheRemove(args)
         | Operation::DatabaseRemove(args)
         | Operation::DatabaseDump(args) => {
             let _ = invariants::check_app(&args.app);

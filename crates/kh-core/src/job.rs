@@ -55,6 +55,13 @@ pub enum JobKind {
         /// stops the app and may run a second time.
         start_after: bool,
     },
+    /// Creates the app's Redis, or restarts it with new settings.
+    ApplyCache {
+        app: AppSlug,
+    },
+    RemoveCache {
+        app: AppSlug,
+    },
     /// Makes a volume larger while the app keeps running.
     GrowVolume {
         app: AppSlug,
@@ -91,6 +98,8 @@ impl JobKind {
             | JobKind::DumpDatabase { app }
             | JobKind::RemoveDatabase { app }
             | JobKind::RestoreVolume { app, .. }
+            | JobKind::ApplyCache { app }
+            | JobKind::RemoveCache { app }
             | JobKind::GrowVolume { app, .. }
             | JobKind::DestroyVolume { app, .. }
             | JobKind::RemoveApp { app } => Some(app),

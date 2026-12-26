@@ -1,6 +1,6 @@
 // State of the static demo (ADR-0014) and what its handlers share.
 import type { Schemas } from '#lib/panel.svelte.ts';
-import { finishDatabaseJob } from '#lib/demo/databases.ts';
+import { finishServiceJob } from '#lib/demo/databases.ts';
 import { finishDiskJob } from '#lib/demo/disk.ts';
 import {
 	finishedDeployment, hex, initialState, MIB, nextRun, now, replaced, taskRun, volumeRuns,
@@ -50,7 +50,7 @@ export function enqueue(kind: string, app: string | null): Schemas['JobView'] {
 }
 
 const isControl = (job: Schemas['JobView']) => ['stop', 'start', 'restart'].includes(job.kind);
-const isShort = (job: Schemas['JobView']) => /_(database|volume|images)$/.test(job.kind);
+const isShort = (job: Schemas['JobView']) => /_(database|cache|volume|images)$/.test(job.kind);
 const isDeploy = (job: Schemas['JobView']) => job.kind === 'deploy' || job.kind === 'rollback';
 
 /** Moves background work forward by the clock; runs before every answer. */
@@ -68,7 +68,7 @@ export function advance(): void {
 			if (isDeploy(job)) finishDeploy(job.app!, t);
 			if (isControl(job)) finishControl(job, t);
 			const app = findApp(job.app ?? '');
-			if (app) finishDatabaseJob(app, job.kind);
+			if (app) finishServiceJob(app, job.kind);
 			finishDiskJob(job);
 		}
 	}
@@ -155,6 +155,7 @@ export function view(app: App): Schemas['AppView'] {
 		deployments: _deployments,
 		env: _env,
 		database: _database,
+		cache: _cache,
 		git_access: _access,
 		web_protection: _web,
 		...rest

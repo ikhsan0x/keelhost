@@ -10,7 +10,8 @@ use std::ops::RangeInclusive;
 use kh_protocol::{
     AllowRule, AppName, ApplyRoute, BuildImage, CleanImages, DestroyVolume, EnsureVolume, EnvVar,
     FirewallRules, ImageRef, IpNet, Limits, ListDir, MountPath, PortRange, ReadDump, ReadLogs,
-    RenamePath, RunApp, RunDatabase, RunTask, Upstream, VolumePath, WebProtection, WriteFile,
+    RenamePath, RunApp, RunCache, RunDatabase, RunTask, Upstream, VolumePath, WebProtection,
+    WriteFile,
 };
 
 use crate::docker::normalize_repo;
@@ -30,6 +31,9 @@ pub const TASK_PREFIX: &str = "kh-task-";
 
 /// Prefix of every database container.
 pub const DATABASE_PREFIX: &str = "kh-db-";
+
+/// Prefix of every Redis container.
+pub const CACHE_PREFIX: &str = "kh-cache-";
 
 /// Prefix of every network the helper creates.
 pub const NETWORK_PREFIX: &str = "kh-net-";
@@ -289,16 +293,33 @@ pub fn check_run_task(req: &RunTask) -> Result<(), Violation> {
     )
 }
 
-/// Only the official image, and only with a digest: whatever runs here
-/// holds the app's data and its password.
-pub fn check_run_database(req: &RunDatabase) -> Result<(), Violation> {
-    check_app(&req.app)?;
-    if !req.image.is_pinned() {
+/// Only the official image, and only with a digest: whatever runs as a
+/// database or cache holds the app's data and its password.
+fn check_official(image: &ImageRef, repository: &str) -> Result<(), Violation> {
+    if !image.is_pinned() {
         return violation("image must be pinned by digest (pull it first)");
     }
-    if normalize_repo(req.image.repository()) != "postgres" {
-        return violation("a database runs the official postgres image only");
+    if normalize_repo(image.repository()) != repository {
+        return violation(format!("only the official {repository} image runs here"));
     }
+    Ok(())
+}
+
+pub fn check_run_cache(req: &RunCache) -> Result<(), Violation> {
+    check_app(&req.app)?;
+    check_official(&req.image, RunCache::REPOSITORY)?;
+    if !RunCache::MEMORY_MIB.contains(&req.memory_mib) {
+        return violation(format!(
+            "cache memory {} MiB is out of range",
+            req.memory_mib
+        ));
+    }
+    Ok(())
+}
+
+pub fn check_run_database(req: &RunDatabase) -> Result<(), Violation> {
+    check_app(&req.app)?;
+    check_official(&req.image, req.engine.as_str())?;
     if !RunDatabase::MEMORY_MIB.contains(&req.memory_mib) {
         return violation(format!(
             "database memory {} MiB is out of range",
@@ -527,6 +548,11 @@ pub fn task_name(app: &AppName, schedule: u64) -> String {
 /// Container name of the app's database.
 pub fn database_name(app: &AppName) -> String {
     format!("{DATABASE_PREFIX}{}", app.as_str())
+}
+
+/// Container name of the app's Redis.
+pub fn cache_name(app: &AppName) -> String {
+    format!("{CACHE_PREFIX}{}", app.as_str())
 }
 
 /// The app's own bridge network.

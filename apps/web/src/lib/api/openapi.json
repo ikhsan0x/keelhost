@@ -627,6 +627,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An app does not change to or from a template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -740,6 +750,133 @@
         }
       }
     },
+    "/api/apps/{slug}/cache": {
+      "put": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "put_cache",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CacheBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued. One that exists restarts empty, with the newest version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "delete_cache",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no Redis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{slug}/database": {
       "put": {
         "tags": [
@@ -807,7 +944,7 @@
             }
           },
           "409": {
-            "description": "The size differs from that of the existing data",
+            "description": "The size differs from that of the existing data, or the app has a database of the other engine",
             "content": {
               "application/json": {
                 "schema": {
@@ -896,7 +1033,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The newest dump, for pg_restore",
+            "description": "The newest dump: for pg_restore, or SQL from MariaDB",
             "content": {
               "application/octet-stream": {
                 "schema": {
@@ -3002,7 +3139,7 @@
             }
           },
           "409": {
-            "description": "The app has no volume",
+            "description": "The app has no volume, or comes from a template that needs it",
             "content": {
               "application/json": {
                 "schema": {
@@ -5377,6 +5514,64 @@
         }
       }
     },
+    "/api/templates/wordpress": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "create_wordpress",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWordpress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created; its database and first deploy are queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/volumes": {
       "get": {
         "tags": [
@@ -5587,11 +5782,22 @@
               "jobs"
             ],
             "properties": {
+              "cache": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CacheView",
+                    "description": "The app's own Redis, if it has one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "database": {
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/DatabaseView",
-                    "description": "The app's PostgreSQL database, if it has one."
+                    "description": "The app's own database, if it has one."
                   },
                   {
                     "type": "null"
@@ -6169,6 +6375,49 @@
           }
         }
       },
+      "CacheBody": {
+        "type": "object",
+        "required": [
+          "memory_mib"
+        ],
+        "properties": {
+          "memory_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Memory limit of the container (32 to 16384). Redis stores up to\nthree quarters of it.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "CacheView": {
+        "type": "object",
+        "required": [
+          "memory_mib"
+        ],
+        "properties": {
+          "down": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it does not answer; absent while it does."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it first ran. Deployments from then on know its address."
+          }
+        }
+      },
       "CloudflareToken": {
         "type": "object",
         "required": [
@@ -6246,6 +6495,76 @@
         },
         "additionalProperties": false
       },
+      "CreateWordpress": {
+        "type": "object",
+        "required": [
+          "slug",
+          "domains",
+          "title",
+          "admin_user",
+          "admin_email",
+          "admin_password",
+          "volume_mib",
+          "database_mib",
+          "database_memory_mib"
+        ],
+        "properties": {
+          "admin_email": {
+            "type": "string"
+          },
+          "admin_password": {
+            "type": "string",
+            "description": "At least 12 characters. Kept, encrypted, only until the site is live."
+          },
+          "admin_user": {
+            "type": "string",
+            "description": "Login name of the administrator: 3 to 60 letters, digits and `._@-`."
+          },
+          "database_memory_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Memory limit of the database.",
+            "minimum": 0
+          },
+          "database_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Size of the database's volume, at least 512 MiB.",
+            "minimum": 0
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The first one becomes the address of the site."
+          },
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Limits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "type": "string",
+            "description": "Name of the app: lowercase letters, digits and single dashes."
+          },
+          "title": {
+            "type": "string"
+          },
+          "volume_mib": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Size of the volume with the site's files, at least 512 MiB.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "DatabaseBody": {
         "type": "object",
         "required": [
@@ -6253,6 +6572,10 @@
           "memory_mib"
         ],
         "properties": {
+          "engine": {
+            "$ref": "#/components/schemas/Engine",
+            "description": "Cannot change while the database exists. PostgreSQL if left out."
+          },
           "memory_mib": {
             "type": "integer",
             "format": "int32",
@@ -6271,6 +6594,7 @@
       "DatabaseView": {
         "type": "object",
         "required": [
+          "engine",
           "size_mib",
           "memory_mib"
         ],
@@ -6298,6 +6622,9 @@
               "null"
             ],
             "description": "Why the last attempt to dump failed."
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
           },
           "memory_mib": {
             "type": "integer",
@@ -6433,6 +6760,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "Engine": {
+        "type": "string",
+        "description": "Which database server an app has.",
+        "enum": [
+          "postgres",
+          "mariadb"
+        ]
       },
       "EnvValueBody": {
         "type": "object",
@@ -8128,6 +8463,25 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "An app from a template, which has a way of its own to be created.",
+            "required": [
+              "template",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "template"
+                ]
+              },
+              "template": {
+                "$ref": "#/components/schemas/TemplateName"
+              }
+            }
           }
         ],
         "description": "Where an app's code comes from."
@@ -8503,6 +8857,12 @@
           }
         }
       },
+      "TemplateName": {
+        "type": "string",
+        "enum": [
+          "wordpress"
+        ]
+      },
       "TextFile": {
         "type": "object",
         "required": [
@@ -8790,7 +9150,7 @@
     },
     {
       "name": "databases",
-      "description": "The PostgreSQL database of an app"
+      "description": "The database and Redis of an app"
     },
     {
       "name": "schedules",

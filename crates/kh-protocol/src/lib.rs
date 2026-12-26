@@ -21,7 +21,7 @@ mod stream;
 mod task;
 mod types;
 
-pub use database::{DbPassword, ReadDump, RunDatabase};
+pub use database::{DatabaseEngine, DbPassword, ReadDump, RunCache, RunDatabase};
 pub use disk::{CleanImages, DestroyVolume};
 pub use error::ProtocolError;
 pub use files::{

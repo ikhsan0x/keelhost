@@ -63,15 +63,17 @@ Working now (alpha):
   that you can raise while the app runs, and a file manager for what is in it.
 - **Old images** go by themselves after a deploy. The last 5 versions of each
   app stay for a rollback; you can change that number.
-- **Databases**: a PostgreSQL server per app, reachable by that app only,
-  with dumps.
+- **Databases**: a PostgreSQL or MariaDB server per app, reachable by that app
+  only, with dumps, and a Redis per app for caching.
+- **WordPress** in one form: the site, its database and HTTPS, already set up
+  with your administrator, so nobody else can claim it first.
 - **Backups** of the panel's database, master key, app database dumps and the
   files in app volumes to an S3-compatible bucket (Cloudflare R2, AWS S3,
   Backblaze B2, Wasabi, MinIO) with restic, on a daily schedule. The files of
   an app come back with a button, the whole panel with `keel restore`.
 - **Monitoring**: host and container charts, alerts (disk full, memory or
   CPU high, app down, restart loop, out of memory, volume almost full,
-  database down, backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
+  database or Redis down, backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
 - **Assistant**: finds known causes (crashes, out of memory, wrong port,
   failed deploys, full disks, missing DNS) without any AI, and proposes plans
   that run only after you approve them. Optionally ask questions to an AI

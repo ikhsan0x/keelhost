@@ -1,14 +1,14 @@
-//! Security regression tests for app databases (ADR-0019): only the
-//! official image, no port, only the database's own volume, and a dump
-//! that is either whole or refused.
+//! Security regression tests for app databases and Redis (ADR-0019,
+//! ADR-0027): only the official images, no port, only the database's own
+//! volume, and a dump that is either whole or refused.
 
 // Test-only crate: panicking on unexpected values is the point.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use keelhost_tests::{FAKE_BUILD_ID, Harness, VolumeEnv};
 use kh_protocol::{
-    AppName, AppRef, DbPassword, ErrorCode, ImageRef, ListDir, OkDetail, Operation, Outcome,
-    ReadDump, Request, RunDatabase, VolumePath,
+    AppName, AppRef, DatabaseEngine, DbPassword, ErrorCode, ImageRef, ListDir, OkDetail, Operation,
+    Outcome, ReadDump, Request, RunCache, RunDatabase, VolumePath,
 };
 use serde_json::{Value, json};
 
@@ -22,9 +22,27 @@ fn blog() -> AppName {
 fn database() -> RunDatabase {
     RunDatabase {
         app: blog(),
+        engine: DatabaseEngine::Postgres,
         image: ImageRef::parse(PINNED).unwrap(),
         password: DbPassword::parse(&"5ec2e7".repeat(6)).unwrap(),
         memory_mib: 256,
+    }
+}
+
+fn mariadb() -> RunDatabase {
+    RunDatabase {
+        engine: DatabaseEngine::Mariadb,
+        image: ImageRef::parse(&PINNED.replace("postgres", "mariadb")).unwrap(),
+        ..database()
+    }
+}
+
+fn cache() -> RunCache {
+    RunCache {
+        app: blog(),
+        image: ImageRef::parse(&PINNED.replace("postgres", "redis")).unwrap(),
+        password: database().password,
+        memory_mib: 64,
     }
 }
 
@@ -64,6 +82,8 @@ fn only_the_pinned_official_image_runs_as_a_database() {
         image("ghcr.io/library/postgres"),
         image("docker.io/evil/postgres"),
         image("postgres-x"),
+        // The engine and the image must agree.
+        image("mariadb"),
     ];
     bad.push(ImageRef::parse(&format!("keelhost.invalid/blog@{FAKE_BUILD_ID}")).unwrap());
     for image in bad {
@@ -104,7 +124,7 @@ fn only_the_pinned_official_image_runs_as_a_database() {
 fn a_request_cannot_say_more_than_the_type_allows() {
     let body = |extra: &str, password: &str| {
         format!(
-            r#"{{"version":16,"id":1,"op":{{"name":"database.run","args":{{"app":"blog","image":"{PINNED}","password":"{password}","memory_mib":256{extra}}}}}}}"#
+            r#"{{"version":17,"id":1,"op":{{"name":"database.run","args":{{"app":"blog","engine":"postgres","image":"{PINNED}","password":"{password}","memory_mib":256{extra}}}}}}}"#
         )
     };
     let ok = |json: String| kh_protocol::decode_request(json.as_bytes()).is_ok();
@@ -115,6 +135,7 @@ fn a_request_cannot_say_more_than_the_type_allows() {
         r#","command":["sh"]"#,
         r#","env":[]"#,
         r#","volume":"/etc""#,
+        r#","options":["--skip-grant-tables"]"#,
     ] {
         assert!(!ok(body(extra, &password)), "{extra}");
     }
@@ -268,4 +289,120 @@ fn a_dump_is_whole_or_refused_and_goes_with_the_database() {
     assert_eq!(removed, OkDetail::AppRemoved { existed: true });
     assert!(running(h).is_empty());
     assert_eq!(read(0).unwrap_err().0, ErrorCode::NotFound);
+}
+
+#[test]
+fn mariadb_gets_the_same_walls_and_its_own_dump_program() {
+    let env = setup();
+    let h = &env.h;
+    let wrong = RunDatabase {
+        engine: DatabaseEngine::Mariadb,
+        ..database()
+    };
+    let (code, _) = call(h, Operation::DatabaseRun(wrong)).unwrap_err();
+    assert_eq!(code, ErrorCode::InvariantViolation);
+    env.mounted("blog.db", 2);
+    call(h, Operation::DatabaseRun(mariadb())).unwrap();
+    assert_eq!(running(h), ["kh-db-blog"], "in place of any other engine");
+    let create: Value = {
+        let st = h.docker.state.lock().unwrap();
+        st.containers["kh-db-blog"].0.clone()
+    };
+    let hc = &create["HostConfig"];
+    assert_eq!(create["User"], "999:999");
+    assert_eq!(hc["PortBindings"], json!({}));
+    assert_eq!(hc["CapDrop"], json!(["ALL"]));
+    assert_eq!(hc["ReadonlyRootfs"], json!(true));
+
+    h.docker.state.lock().unwrap().exec = (b"-- SQL".to_vec(), Some(0));
+    assert_eq!(dump(h), Ok(OkDetail::DatabaseDumped { size: 6 }));
+    let mut requests = h.docker.requests().into_iter();
+    let exec = requests.rfind(|r| r.path.ends_with("/exec"));
+    let exec = exec.unwrap().body;
+    assert!(exec.contains("mariadb-dump") && !exec.contains("pg_dump"));
+    let password = mariadb().password;
+    assert!(!exec.contains(password.expose()));
+
+    // Neither does the password come back in what it logs.
+    let mut st = h.docker.state.lock().unwrap();
+    let line = format!("t password {}\n", password.expose());
+    st.logs.insert("kh-db-blog".into(), vec![(2, line)]);
+    st.health = Some("starting");
+    drop(st);
+    let op = Operation::DatabaseStatus(AppRef { app: blog() });
+    let Ok(OkDetail::DatabaseStatus { lines, .. }) = call(h, op) else {
+        panic!("expected a status");
+    };
+    assert!(!lines[0].text.contains(password.expose()), "{lines:?}");
+}
+
+#[test]
+fn a_redis_is_the_official_one_without_port_volume_or_visible_password() {
+    let env = setup();
+    let h = &env.h;
+    let digest = PINNED.split_once('@').unwrap().1;
+    for image in [
+        "redis:8-alpine".to_owned(),
+        format!("evil/redis@{digest}"),
+        format!("ghcr.io/library/redis@{digest}"),
+        PINNED.to_owned(),
+    ] {
+        let req = RunCache {
+            image: ImageRef::parse(&image).unwrap(),
+            ..cache()
+        };
+        let (code, _) = call(h, Operation::CacheRun(req)).unwrap_err();
+        assert_eq!(code, ErrorCode::InvariantViolation, "{image}");
+    }
+    for memory_mib in [0, 31, 1 << 20] {
+        let req = RunCache {
+            memory_mib,
+            ..cache()
+        };
+        let (code, _) = call(h, Operation::CacheRun(req)).unwrap_err();
+        assert_eq!(code, ErrorCode::InvariantViolation, "{memory_mib}");
+    }
+    assert!(h.docker.requests().is_empty());
+
+    call(h, Operation::CacheRun(cache())).unwrap();
+    assert_eq!(running(h), ["kh-cache-blog"]);
+    let create: Value = {
+        let st = h.docker.state.lock().unwrap();
+        st.containers["kh-cache-blog"].0.clone()
+    };
+    let hc = &create["HostConfig"];
+    assert_eq!(hc["PortBindings"], json!({}));
+    assert_eq!(hc["Mounts"], json!([]));
+    assert_eq!(hc["NetworkMode"], "kh-net-blog");
+    assert!(
+        !create["Cmd"]
+            .to_string()
+            .contains(cache().password.expose())
+    );
+    let Ok(OkDetail::ContainerStats { containers, .. }) = call(h, Operation::DockerStats) else {
+        panic!("expected stats");
+    };
+    assert!(containers.is_empty(), "it is no app deployment");
+    let app = || AppRef { app: blog() };
+    let status = call(h, Operation::CacheStatus(app())).unwrap();
+    assert!(matches!(
+        status,
+        OkDetail::DatabaseStatus { ready: true, .. }
+    ));
+    let removed = call(h, Operation::CacheRemove(app())).unwrap();
+    assert_eq!(removed, OkDetail::AppRemoved { existed: true });
+    assert!(running(h).is_empty());
+
+    // A container of that name that Keelhost did not make is left alone.
+    h.docker.add_foreign_container("kh-cache-blog");
+    for op in [
+        Operation::CacheRun(cache()),
+        Operation::CacheStatus(app()),
+        Operation::CacheRemove(app()),
+    ] {
+        let name = op.name();
+        let (code, _) = call(h, op).unwrap_err();
+        assert_eq!(code, ErrorCode::Conflict, "{name}");
+    }
+    assert_eq!(running(h), ["kh-cache-blog"]);
 }

@@ -34,12 +34,14 @@ impl Helper for StatsHelper {
                     message: "volumes are not set up".into(),
                 }),
             },
-            Operation::DatabaseStatus(_) => Ok(OkDetail::DatabaseStatus {
-                state: ContainerState::Exited,
-                ready: *self.2.lock().unwrap(),
-                oom_killed: false,
-                lines: vec![],
-            }),
+            Operation::DatabaseStatus(_) | Operation::CacheStatus(_) => {
+                Ok(OkDetail::DatabaseStatus {
+                    state: ContainerState::Exited,
+                    ready: *self.2.lock().unwrap(),
+                    oom_killed: false,
+                    lines: vec![],
+                })
+            }
             other => panic!("the monitor only reads, not {other:?}"),
         }
     }
@@ -308,7 +310,9 @@ async fn a_stopped_app_raises_no_alert_and_resolves_the_open_one() {
 #[tokio::test]
 async fn a_database_that_is_down_alerts_until_it_is_back_or_gone() {
     let mut s = setup(false);
-    s.store.put_database("blog", 1024, 256, 1).unwrap();
+    s.store
+        .put_database("blog", "postgres", 1024, 256, 1)
+        .unwrap();
     let count = |s: &Setup| s.notes.0.lock().unwrap().len();
     *s.helper.2.lock().unwrap() = false;
     for _ in 0..5 {
@@ -331,4 +335,22 @@ async fn a_database_that_is_down_alerts_until_it_is_back_or_gone() {
     s.store.delete_database("blog").unwrap();
     s.monitor.databases_tick().await.unwrap();
     assert_eq!(s.notes.0.lock().unwrap()[1], (key, false));
+}
+
+#[tokio::test]
+async fn a_redis_that_is_down_has_an_alert_of_its_own() {
+    let mut s = setup(false);
+    s.store.put_cache("blog", 64, 1).unwrap();
+    s.store.set_cache_started("blog", 1).unwrap();
+    *s.helper.2.lock().unwrap() = false;
+    for _ in 0..5 {
+        s.monitor.databases_tick().await.unwrap();
+    }
+    s.store.delete_cache("blog").unwrap();
+    s.monitor.databases_tick().await.unwrap();
+    let key = "cache_down:blog".to_owned();
+    assert_eq!(
+        *s.notes.0.lock().unwrap(),
+        [(key.clone(), true), (key, false)]
+    );
 }

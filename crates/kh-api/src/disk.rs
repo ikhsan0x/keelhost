@@ -10,7 +10,7 @@ use kh_protocol::EnsureVolume;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::apps::{AppView, latest_volumes, load, slug, view};
+use crate::apps::{AppView, latest_volumes, load, slug, template_of, view};
 use crate::error::ErrorBody;
 use crate::jobs::{JobView, enqueue};
 use crate::session::Authed;
@@ -133,7 +133,7 @@ pub(crate) async fn grow_database(
             description = "Saved; from the next deploy on the app runs without it. The data is kept"),
         (status = 403, body = ErrorBody, description = "Step-up required"),
         (status = 404, body = ErrorBody),
-        (status = 409, body = ErrorBody, description = "The app has no volume")))]
+        (status = 409, body = ErrorBody, description = "The app has no volume, or comes from a template that needs it")))]
 pub(crate) async fn detach_volume(
     State(state): State<AppState>,
     auth: Authed,
@@ -141,6 +141,12 @@ pub(crate) async fn detach_volume(
 ) -> ApiResult<Json<AppView>> {
     auth.require(RiskLevel::Medium, state.now())?;
     let app = load(&state, &raw)?;
+    if let Some(template) = template_of(&app)? {
+        return Err(ApiError::Conflict(format!(
+            "{} keeps its files in this volume",
+            template.title()
+        )));
+    }
     if !state.store.detach_volume(&app.slug, state.now())? {
         return Err(ApiError::Conflict("the app has no volume".into()));
     }

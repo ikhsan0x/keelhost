@@ -8,12 +8,15 @@ import {
 	type App, type Context, type Handler
 } from '#lib/demo/state.ts';
 
-/** Off for a new app; an image has nothing to follow. */
+/** The repository of a Git source, which the other kinds do not have. */
+const repository = (source: Schemas['SourceBody']) => ('url' in source ? source.url : null);
+
+/** Off for a new app; only a repository can be followed. */
 const autoDeploy = (source: Schemas['SourceBody']): App['auto_deploy'] =>
-	source.kind === 'oci_image' ? null : { enabled: false, checked_at: null, error: null };
+	repository(source) ? { enabled: false, checked_at: null, error: null } : null;
 
 /** The host of a Git source, as the panel shows it next to a token. */
-const gitHost = (source: Schemas['SourceBody']) => (source.kind === 'oci_image' ? null : URL.parse(source.url)?.host);
+const gitHost = (source: Schemas['SourceBody']) => URL.parse(repository(source) ?? '')?.host;
 
 /** What the demo keeps of a token: that there is one, never the token. */
 function gitAccess(source: Schemas['SourceBody']): App['git_access'] {
@@ -21,12 +24,17 @@ function gitAccess(source: Schemas['SourceBody']): App['git_access'] {
 	return host ? { host, saved_at: now() } : null;
 }
 
-function createApp({ body }: Context): Response {
-	const b = body as Schemas['CreateApp'];
-	if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(b.slug)) {
+function refuseName(slug: string): Response | null {
+	if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(slug)) {
 		return fail(400, 'bad_request', 'name must be lowercase letters, digits and dashes');
 	}
-	if (findApp(b.slug)) return fail(409, 'conflict', `an app named ${b.slug} already exists`);
+	return findApp(slug) ? fail(409, 'conflict', `an app named ${slug} already exists`) : null;
+}
+
+function createApp({ body }: Context): Response {
+	const b = body as Schemas['CreateApp'];
+	const refused = refuseName(b.slug);
+	if (refused) return refused;
 	const app: App = {
 		slug: b.slug,
 		source: b.source,
@@ -43,6 +51,34 @@ function createApp({ body }: Context): Response {
 	state.apps.push(app);
 	record('app.create', b.slug);
 	if (app.git_access) record('app.git_access.set', b.slug, app.git_access.host);
+	return ok(view(app), 201);
+}
+
+function createWordpress({ body }: Context): Response {
+	const b = body as Schemas['CreateWordpress'];
+	const refused = refuseName(b.slug);
+	if (refused) return refused;
+	const app: App = {
+		slug: b.slug,
+		source: { kind: 'template', template: 'wordpress' },
+		internal_port: 8080,
+		domains: b.domains,
+		limits: b.limits ?? { cpu_millis: 1000, memory_mib: 512, pids: 256 },
+		volume: { path: '/var/www/html', size_mib: b.volume_mib },
+		stopped: false,
+		auto_deploy: null,
+		database: {
+			engine: 'mariadb', size_mib: b.database_mib, memory_mib: b.database_memory_mib,
+			started_at: null, down: null, dump: null, dump_error: null, used_bytes: null
+		},
+		git_access: null,
+		env: [],
+		deployments: []
+	};
+	state.apps.push(app);
+	record('app.create', b.slug, 'WordPress');
+	enqueue('apply_database', b.slug);
+	deploy(app);
 	return ok(view(app), 201);
 }
 
@@ -66,7 +102,7 @@ function deploy(app: App): Response {
 		id,
 		state: 'building',
 		created_at: job.created_at,
-		source_commit: app.source.kind === 'oci_image' ? null : hex(id, 40),
+		source_commit: repository(app.source) ? hex(id, 40) : null,
 		can_roll_back: false
 	});
 	return ok(job, 202);
@@ -112,7 +148,7 @@ function update(app: App, { body }: Context): Response {
 	app.source = b.source;
 	app.internal_port = b.source.kind === 'static_site' ? 8080 : (b.internal_port ?? app.internal_port);
 	app.limits = b.limits;
-	app.auto_deploy = b.source.kind === 'oci_image' ? null : (app.auto_deploy ?? autoDeploy(b.source));
+	app.auto_deploy = repository(b.source) ? (app.auto_deploy ?? autoDeploy(b.source)) : null;
 	// A token is for one host and does not follow the app to another.
 	if (app.git_access?.host !== gitHost(b.source)) app.git_access = null;
 	record('app.update', app.slug);
@@ -154,6 +190,7 @@ function putVolume(app: App, { body }: Context): Response {
 export const appRoutes: Record<string, Handler> = {
 	'GET /api/apps': () => ok(state.apps.map(view)),
 	'POST /api/apps': createApp,
+	'POST /api/templates/wordpress': stepUp(createWordpress),
 	'GET /api/apps/{slug}': withApp((app) => ok(detail(app))),
 	'PUT /api/apps/{slug}': stepUp(withApp(update)),
 	'PUT /api/apps/{slug}/domains': stepUp(withApp(putDomains)),

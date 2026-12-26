@@ -193,7 +193,7 @@ fn a_deleted_app_leaves_only_what_others_want() {
 fn a_failed_build_is_worth_a_cleanup_once() {
     let (store, _) = setup(&["blog"]);
     let id = store.create_deployment("blog", 1).unwrap();
-    store.start_build(id, "0123").unwrap();
+    store.start_build(id, Some("0123")).unwrap();
     store.fail_deployment(id, "npm ERR!", 2).unwrap();
     // Failed before there was anything to build.
     let early = store.create_deployment("blog", 1).unwrap();

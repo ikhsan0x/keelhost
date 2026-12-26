@@ -292,17 +292,24 @@ fn volumes_dependencies_and_what_no_runbook_knows() {
         alert("volume_full", "blog", 60),
         alert("volume_full", "blog/database", 60),
         alert("database_down", "blog", 60),
+        alert("cache_down", "blog", 60),
         alert("task_failed", "docs", 60),
         alert("something_new", "docs", 60),
     ];
     let r = examine(&s);
     assert_eq!(
         names(&r),
-        ["volume_full", "database_down", "volume_full", "task_failed"]
+        [
+            "volume_full",
+            "database_down",
+            "cache_down",
+            "volume_full",
+            "task_failed"
+        ]
     );
     assert_eq!(r.unexplained, ["something_new on docs"]);
     s.focus = Some(slug("blog"));
     let r = examine(&s);
-    assert_eq!(r.findings.len(), 3);
+    assert_eq!(r.findings.len(), 4);
     assert!(r.unexplained.is_empty());
 }

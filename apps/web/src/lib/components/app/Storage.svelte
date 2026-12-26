@@ -9,6 +9,8 @@
 	let { app, onchange }: { app: Schemas['AppDetail']; onchange: () => Promise<void> } = $props();
 	const volume = $derived(app.volume);
 	const path = $derived({ params: { path: { slug: app.slug } } });
+	/** A template decides where its volume goes, and needs it. */
+	const fixed = $derived(app.source.kind === 'template');
 	let volumePath = $state('/data');
 	let volumeMib = $state(1024);
 	let busy = $state(false);
@@ -76,6 +78,7 @@
 				across deploys.
 			</p>
 		{/if}
+		{#if !fixed}
 		<form class="card" onsubmit={save}>
 			<label>Path inside the container <input bind:value={volumePath} required /></label>
 			{#if !volume}
@@ -89,16 +92,19 @@
 			</p>
 			<button type="submit" disabled={busy}>{volume ? 'Change path' : 'Add volume'}</button>
 		</form>
+		{/if}
 	</section>
 	{#if volume}
 		<section class="card">
 			<h2>Size</h2>
 			<GrowVolume {app} sizeMib={volume.size_mib} {onchange} />
 		</section>
+		{#if !fixed}
 		<section class="card">
 			<h2>Remove</h2>
 			<p class="muted my-3">The app runs without the volume after the next deploy. Its data is kept.</p>
 			<button class="danger" disabled={busy} onclick={detach}>Remove from app</button>
 		</section>
+		{/if}
 	{/if}
 </div>

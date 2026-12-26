@@ -22,6 +22,7 @@ pub mod plans;
 mod probe;
 pub mod source;
 pub mod tasks;
+pub mod template;
 pub mod volumes;
 mod workflow;
 
@@ -37,6 +38,7 @@ pub use monitor::{Monitor, MonitorConfig, Notifier, WEBHOOK_NAME, WEBHOOK_SCOPE,
 pub use plans::PlanRunner;
 pub use probe::{HttpProbe, Probe, check_once};
 pub use tasks::{TaskError, TaskStarter, Tasks};
+pub use template::WORDPRESS_SETUP;
 pub use workflow::{Deployer, DeployerConfig, env_scope, settings};
 
 use kh_core::AppSlug;

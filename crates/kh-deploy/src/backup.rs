@@ -70,7 +70,7 @@ pub const VOLUME_TAG: &str = "keelhost-volume";
 pub const MANIFEST_FILE: &str = "manifest.json";
 pub const STATE_FILE: &str = "state.db";
 pub const KEY_FILE: &str = "master-key";
-/// Directory with one `<app>.dump` per database.
+/// Directory with one dump per database, named after its app.
 pub const DATABASES_DIR: &str = "databases";
 /// Alert key for failed backups.
 pub const ALERT_KEY: &str = "backup";

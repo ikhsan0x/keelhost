@@ -37,7 +37,8 @@
 		backup_failed: 'Backup failed',
 		volume_full: 'Volume almost full',
 		task_failed: 'Scheduled task failed',
-		database_down: 'Database not answering'
+		database_down: 'Database not answering',
+		cache_down: 'Redis not answering'
 	};
 </script>
 

@@ -19,8 +19,11 @@ fn store() -> (Arc<Store>, MasterKey) {
             volume: None,
         };
         store.create_app(&app, 1).unwrap();
-        store.put_database(slug, 1024, 256, 1).unwrap();
+        store.put_database(slug, "postgres", 1024, 256, 1).unwrap();
     }
+    // What MariaDB dumps is SQL, and is named so.
+    store.delete_database("shop").unwrap();
+    store.put_database("shop", "mariadb", 1024, 256, 1).unwrap();
     (store, MasterKey::generate().unwrap())
 }
 
@@ -113,7 +116,7 @@ async fn a_backup_gets_every_dump_it_can() {
     assert!(problems[0].starts_with("shop: "), "{problems:?}");
     let copy = std::fs::read(dir.path().join("blog.dump")).unwrap();
     assert_eq!(copy, b"PGDMP-1234");
-    assert!(!dir.path().join("shop.dump").exists());
+    assert!(!dir.path().join("shop.sql").exists());
     let row = store.database("blog").unwrap().unwrap();
     assert_eq!((row.dumped_at, row.dump_bytes), (Some(7), Some(10)));
     let row = store.database("shop").unwrap().unwrap();

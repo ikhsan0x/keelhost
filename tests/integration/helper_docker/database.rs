@@ -1,16 +1,73 @@
-//! An app's PostgreSQL server against a real daemon, from the official
-//! image. `psql` runs in containers of that image on the app's network, as
-//! the app would connect.
+//! An app's database server and Redis against a real daemon, from the
+//! official images. Clients run in containers of the same image on the app's
+//! network, as the app would connect.
 
 use kh_protocol::{
-    DbPassword, EnsureVolume, ImageDigest, ReadDump, RunDatabase, RunTask, TaskCommand, VolumeKind,
+    DatabaseEngine, DbPassword, EnsureVolume, ReadDump, RunCache, RunDatabase, RunTask,
+    TaskCommand, VolumeKind,
 };
 
 use super::*;
 
-struct Database<'a> {
-    h: &'a Harness,
-    run: RunDatabase,
+pub(super) struct Database<'a> {
+    pub(super) h: &'a Harness,
+    pub(super) run: RunDatabase,
+}
+
+/// Asks until the server answers.
+fn wait_ready(h: &Harness, status: Operation) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        match ok(h, status.clone()) {
+            OkDetail::DatabaseStatus { ready: true, .. } => return,
+            other => assert!(Instant::now() < deadline, "{other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Pulls a tag and returns it with its digest.
+pub(super) fn pulled(h: &Harness, tag: &str) -> ImageRef {
+    let image = ImageRef::parse(tag).unwrap();
+    let pull = PullImage {
+        image: image.clone(),
+    };
+    let OkDetail::ImagePulled { digest } = ok(h, Operation::DockerPullImage(pull)) else {
+        panic!("expected ImagePulled");
+    };
+    image.pinned_to(&digest)
+}
+
+/// Runs one command in a container of `image`, as a task of the app.
+/// Returns its exit code and what it printed.
+pub(super) fn task(
+    h: &Harness,
+    app: &AppName,
+    image: &ImageRef,
+    command: &[&str],
+) -> (i32, String) {
+    let task = RunTask {
+        app: app.clone(),
+        schedule: 1,
+        image: image.clone(),
+        command: TaskCommand::parse(command.iter().map(|c| (*c).to_owned()).collect()).unwrap(),
+        timeout_secs: 30,
+        limits: Limits {
+            memory_mib: 128,
+            cpu_millis: 1000,
+            pids: 64,
+        },
+        env: vec![],
+        volume: None,
+    };
+    let OkDetail::TaskFinished {
+        exit_code, lines, ..
+    } = ok(h, Operation::DockerRunTask(task))
+    else {
+        panic!("expected TaskFinished");
+    };
+    let text: Vec<_> = lines.into_iter().map(|l| l.text).collect();
+    (exit_code, text.join("\n"))
 }
 
 impl Database<'_> {
@@ -21,45 +78,30 @@ impl Database<'_> {
     }
 
     /// Starts it and waits until it answers.
-    fn start(&self) {
+    pub(super) fn start(&self) {
         ok(self.h, Operation::DatabaseRun(self.run.clone()));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let status = ok(self.h, Operation::DatabaseStatus(self.app()));
-            match status {
-                OkDetail::DatabaseStatus { ready: true, .. } => return,
-                _ => assert!(Instant::now() < deadline, "{status:?}"),
-            }
-            std::thread::sleep(Duration::from_millis(300));
-        }
+        wait_ready(self.h, Operation::DatabaseStatus(self.app()));
     }
 
     /// Runs one statement as a task of the app. Returns what it printed.
     fn sql(&self, password: &str, sql: &str) -> (i32, String) {
         let url = format!("postgres://app:{password}@db:5432/app");
-        let command = ["psql", &url, "-X", "-A", "-t", "-c", sql];
-        let task = RunTask {
-            app: self.run.app.clone(),
-            schedule: 1,
-            image: self.run.image.clone(),
-            command: TaskCommand::parse(command.map(str::to_owned).to_vec()).unwrap(),
-            timeout_secs: 30,
-            limits: Limits {
-                memory_mib: 128,
-                cpu_millis: 1000,
-                pids: 64,
-            },
-            env: vec![],
-            volume: None,
+        let password = format!("--password={password}");
+        let command = match self.run.engine {
+            DatabaseEngine::Postgres => vec!["psql", &url, "-X", "-A", "-t", "-c", sql],
+            DatabaseEngine::Mariadb => vec![
+                "mariadb",
+                "--host=db",
+                "--user=app",
+                &password,
+                "--batch",
+                "-N",
+                "-e",
+                sql,
+                "app",
+            ],
         };
-        let OkDetail::TaskFinished {
-            exit_code, lines, ..
-        } = ok(self.h, Operation::DockerRunTask(task))
-        else {
-            panic!("expected TaskFinished");
-        };
-        let text: Vec<_> = lines.into_iter().map(|l| l.text).collect();
-        (exit_code, text.join("\n"))
+        task(self.h, &self.run.app, &self.run.image, &command)
     }
 
     fn dump(&self) -> Vec<u8> {
@@ -84,7 +126,7 @@ impl Database<'_> {
     }
 }
 
-fn docker(args: &[&str], input: &[u8]) -> String {
+pub(super) fn docker(args: &[&str], input: &[u8]) -> String {
     let socket = std::env::var("KEELHOST_TEST_DOCKER").unwrap();
     let mut child = std::process::Command::new("docker")
         .args(["-H", &format!("unix://{socket}")])
@@ -115,20 +157,13 @@ fn database_keeps_its_data_and_is_dumped_against_real_docker() {
         size_mib: 256,
     };
     ok(h, Operation::VolumeEnsure(ensure));
-    let image = ImageRef::parse(RunDatabase::IMAGE).unwrap();
-    let pull = PullImage {
-        image: image.clone(),
-    };
-    let OkDetail::ImagePulled { digest } = ok(h, Operation::DockerPullImage(pull)) else {
-        panic!("expected ImagePulled");
-    };
-    let digest: ImageDigest = digest;
     let password = "0123456789abcdef".repeat(2);
     let mut db = Database {
         h,
         run: RunDatabase {
             app: app.clone(),
-            image: image.pinned_to(&digest),
+            engine: DatabaseEngine::Postgres,
+            image: pulled(h, DatabaseEngine::Postgres.image()),
             password: DbPassword::parse(&password).unwrap(),
             memory_mib: 128,
         },
@@ -175,13 +210,120 @@ fn database_keeps_its_data_and_is_dumped_against_real_docker() {
             ..
         }
     ));
+    clean_up(&env, &app, &[".db"]);
+}
+
+/// Unmounts the app's volumes, by the endings of their names, and removes
+/// its network.
+pub(super) fn clean_up(env: &VolumeHost, app: &AppName, volumes: &[&str]) {
     env.stop();
-    let mount = env
-        .volumes
-        .dir
-        .join("mnt")
-        .join(format!("{}.db", app.as_str()));
-    let umount = std::process::Command::new("umount").arg(mount).status();
-    assert!(umount.unwrap().success());
+    for ending in volumes {
+        let mount = env.volumes.dir.join("mnt");
+        let mount = mount.join(format!("{}{ending}", app.as_str()));
+        let umount = std::process::Command::new("umount").arg(mount).status();
+        assert!(umount.unwrap().success());
+    }
     docker(&["network", "rm", &format!("kh-net-{}", app.as_str())], b"");
+}
+
+#[test]
+#[ignore = "needs root, loop devices, mkfs.ext4 and a Docker daemon that can pull mariadb:12.3; \
+            set KEELHOST_TEST_DOCKER and KEELHOST_TEST_VOLUMES=1 and pass --ignored"]
+fn mariadb_keeps_its_data_and_is_dumped_against_real_docker() {
+    let env = VolumeHost::start();
+    let h = &env.h;
+    let app = AppName::parse(&format!("m{}", std::process::id())).unwrap();
+    let app_ref = || AppRef { app: app.clone() };
+    ok(h, Operation::DockerEnsureNetwork(app_ref()));
+    let ensure = EnsureVolume {
+        app: app.clone(),
+        kind: VolumeKind::Database,
+        size_mib: 512,
+    };
+    ok(h, Operation::VolumeEnsure(ensure));
+    let password = "0123456789abcdef".repeat(2);
+    let mut db = Database {
+        h,
+        run: RunDatabase {
+            app: app.clone(),
+            engine: DatabaseEngine::Mariadb,
+            image: pulled(h, DatabaseEngine::Mariadb.image()),
+            password: DbPassword::parse(&password).unwrap(),
+            memory_mib: 128,
+        },
+    };
+    db.start();
+    let made = db.sql(
+        &password,
+        "create table t as select seq g, md5(seq) from seq_1_to_50000; select count(*) from t",
+    );
+    assert_eq!(made, (0, "50000".into()));
+    let (code, text) = db.sql("wrong", "select 1");
+    assert_ne!(code, 0);
+    assert!(text.contains("Access denied"), "{text}");
+
+    // More memory means a new container; the data stays.
+    db.run.memory_mib = 256;
+    db.start();
+    let shown = db.sql(
+        &password,
+        "select count(*), @@innodb_buffer_pool_size div 1048576 from t",
+    );
+    assert_eq!(shown, (0, "50000\t64".into()));
+
+    // The way back from a dump, as the runbook describes it.
+    let dump = db.dump();
+    assert!(String::from_utf8_lossy(&dump).contains("CREATE TABLE `t`"));
+    db.sql(&password, "drop table t; create table later(x int)");
+    let name = format!("kh-db-{}", app.as_str());
+    let load = "MYSQL_PWD=\"$MARIADB_PASSWORD\" exec mariadb --user=app app";
+    docker(&["exec", "-i", &name, "sh", "-c", load], &dump);
+    let count = db.sql(&password, "select count(*) from t");
+    assert_eq!(count, (0, "50000".into()));
+
+    let removed = ok(h, Operation::DatabaseRemove(app_ref()));
+    assert_eq!(removed, OkDetail::AppRemoved { existed: true });
+    clean_up(&env, &app, &[".db"]);
+}
+
+#[test]
+#[ignore = "needs a Docker daemon that can pull redis:8-alpine and what `VolumeHost` needs; \
+            set KEELHOST_TEST_DOCKER and KEELHOST_TEST_VOLUMES=1 and pass --ignored"]
+fn a_redis_answers_its_app_only_with_the_password_against_real_docker() {
+    let env = VolumeHost::start();
+    let h = &env.h;
+    let app = AppName::parse(&format!("r{}", std::process::id())).unwrap();
+    let app_ref = || AppRef { app: app.clone() };
+    ok(h, Operation::DockerEnsureNetwork(app_ref()));
+    let password = "0123456789abcdef".repeat(2);
+    let run = RunCache {
+        app: app.clone(),
+        image: pulled(h, RunCache::IMAGE),
+        password: DbPassword::parse(&password).unwrap(),
+        memory_mib: 64,
+    };
+    ok(h, Operation::CacheRun(run.clone()));
+    wait_ready(h, Operation::CacheStatus(app_ref()));
+    let url = format!("redis://:{password}@redis:6379/0");
+    let with = ["redis-cli", "--no-auth-warning", "-u", &url];
+    let ask = |command: &[&str]| task(h, &app, &run.image, &[&with, command].concat());
+    assert_eq!(ask(&["set", "k", "v"]), (0, "OK".into()));
+    assert_eq!(ask(&["get", "k"]), (0, "v".into()));
+    let (_, limit) = ask(&["config", "get", "maxmemory"]);
+    assert!(limit.ends_with(&(48 * 1024 * 1024).to_string()), "{limit}");
+    let (_, text) = task(
+        h,
+        &app,
+        &run.image,
+        &["redis-cli", "-h", "redis", "get", "k"],
+    );
+    assert!(text.contains("NOAUTH"), "{text}");
+    // Nobody on the server sees the password in the list of processes.
+    let name = format!("kh-cache-{}", app.as_str());
+    let processes = docker(&["top", &name], b"");
+    assert!(!processes.contains(&password), "{processes}");
+
+    let removed = ok(h, Operation::CacheRemove(app_ref()));
+    assert_eq!(removed, OkDetail::AppRemoved { existed: true });
+    clean_up(&env, &app, &[]);
 }

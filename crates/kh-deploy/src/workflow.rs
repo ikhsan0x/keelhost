@@ -1,12 +1,12 @@
 //! The job runner: deploy, remove and re-route apps.
 
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use kh_core::source::GitUrl;
-use kh_core::{AppSlug, JobKind, Source};
+use kh_core::{AppSlug, JobKind, Source, Template};
 use kh_jobs::{Clock, Failure, Runner};
 use kh_protocol::{
     AppDeployment, AppName, AppRef, ApplyRoute, BuildImage, BuildLimits, ContextPath, EnsureVolume,
@@ -21,8 +21,8 @@ use kh_store::{Store, StoreError};
 use crate::backup::Backups;
 use crate::images::image_of;
 use crate::source::access::{self, AccessError};
-use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher};
-use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
+use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher, Packed};
+use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames, template};
 
 mod database;
 mod disk;
@@ -127,7 +127,8 @@ fn access_fail(e: AccessError) -> Failure {
     }
 }
 
-/// An app's environment with the address of its database, opened for one helper request.
+/// An app's environment with the addresses of its database and Redis,
+/// opened for one helper request.
 pub(crate) fn app_env(store: &Store, key: &MasterKey, slug: &str) -> Result<Vec<EnvVar>, Failure> {
     let scope = env_scope(slug);
     let sealed = store.secrets(&scope).map_err(store_fail)?;
@@ -157,6 +158,13 @@ enum Plan {
         branch: String,
         kind: ContextKind,
     },
+    Template(Template),
+}
+
+/// A build context where the helper looks for it.
+struct Context {
+    dockerfile: String,
+    packed: Packed,
 }
 
 /// The pieces of a stored app that a deploy needs, validated once.
@@ -201,6 +209,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
                 branch,
                 kind: ContextKind::StaticSite,
             },
+            Source::Template { template } => Plan::Template(template),
         };
         let name = app_name(slug).map_err(|e| Failure::permanent(e.to_string()))?;
         Ok(Target { row, name, plan })
@@ -227,6 +236,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
     async fn deploy(&self, slug: &AppSlug) -> Result<(), Failure> {
         let t = self.target(slug)?;
         let hosts = hostnames(&t.row.domains).map_err(|e| Failure::permanent(e.to_string()))?;
+        self.check_template(&t)?;
         self.ensure_dns(&t.row.domains).await?;
         let id = self
             .store
@@ -242,6 +252,31 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         self.settle(&t, id, started).await
     }
 
+    /// A template cannot run without its database. The job that makes it
+    /// may still be waiting for another try, so this is tried again too.
+    fn check_template(&self, t: &Target) -> Result<(), Failure> {
+        let Plan::Template(template) = &t.plan else {
+            return Ok(());
+        };
+        let database = self.store.database(&t.row.slug).map_err(store_fail)?;
+        if database.is_some_and(|d| d.started_at.is_some()) {
+            return Ok(());
+        }
+        Err(Failure::transient(format!(
+            "{} needs the app's database, which is not running; see the Database tab",
+            template.title()
+        )))
+    }
+
+    /// How long the new container may take to answer. A template's first
+    /// start also copies the app into its volume and sets it up.
+    fn health_deadline(&self, t: &Target) -> Duration {
+        match t.plan {
+            Plan::Template(_) => self.config.health_deadline * 3,
+            _ => self.config.health_deadline,
+        }
+    }
+
     /// Makes a started deployment the live one, or cleans up after one
     /// that did not start. The old version keeps serving until here.
     async fn settle(
@@ -252,6 +287,9 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
     ) -> Result<(), Failure> {
         match started {
             Ok(()) => {
+                if let Plan::Template(template) = t.plan {
+                    template::forget_setup(&self.store, template, &t.row.slug);
+                }
                 self.retire_previous(t, id).await?;
                 self.clean_up(&[]).await;
                 Ok(())
@@ -309,7 +347,20 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
                     other => Err(unexpected("pull", &other)),
                 }
             }
-            Plan::Build { url, branch, kind } => self.build(t, id, url, branch, kind.clone()).await,
+            Plan::Build { url, branch, kind } => {
+                let dest = self.context_path(t, id);
+                let context = self.fetch(t, id, url, branch, kind.clone(), &dest).await?;
+                self.build(t, id, context, &dest).await
+            }
+            Plan::Template(template) => {
+                let dest = self.context_path(t, id);
+                let packed = template::package(*template, &dest)
+                    .map_err(|e| Failure::transient(format!("build context: {e}")))?;
+                self.store.start_build(id, None).map_err(store_fail)?;
+                let dockerfile = template::DOCKERFILE.to_owned();
+                self.build(t, id, Context { dockerfile, packed }, &dest)
+                    .await
+            }
         }
     }
 
@@ -356,7 +407,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             .await
             .map_err(helper_fail)?;
         self.probe
-            .wait_healthy(port, self.config.health_deadline)
+            .wait_healthy(port, self.health_deadline(t))
             .await
             .map_err(|e| Failure::permanent(format!("the app did not answer on its port: {e}")))?;
         let route = ApplyRoute {
@@ -372,22 +423,21 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         Ok(())
     }
 
-    /// Clones and packs the source, has the helper build it and returns
-    /// the built image. The context file is removed whatever happens.
-    async fn build(
+    fn context_path(&self, t: &Target, id: i64) -> PathBuf {
+        let app = self.config.build_dir.join(t.name.as_str());
+        app.join(format!("{id}.tar"))
+    }
+
+    /// Clones the source and packs it into `dest`.
+    async fn fetch(
         &self,
         t: &Target,
         id: i64,
         url: &GitUrl,
         branch: &str,
         kind: ContextKind,
-    ) -> Result<ImageRef, Failure> {
-        let build = u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?;
-        let dest = self
-            .config
-            .build_dir
-            .join(t.name.as_str())
-            .join(format!("{build}.tar"));
+        dest: &Path,
+    ) -> Result<Context, Failure> {
         let access = access::load(&self.store, &self.key, &t.row.slug, url).map_err(access_fail)?;
         let fetched = self
             .fetcher
@@ -396,7 +446,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
                 branch: branch.to_owned(),
                 access,
                 kind,
-                dest: dest.clone(),
+                dest: dest.to_owned(),
             })
             .await
             .map_err(fetch_fail)?;
@@ -408,9 +458,25 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             "source packed"
         );
         self.store
-            .start_build(id, &fetched.commit)
+            .start_build(id, Some(&fetched.commit))
             .map_err(store_fail)?;
-        let dockerfile = ContextPath::parse(&fetched.dockerfile).map_err(Failure::permanent);
+        Ok(Context {
+            dockerfile: fetched.dockerfile,
+            packed: fetched.packed,
+        })
+    }
+
+    /// Has the helper build the context at `dest` and returns the image.
+    /// The file is removed whatever happens.
+    async fn build(
+        &self,
+        t: &Target,
+        id: i64,
+        context: Context,
+        dest: &Path,
+    ) -> Result<ImageRef, Failure> {
+        let build = u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?;
+        let dockerfile = ContextPath::parse(&context.dockerfile).map_err(Failure::permanent);
         let result = match dockerfile {
             Ok(dockerfile) => {
                 let op = Operation::DockerBuildImage(BuildImage {
@@ -423,14 +489,14 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             }
             Err(f) => Err(f),
         };
-        if let Err(e) = std::fs::remove_file(&dest) {
+        if let Err(e) = std::fs::remove_file(dest) {
             tracing::warn!(path = %dest.display(), error = %e, "could not remove build context");
         }
         let mut log = Vec::new();
-        if fetched.packed.skipped_links > 0 {
+        if context.packed.skipped_links > 0 {
             log.push(format!(
                 "note: {} symbolic links in the repository were left out of the build",
-                fetched.packed.skipped_links
+                context.packed.skipped_links
             ));
         }
         match result? {
@@ -515,6 +581,14 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         {
             self.remove_database(slug).await?;
         }
+        if self
+            .store
+            .cache(slug.as_str())
+            .map_err(store_fail)?
+            .is_some()
+        {
+            self.remove_cache(slug).await?;
+        }
         self.store.delete_app(slug.as_str()).map_err(store_fail)?;
         let images: Vec<_> = deployments
             .iter()
@@ -583,6 +657,8 @@ impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
             JobKind::ApplyDatabase { app } => self.apply_database(app).await,
             JobKind::DumpDatabase { app } => self.dump_database(app).await,
             JobKind::RemoveDatabase { app } => self.remove_database(app).await,
+            JobKind::ApplyCache { app } => self.apply_cache(app).await,
+            JobKind::RemoveCache { app } => self.remove_cache(app).await,
             JobKind::RestoreVolume {
                 app,
                 snapshot,
