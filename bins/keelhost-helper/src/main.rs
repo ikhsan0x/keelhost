@@ -87,21 +87,21 @@ fn parse_owner(raw: &str) -> anyhow::Result<VolumeOwner> {
 /// `keelhost-helper mount-volumes --volume-dir <path> [--mount <path>]`.
 fn mount_volumes(args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let mut dir = None;
-    let mut mount = PathBuf::from("/usr/bin/mount");
+    let mut tools = keelhost_helper::volume::Tools::default();
     let mut args = args.peekable();
     while let Some(flag) = args.next() {
         let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--volume-dir" => dir = Some(absolute(&value()?)?),
-            "--mount" => mount = absolute(&value()?)?,
+            "--mount" => tools.mount = absolute(&value()?)?,
             other => bail!("unknown argument {other:?}"),
         }
     }
     let config = VolumeConfig::new(dir.context("--volume-dir is required")?);
     let failed =
-        keelhost_helper::volume::mount_all(&config, &mount).map_err(|e| anyhow::anyhow!("{e}"))?;
+        keelhost_helper::volume::mount_all(&config, &tools).map_err(|e| anyhow::anyhow!("{e}"))?;
     if failed > 0 {
-        bail!("{failed} volume(s) could not be mounted");
+        bail!("{failed} volume(s) are not as they should be");
     }
     Ok(())
 }

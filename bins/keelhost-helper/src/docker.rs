@@ -124,6 +124,11 @@ impl DockerApi {
         self.timeout
     }
 
+    /// For what keeps Docker busy without a sign of life.
+    pub(crate) fn slow_timeout(&self) -> Duration {
+        self.pull_timeout
+    }
+
     pub(crate) fn raw(
         &self,
         method: &str,

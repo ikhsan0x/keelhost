@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use kh_protocol::{
-    AppName, ApplyRoute, BuildImage, EnsureVolume, EnvVar, ImageRef, Limits, ListDir, MountPath,
-    ReadDump, ReadLogs, RenamePath, RunApp, RunDatabase, RunTask, Upstream, VolumePath, WriteFile,
+    AppName, ApplyRoute, BuildImage, CleanImages, DestroyVolume, EnsureVolume, EnvVar, ImageRef,
+    Limits, ListDir, MountPath, ReadDump, ReadLogs, RenamePath, RunApp, RunDatabase, RunTask,
+    Upstream, VolumePath, WriteFile,
 };
 
 use crate::docker::normalize_repo;
@@ -157,6 +158,24 @@ pub fn check_ensure_volume(req: &EnsureVolume) -> Result<(), Violation> {
 pub fn check_mount_path(path: &MountPath) -> Result<(), Violation> {
     if path.is_reserved() {
         return violation(format!("a volume cannot be mounted at {}", path.as_str()));
+    }
+    Ok(())
+}
+
+/// That no container has the volume depends on Docker, so the server checks
+/// it right before the volume goes.
+pub fn check_destroy_volume(req: &DestroyVolume) -> Result<(), Violation> {
+    check_app(&req.app)
+}
+
+/// Which images may go at all is decided in `images`. A build of our own is
+/// never dropped by name: the panel says which ones to keep instead.
+pub fn check_clean_images(req: &CleanImages) -> Result<(), Violation> {
+    if req.keep.len() > CleanImages::MAX_KEEP || req.drop.len() > CleanImages::MAX_DROP {
+        return violation("too many images in one request");
+    }
+    if !req.drop.iter().all(|i| i.is_pinned() && !i.is_built()) {
+        return violation("only pulled images can be dropped, and only by digest");
     }
     Ok(())
 }

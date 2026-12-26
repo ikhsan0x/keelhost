@@ -59,6 +59,9 @@ pub struct DockerState {
     pub unpause_fails: u32,
     /// How long a build takes.
     pub build_delay: Option<std::time::Duration>,
+    /// What `/system/df` lists. Removing the last name of an image removes
+    /// it from here.
+    pub images: Vec<Value>,
 }
 
 /// Image id the fake gives every build.
@@ -199,6 +202,8 @@ impl FakeDocker {
                         json!({
                             "Names": [format!("/{name}")],
                             "Labels": create["Labels"].clone(),
+                            "ImageID": image_id(create),
+                            "Mounts": create["HostConfig"]["Mounts"].clone(),
                             "State": match running {
                                 true if st.paused.contains(name) => "paused",
                                 true => "running",
@@ -208,6 +213,16 @@ impl FakeDocker {
                     })
                     .collect();
                 (200, Value::Array(list).to_string())
+            }
+            ("GET", "/system/df") => {
+                let size = |i: &Value| i["Size"].as_u64().unwrap_or(0);
+                let total: u64 = st.images.iter().map(size).sum();
+                let answer = json!({ "LayersSize": total, "Images": st.images });
+                (200, answer.to_string())
+            }
+            ("DELETE", r) if r.starts_with("/images/") => {
+                assert_eq!(query, "force=false", "Docker's own checks stay on");
+                remove_image(&mut st, &r["/images/".len()..])
             }
             ("GET", r) if r == format!("/exec/{FAKE_EXEC_ID}/json") => {
                 let info = json!({"Running": false, "ExitCode": st.exec.1});
@@ -321,6 +336,39 @@ impl FakeDocker {
     }
 }
 
+/// Like the daemon: the resolved id of the image a container runs.
+fn image_id(create: &Value) -> String {
+    match create["Image"].as_str() {
+        Some(i) if i.starts_with("sha256:") => i.to_owned(),
+        _ => FAKE_DIGEST.to_owned(),
+    }
+}
+
+fn remove_image(st: &mut DockerState, reference: &str) -> (u16, String) {
+    let named = |i: &Value| {
+        let has = |key: &str| {
+            let list = i[key].as_array();
+            list.is_some_and(|l| l.iter().any(|n| n == reference))
+        };
+        i["Id"] == reference || has("RepoTags") || has("RepoDigests")
+    };
+    let Some(at) = st.images.iter().position(named) else {
+        return (404, msg("No such image"));
+    };
+    let id = st.images[at]["Id"].as_str().unwrap().to_owned();
+    if st.containers.values().any(|(c, _)| image_id(c) == id) {
+        return (409, msg("conflict: unable to remove repository reference"));
+    }
+    if let Some(tags) = st.images[at]["RepoTags"].as_array_mut() {
+        tags.retain(|t| t != reference);
+        if !tags.is_empty() {
+            return (200, json!([{ "Untagged": reference }]).to_string());
+        }
+    }
+    st.images.remove(at);
+    (200, json!([{ "Deleted": id }]).to_string())
+}
+
 fn inspect(
     entry: &(Value, bool),
     tamper: Option<(String, Value)>,
@@ -333,11 +381,7 @@ fn inspect(
     if let Some((k, v)) = tamper {
         host_config[k] = v;
     }
-    // Like the daemon: top-level `Image` is the resolved image id.
-    let id = match create["Image"].as_str() {
-        Some(i) if i.starts_with("sha256:") => i.to_owned(),
-        _ => FAKE_DIGEST.to_owned(),
-    };
+    let id = image_id(create);
     json!({
         "Image": id,
         "Config": { "Labels": create["Labels"].clone(), "Image": create["Image"].clone(), "Env": create["Env"].clone() },

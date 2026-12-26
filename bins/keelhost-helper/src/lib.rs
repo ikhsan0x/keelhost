@@ -12,7 +12,8 @@
 //! the files inside an app's volume (protocol v7, ADR-0017), and one-shot
 //! task containers for schedules (protocol v8, ADR-0018), and databases
 //! (protocol v9, ADR-0019), and whole volumes for backups (protocol v11,
-//! ADR-0023).
+//! ADR-0023), and growing and deleting volumes and cleaning up images
+//! (protocol v15, ADR-0030 and ADR-0031).
 
 pub mod archive;
 pub mod caddy;
@@ -24,6 +25,7 @@ pub mod docker;
 pub mod dumps;
 pub mod files;
 pub mod http1;
+pub mod images;
 pub mod invariants;
 pub mod lifecycle;
 pub mod logs;

@@ -1,4 +1,4 @@
-//! Security regression tests for the helper's systemd unit.
+//! Security regression tests for the systemd units that run the helper.
 //!
 //! The helper opens build contexts with `openat2` (`RESOLVE_BENEATH`, no
 //! symlinks), see `bins/keelhost-helper/src/context.rs`. systemd enforces
@@ -15,10 +15,11 @@
 
 use std::path::Path;
 
-fn unit() -> Vec<(String, String)> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/systemd/keelhost-helper.service");
-    let text = std::fs::read_to_string(&path).expect("read keelhost-helper.service");
+fn unit(name: &str) -> Vec<(String, String)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../packaging/systemd")
+        .join(name);
+    let text = std::fs::read_to_string(&path).expect("read the unit");
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
@@ -27,12 +28,16 @@ fn unit() -> Vec<(String, String)> {
         .collect()
 }
 
-fn values(key: &str) -> Vec<String> {
-    unit()
+fn values_of(name: &str, key: &str) -> Vec<String> {
+    unit(name)
         .into_iter()
         .filter(|(k, _)| k == key)
         .map(|(_, v)| v)
         .collect()
+}
+
+fn values(key: &str) -> Vec<String> {
+    values_of("keelhost-helper.service", key)
 }
 
 #[test]
@@ -84,5 +89,26 @@ fn the_rest_of_the_hardening_stays() {
     assert!(
         !caps.contains("CAP_FSETID") && !caps.contains("CAP_SYS_ADMIN"),
         "bounding set grew: {caps}"
+    );
+}
+
+/// The volume unit is the only one that may mount. It gets what mounting and
+/// enlarging a mounted ext4 need, and nothing else.
+#[test]
+fn the_volume_unit_can_mount_and_resize_but_no_more() {
+    let values = |key| values_of("keelhost-volumes.service", key);
+    assert_eq!(
+        values("CapabilityBoundingSet"),
+        ["CAP_SYS_ADMIN CAP_SYS_RESOURCE"]
+    );
+    assert_eq!(values("SystemCallFilter"), ["@system-service @mount"]);
+    assert_eq!(values("NoNewPrivileges"), ["yes"]);
+    assert_eq!(values("MemoryDenyWriteExecute"), ["yes"]);
+    assert_eq!(values("StartLimitIntervalSec"), ["0"]);
+    let start = values("ExecStart");
+    assert_eq!(start.len(), 1);
+    assert!(
+        start[0].starts_with("/usr/lib/keelhost/keelhost-helper mount-volumes "),
+        "it runs one fixed command: {start:?}"
     );
 }
