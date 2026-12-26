@@ -1,12 +1,19 @@
 <script lang="ts">
+	import PushWebhook from '#lib/components/app/PushWebhook.svelte';
 	import { api, when, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
 
 	let {
 		slug,
+		repository,
 		auto,
 		onchange
-	}: { slug: string; auto: Schemas['AutoDeployView']; onchange: () => Promise<void> } = $props();
+	}: {
+		slug: string;
+		repository: string;
+		auto: Schemas['AutoDeployView'];
+		onchange: () => Promise<void>;
+	} = $props();
 	let busy = $state(false);
 
 	async function toggle(e: Event & { currentTarget: HTMLInputElement }) {
@@ -37,5 +44,6 @@
 	{#if auto.enabled}
 		{#if auto.error}<p class="error" role="alert">The last check failed: {auto.error}</p>{/if}
 		<p class="muted">{auto.checked_at ? `Last checked ${when(auto.checked_at)}.` : 'Not checked yet.'}</p>
+		<PushWebhook {slug} {repository} webhook={auto.webhook} {onchange} />
 	{/if}
 </section>

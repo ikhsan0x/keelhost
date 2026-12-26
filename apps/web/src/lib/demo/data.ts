@@ -206,7 +206,17 @@ function apps(t: number): App[] {
 			limits: { cpu_millis: 1000, memory_mib: 1024, pids: 256 },
 			volume: { path: '/data', size_mib: 5120, used_bytes: 1.9 * GIB, mounted: true },
 			stopped: false,
-			auto_deploy: { enabled: true, checked_at: t - 130, error: null },
+			auto_deploy: {
+				enabled: true,
+				checked_at: t - 130,
+				error: null,
+				webhook: {
+					url: `https://hooks.example.com/hooks/${hex(48, 32)}`,
+					created_at: t - 4 * DAY,
+					last_ok_at: t - 2 * HOUR,
+					last_refused_at: null
+				}
+			},
 			database: {
 				engine: 'postgres',
 				size_mib: 2048,
@@ -421,7 +431,8 @@ export function initialState(): DemoState {
 			public_ipv4: '203.0.113.10',
 			public_ipv6: '2001:db8::10',
 			cloudflare_configured: true,
-			alerts_webhook_configured: true
+			alerts_webhook_configured: true,
+			public_api_host: 'hooks.example.com'
 		},
 		backups: backups(t),
 		firewall: initialFirewall(),

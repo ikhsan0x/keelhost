@@ -46,7 +46,7 @@ export const scheduleRoutes: Record<string, Handler> = {
 				return fail(409, 'conflict', 'only an app from a Git repository can deploy new commits');
 			}
 			const { enabled } = body as Schemas['AutoDeployBody'];
-			app.auto_deploy = { enabled, checked_at: app.auto_deploy?.checked_at ?? null, error: null };
+			app.auto_deploy = { ...app.auto_deploy, enabled, error: null };
 			record('app.auto_deploy.set', app.slug, enabled ? 'on' : 'off');
 			return ok(view(app));
 		})
