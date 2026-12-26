@@ -40,5 +40,11 @@ key-only logins, rolled back after 10 minutes unless you run
 services and binaries but keeps `/var/lib/keelhost` and `/etc/keelhost`;
 add `--purge` to delete them too (app volumes only after you type yes).
 
-Not done yet (later phases): rollback of the Docker config, and signature
-checks on the bundle.
+`--update` is how `keel update` runs the installer of a new release: it
+keeps the versions of installed packages, restarts Docker and Caddy only when
+their own files changed, and prints no setup token. `keel update` saves the
+files in `managed-paths` first, to go back to them. When `install.sh` starts
+to write another file, add it there; `managed-paths.test.sh` checks that.
+
+The installer does not check signatures: `keel update` does that for an
+update, and you do it for the first install (step 1 of the main README).

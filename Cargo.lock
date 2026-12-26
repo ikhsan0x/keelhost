@@ -1021,13 +1021,20 @@ name = "keel"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "hex",
  "kh-core",
  "kh-deploy",
  "kh-secrets",
  "kh-store",
+ "reqwest",
+ "rusqlite",
  "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "wiremock",
  "zeroize",
 ]
 
@@ -2699,6 +2706,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "cargo_metadata",
+ "serde_json",
  "tempfile",
 ]
 

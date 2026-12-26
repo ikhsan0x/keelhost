@@ -99,6 +99,10 @@ log gets `backup.failed`. Common causes:
 - **"The last backup is not complete"**: the panel's own data is safe, but
   the named database or app is missing. "its volume is not mounted": see the
   [volumes runbook](volumes.md).
+- **An app hangs after a backup was cut off**: the helper resumes paused
+  apps when it starts, but a version from before app files were in the
+  backups does not (after `keel update rollback`). Look with
+  `docker ps --filter status=paused`, then `docker unpause <name>`.
 
 ## Protect the backups from a compromised server
 

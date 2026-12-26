@@ -27,7 +27,7 @@ exclude = ["fuzz"]
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.97"
-license = "UNLICENSED" # pending ADR-0002 (AGPL-3.0 vs Apache-2.0)
+license = "GPL-3.0-only" # ADR-0002
 repository = "https://github.com/keelhost/keelhost"
 publish = false
 

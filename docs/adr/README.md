@@ -6,7 +6,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-model-dua-proses.md) | Two-process model: non-root panel + root helper | proposed |
-| [0002](0002-lisensi.md) | License: AGPL-3.0 or Apache-2.0 | proposed |
+| [0002](0002-lisensi.md) | License: GPL-3.0 | accepted |
 | [0003](0003-monetisasi.md) | Monetization model | proposed |
 | [0004](0004-provider-llm-default.md) | Default LLM provider | proposed |
 | [0005](0005-php-wordpress.md) | PHP/WordPress: container template or native PHP-FPM | proposed |
@@ -27,6 +27,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0020](0020-private-repositories.md) | Access to private Git repositories | proposed |
 | [0021](0021-passkeys-and-account-recovery.md) | Passkeys, managing two-factor, and account recovery | proposed |
 | [0023](0023-volume-backups.md) | App volumes in backups | proposed |
+| [0024](0024-releases-and-updates.md) | Signed releases and updating a server | proposed |
 | [0030](0030-larger-volumes-and-deleting-them.md) | Making volumes larger, and deleting them | proposed |
 | [0031](0031-image-cleanup.md) | Removing old images | proposed |
 
