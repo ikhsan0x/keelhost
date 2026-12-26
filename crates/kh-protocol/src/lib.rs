@@ -13,6 +13,7 @@
 mod database;
 mod error;
 mod files;
+mod firewall;
 mod frame;
 mod message;
 mod stream;
@@ -24,6 +25,10 @@ pub use error::ProtocolError;
 pub use files::{
     FileEntry, FileKind, FileVersion, HexBytes, ListDir, MakeDir, ReadFile, RemovePath, RenamePath,
     VolumePath, WriteFile, WriteMode,
+};
+pub use firewall::{
+    AllowRule, ApplyFirewall, BlockRule, FirewallRules, FirewallState, IpNet, Listening, PortRange,
+    ReleaseSsh, RuleNote, SetSshGuard, SshBlock, SshGuardState, Transport, Trial, TrialRef,
 };
 pub use frame::{FRAME_HEADER_LEN, MAX_FRAME_LEN, decode_len, encode_frame};
 pub use message::{

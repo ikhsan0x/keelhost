@@ -62,10 +62,14 @@ Design: [ADR-0013](../adr/0013-ssh-hardening.md).
 has opened more than 10 in the last minute (IPv6: per /64). Connections
 from the server itself are not limited. It reads the ports from `sshd -T`
 when it starts; after changing `Port`, run
-`sudo systemctl restart keelhost-firewall`. To see it:
+`sudo systemctl restart keelhost-firewall`. The host firewall
+([firewall.md](firewall.md)) follows a new port by itself. To see it:
 `sudo iptables -S KEELHOST-IN`. To change it, add a drop-in for
 `keelhost-firewall.service` with `Environment=KEELHOST_SSH_RATE=20/minute`
 and `Environment=KEELHOST_SSH_BURST=20`.
+
+An address that keeps failing to log in is blocked for an hour or a day:
+[firewall.md](firewall.md#failed-ssh-logins).
 
 ## Security updates
 

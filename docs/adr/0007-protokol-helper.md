@@ -191,7 +191,33 @@ A v8 peer gets `unsupported_version`. See ADR-0019 for the design.
 reports it. Dumps have a lock of their own, so a long one does not hold up
 other operations.
 
-## Update: protocol v11 (volumes in backups)
+## Update: protocol v10 (host firewall)
+
+A v9 peer gets `unsupported_version`. See ADR-0022 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `firewall.status` | none | Returns the rules, a trial that is running, whether the kernel has the rules, the SSH ports, the ports in use on public addresses and whether ufw is on. |
+| `firewall.apply` | `base` (the revision the change starts from), `rules`: `enabled`, `allow` (at most 32: `transport`, `ports`, `from`, `note`), `block` (at most 200: `net`, `note`) | Loads the rules and starts a trial of 120 seconds. `conflict` when another trial runs or `base` is old. |
+| `firewall.confirm` | `trial` | Saves the rules on trial. |
+| `firewall.revert` | `trial` | Goes back to the saved rules. |
+
+Without a confirmation the helper goes back by itself. No argument can name
+the SSH ports.
+
+## Update: protocol v12 (SSH guard)
+
+An older peer gets `unsupported_version`. See ADR-0028 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `ssh_guard.status` | none | Returns whether it is on and reading sshd's messages, and the blocked addresses with the time left (at most 200, and how many there are). |
+| `ssh_guard.set` | `enabled` | Turns it on, or off with every block lifted. |
+| `ssh_guard.release` | `net` (an IPv4 address, or an IPv6 address or /64) | Lifts one block. |
+
+No operation can block an address.
+
+## Update: protocol v14 (volumes in backups)
 
 An older peer gets `unsupported_version`. See ADR-0023 for the design.
 

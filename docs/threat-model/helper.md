@@ -89,7 +89,31 @@ cannot change how the owner logs in.
 | A stale `confirm` from an old or multiplexed session | The nearest `sshd`/`sshd-session` ancestor must have started after the recorded reload time, on the same boot | Done + tests (real sshd) |
 | Unpatched packages | `unattended-upgrades` for `-security` pockets only, no automatic reboot | Done (dry run with real unattended-upgrades) |
 
+## Host firewall (`firewall.*`, ADR-0022)
+
+| Threat | Control | Status |
+| --- | --- | --- |
+| A program the owner forgot is reachable from the internet | nftables table `inet keelhost`, closed by default; on after a first install (unless ufw is on); loaded before the network is up | Done + tests (real packets over IPv4 and IPv6 in CI); the boot unit not tried on a VPS yet |
+| Compromised panel closes SSH to lock the owner out | No argument names SSH; the helper finds the ports itself and accepts them before the blocked addresses; it refuses to turn on when it finds none | Done + tests |
+| A mistaken or malicious rule set cuts the owner off | 120-second trial kept by the helper; open connections are filtered too, so a tunnel that no longer works cannot confirm; only confirmed rules are on disk; `keel firewall off` from the console | Done + tests (real packets) |
+| Compromised panel injects nftables syntax | The script is built from parsed numbers and networks; notes never reach it; `nft -f -` on stdin, no shell | Done + tests, fuzz target |
+| Compromised panel opens dangerous ports | Docker API, Caddy admin, panel and app ports refused; database ports only to named addresses; networks no wider than /8 and /16 | Done + tests |
+| Compromised panel turns the firewall off or opens other ports | Not prevented: the panel manages it. A stolen browser session needs a fresh code | Residual risk |
+| Another tool flushes the rules | The helper compares a mark in the table with its rules every 30 seconds and loads them again | Done + tests |
+| The panel's user reads or replaces the saved rules | `/var/lib/keelhost-firewall` is root's, 0700; files 0600, replaced atomically | Done + tests |
+
+## SSH guard (`ssh_guard.*`, ADR-0028)
+
+| Threat | Control | Status |
+| --- | --- | --- |
+| Password guessing at 10 connections a minute | 10 failures in 10 minutes block the address for an hour, then a day | Done + tests (real packets; real sshd 9.6 and journald in a container) |
+| An attacker gets the owner's address blocked with a crafted user name | The address is read from the end of sshd's message; a failed login needs a full TCP connection from the address itself | Done + tests (real sshd) |
+| Another program writes fake sshd messages | Only entries that journald marks `_UID=0` and `_COMM=sshd` or `sshd-session` | Done |
+| Compromised panel blocks the owner | No operation can block an address | Done + tests |
+| The owner blocks themselves | Addresses with a login in the last 30 days are exempt; open connections go on; blocks end by themselves; `keel firewall unblock` | Done + tests |
+| A flood of addresses fills memory | At most 4,096 counted sources; nftables sets of 65,535 entries | Done + tests |
+| Compromised panel turns it off or lifts blocks | Not prevented; a stolen browser session needs a fresh code | Residual risk |
+
 ## Out of scope for phase 0
 
-Firewall/nftables, Docker, backups, the release chain and panel auth have
-controls in the blueprint but no code yet.
+The release chain has controls in the blueprint but no code yet.

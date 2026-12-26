@@ -16,13 +16,18 @@ ExecStart=/usr/lib/keelhost/keelhost-helper \
   --app-ports 20000-29999 \
   --build-dir /var/lib/keelhost/builds \
   --upload-dir /var/lib/keelhost/uploads \
-  --volume-dir /var/lib/keelhost-volumes
+  --volume-dir /var/lib/keelhost-volumes \
+  --firewall-dir /var/lib/keelhost-firewall
 # Root keeps full privileges; the group makes /run/keelhost root:keelhost 0750
 # so the panel user can reach helper.sock and nobody else can.
 Group=keelhost
 RuntimeDirectory=keelhost
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
+# The host firewall's saved rules (ADR-0022), for root alone: outside
+# /var/lib/keelhost, which belongs to the panel's user.
+StateDirectory=keelhost-firewall
+StateDirectoryMode=0700
 Restart=on-failure
 
 # Hardening. The helper needs root for Docker, nftables and Caddy, but

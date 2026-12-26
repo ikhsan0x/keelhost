@@ -29,6 +29,8 @@ mod backup_volumes;
 mod databases;
 #[path = "api/files.rs"]
 mod files;
+#[path = "api/firewall.rs"]
+mod firewall;
 #[path = "api/git_access.rs"]
 mod git_access;
 #[path = "api/passkeys.rs"]
@@ -125,6 +127,7 @@ impl Harness {
         state = state.with_logs(Arc::new(LogHelper));
         state = state.with_tasks(schedules::tasks(&store, &key, &clock));
         state = state.with_repos(Arc::new(git_access::FakeHost::default()));
+        state = state.with_firewall(firewall::FakeFirewall::new());
         let volume = files::FakeVolume::new();
         state = state.with_files(volume.clone(), volume.uploads()).unwrap();
         let (mut staging, mut service) = (None, None);
@@ -628,6 +631,11 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/schedules/{id}/runs",
         "/api/apps/{slug}/schedules/{id}/runs/{run}",
         "/api/volumes",
+        "/api/firewall",
+        "/api/firewall/confirm",
+        "/api/firewall/revert",
+        "/api/firewall/ssh",
+        "/api/firewall/ssh/unblock",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }

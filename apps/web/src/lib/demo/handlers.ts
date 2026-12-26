@@ -6,6 +6,7 @@ import { appRoutes } from '#lib/demo/apps.ts';
 import { backupVolumeRoutes, restoring } from '#lib/demo/backups.ts';
 import { databaseRoutes } from '#lib/demo/databases.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
+import { firewallRoutes } from '#lib/demo/firewall.ts';
 import { scheduleRoutes } from '#lib/demo/schedules.ts';
 import { MIB, now } from '#lib/demo/data.ts';
 import { appPoint, appSeries, hostNow, hostSeries } from '#lib/demo/metrics.ts';
@@ -82,6 +83,7 @@ export const routes: Record<string, Handler> = {
 	...backupVolumeRoutes,
 	...databaseRoutes,
 	...fileRoutes,
+	...firewallRoutes,
 	...scheduleRoutes,
 	'GET /api/jobs': () => ok(state.jobs.slice(0, 50)),
 	'GET /api/jobs/{id}': ({ params }) => {
