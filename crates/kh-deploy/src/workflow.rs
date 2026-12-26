@@ -21,7 +21,7 @@ use kh_store::{Store, StoreError};
 use crate::backup::Backups;
 use crate::images::image_of;
 use crate::source::access::{self, AccessError};
-use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher, Packed};
+use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher, Packaged};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames, template};
 
 mod database;
@@ -112,11 +112,13 @@ fn unexpected(op: &str, detail: &OkDetail) -> Failure {
     Failure::permanent(format!("unexpected helper answer to {op}: {detail:?}"))
 }
 
+/// `source:` is about reaching the repository, `repository:` about what is
+/// in it. The assistant tells them apart by that word.
 fn fetch_fail(e: FetchError) -> Failure {
-    if e.is_transient() {
-        Failure::transient(format!("source: {e}"))
-    } else {
-        Failure::permanent(format!("source: {e}"))
+    match e {
+        FetchError::Source(why) => Failure::permanent(format!("repository: {why}")),
+        e if e.is_transient() => Failure::transient(format!("source: {e}")),
+        e => Failure::permanent(format!("source: {e}")),
     }
 }
 
@@ -161,10 +163,33 @@ enum Plan {
     Template(Template),
 }
 
-/// A build context where the helper looks for it.
-struct Context {
-    dockerfile: String,
-    packed: Packed,
+/// An image to run, and the port of its app if that was found out.
+struct Ready {
+    image: ImageRef,
+    port: Option<u16>,
+}
+
+/// The top of a build log: what is worth knowing before the build's output.
+fn first_lines(context: &Packaged) -> Vec<String> {
+    let mut log: Vec<String> = context.notes.iter().map(|n| format!("note: {n}")).collect();
+    if context.packed.skipped_links > 0 {
+        log.push(format!(
+            "note: {} symbolic links in the repository were left out of the build",
+            context.packed.skipped_links
+        ));
+    }
+    log
+}
+
+/// Sets `PORT` to where the panel will look for the app, whatever the owner
+/// put there: with another value the app could not be reached.
+fn tell_port(env: &mut Vec<EnvVar>, port: u16) -> Result<(), Failure> {
+    env.retain(|e| e.name.as_str() != "PORT");
+    env.push(EnvVar {
+        name: EnvName::parse("PORT").map_err(Failure::permanent)?,
+        value: EnvValue::parse(&port.to_string()).map_err(Failure::permanent)?,
+    });
+    Ok(())
 }
 
 /// The pieces of a stored app that a deploy needs, validated once.
@@ -172,6 +197,15 @@ struct Target {
     row: AppRow,
     name: AppName,
     plan: Plan,
+}
+
+impl Target {
+    fn finds_out_port(&self) -> bool {
+        let Plan::Build { kind, .. } = &self.plan else {
+            return false;
+        };
+        matches!(kind, ContextKind::Detect(_))
+    }
 }
 
 impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
@@ -209,6 +243,11 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
                 branch,
                 kind: ContextKind::StaticSite,
             },
+            Source::GitAuto { url, branch, hints } => Plan::Build {
+                url: git(&url)?,
+                branch,
+                kind: ContextKind::Detect(hints),
+            },
             Source::Template { template } => Plan::Template(template),
         };
         let name = app_name(slug).map_err(|e| Failure::permanent(e.to_string()))?;
@@ -243,13 +282,25 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             .create_deployment(slug.as_str(), self.now())
             .map_err(store_fail)?;
         let started = match self.prepare_image(&t, id).await {
-            Ok(image) => {
-                let port = t.row.internal_port;
-                self.start_and_route(&t, id, image, port, hosts).await
-            }
+            Ok(Ready { image, port }) => match self.settle_port(&t, port) {
+                Ok(port) => self.start_and_route(&t, id, image, port, hosts).await,
+                Err(f) => Err(f),
+            },
             Err(f) => Err(f),
         };
         self.settle(&t, id, started).await
+    }
+
+    /// The port the app is expected on. One that was found out is written
+    /// down with the app, where its owner and the monitor look for it.
+    fn settle_port(&self, t: &Target, found: Option<u16>) -> Result<u16, Failure> {
+        let port = found.unwrap_or(t.row.internal_port);
+        if port != t.row.internal_port {
+            self.store
+                .set_internal_port(&t.row.slug, port)
+                .map_err(store_fail)?;
+        }
+        Ok(port)
     }
 
     /// A template cannot run without its database. The job that makes it
@@ -334,7 +385,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
     }
 
     /// Pulls or builds the app's image and returns it with its digest.
-    async fn prepare_image(&self, t: &Target, id: i64) -> Result<ImageRef, Failure> {
+    async fn prepare_image(&self, t: &Target, id: i64) -> Result<Ready, Failure> {
         // The network comes first: build steps run on it too.
         self.ensure_network(&t.name).await?;
         match &t.plan {
@@ -343,23 +394,32 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
                     image: image.clone(),
                 });
                 match self.helper.call(pull).await.map_err(helper_fail)? {
-                    OkDetail::ImagePulled { digest } => Ok(image.pinned_to(&digest)),
+                    OkDetail::ImagePulled { digest } => Ok(Ready {
+                        image: image.pinned_to(&digest),
+                        port: None,
+                    }),
                     other => Err(unexpected("pull", &other)),
                 }
             }
             Plan::Build { url, branch, kind } => {
                 let dest = self.context_path(t, id);
                 let context = self.fetch(t, id, url, branch, kind.clone(), &dest).await?;
-                self.build(t, id, context, &dest).await
+                let port = context.port;
+                let image = self.build(t, id, context, &dest).await?;
+                Ok(Ready { image, port })
             }
             Plan::Template(template) => {
                 let dest = self.context_path(t, id);
                 let packed = template::package(*template, &dest)
                     .map_err(|e| Failure::transient(format!("build context: {e}")))?;
                 self.store.start_build(id, None).map_err(store_fail)?;
-                let dockerfile = template::DOCKERFILE.to_owned();
-                self.build(t, id, Context { dockerfile, packed }, &dest)
-                    .await
+                let context = Packaged {
+                    dockerfile: template::DOCKERFILE.to_owned(),
+                    packed,
+                    ..Packaged::default()
+                };
+                let image = self.build(t, id, context, &dest).await?;
+                Ok(Ready { image, port: None })
             }
         }
     }
@@ -392,6 +452,10 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             cpu_millis: t.row.limits.cpu_millis,
             pids: t.row.limits.pids,
         };
+        let mut env = app_env(&self.store, &self.key, &t.row.slug)?;
+        if t.finds_out_port() {
+            tell_port(&mut env, container_port)?;
+        }
         let run = RunApp {
             app: t.name.clone(),
             deployment: u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?,
@@ -399,7 +463,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             container_port,
             host_port: port,
             limits,
-            env: app_env(&self.store, &self.key, &t.row.slug)?,
+            env,
             volume,
         };
         self.helper
@@ -437,7 +501,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         branch: &str,
         kind: ContextKind,
         dest: &Path,
-    ) -> Result<Context, Failure> {
+    ) -> Result<Packaged, Failure> {
         let access = access::load(&self.store, &self.key, &t.row.slug, url).map_err(access_fail)?;
         let fetched = self
             .fetcher
@@ -453,17 +517,14 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         tracing::info!(
             app = t.name.as_str(),
             commit = %fetched.commit,
-            files = fetched.packed.files,
-            bytes = fetched.packed.bytes,
+            files = fetched.context.packed.files,
+            bytes = fetched.context.packed.bytes,
             "source packed"
         );
         self.store
             .start_build(id, Some(&fetched.commit))
             .map_err(store_fail)?;
-        Ok(Context {
-            dockerfile: fetched.dockerfile,
-            packed: fetched.packed,
-        })
+        Ok(fetched.context)
     }
 
     /// Has the helper build the context at `dest` and returns the image.
@@ -472,7 +533,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         &self,
         t: &Target,
         id: i64,
-        context: Context,
+        context: Packaged,
         dest: &Path,
     ) -> Result<ImageRef, Failure> {
         let build = u64::try_from(id).map_err(|_| Failure::permanent("bad deployment id"))?;
@@ -492,13 +553,7 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         if let Err(e) = std::fs::remove_file(dest) {
             tracing::warn!(path = %dest.display(), error = %e, "could not remove build context");
         }
-        let mut log = Vec::new();
-        if context.packed.skipped_links > 0 {
-            log.push(format!(
-                "note: {} symbolic links in the repository were left out of the build",
-                context.packed.skipped_links
-            ));
-        }
+        let mut log = first_lines(&context);
         match result? {
             Ok(OkDetail::ImageBuilt { image, log: out }) => {
                 log.extend(out);
@@ -522,7 +577,15 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
                     log.push(out.to_owned());
                 }
                 let _ = self.store.set_build_log(id, &log.join("\n"));
-                Err(Failure::permanent(reason.to_owned()))
+                let mut reason = reason.to_owned();
+                if reason.contains("non-zero code: 137") {
+                    reason.push_str(&format!(
+                        "; it was stopped, most likely because it needed more than the {} MiB of \
+                         memory that a build gets",
+                        self.config.build_limits.memory_mib
+                    ));
+                }
+                Err(Failure::permanent(reason))
             }
             Err(e) => Err(helper_fail(e)),
         }

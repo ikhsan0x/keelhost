@@ -199,7 +199,7 @@ function apps(t: number): App[] {
 	return [
 		{
 			slug: 'blog',
-			source: { kind: 'git_dockerfile', url: 'https://github.com/acme/blog.git', branch: 'main', dockerfile: 'Dockerfile' },
+			source: { kind: 'git_auto', url: 'https://github.com/acme/blog.git', branch: 'main' },
 			internal_port: 3000,
 			domains: ['blog.example.com', 'www.blog.example.com'],
 			limits: { cpu_millis: 1000, memory_mib: 1024, pids: 256 },
@@ -425,17 +425,19 @@ export function buildLog(slug: string, d: Schemas['DeploymentView']): string {
 	const lines = [
 		`Cloning https://github.com/acme/${slug}.git (main)`,
 		`Checked out ${d.source_commit}`,
-		'#1 [internal] load build definition from Dockerfile',
-		'#2 [1/5] FROM docker.io/library/node:24-alpine',
-		'#3 [2/5] WORKDIR /app',
-		'#4 [3/5] COPY package.json package-lock.json ./',
-		'#5 [4/5] RUN npm ci',
-		'#5 6.214 added 214 packages in 6s',
-		'#6 [5/5] RUN npm run build'
+		'note: found Next.js with Node.js 26, npm',
+		'note: it starts with `next start` and has to listen on port 3000, which is also in the PORT variable',
+		'Step 1/10 : FROM docker.io/library/node:26-slim',
+		'Step 3/10 : WORKDIR /app',
+		'Step 4/10 : COPY deps/ ./',
+		'Step 5/10 : RUN npm ci',
+		' ---> Using cache',
+		'Step 6/10 : COPY app/ ./',
+		'Step 9/10 : RUN npm run build'
 	];
-	if (d.error) return [...lines, '#6 9.871 Error: Cannot find module "./theme"', `ERROR: ${d.error}`].join('\n');
+	if (d.error) return [...lines, 'Error: Cannot find module "./theme"', `ERROR: ${d.error}`].join('\n');
 	if (!d.finished_at) return lines.slice(0, 7).join('\n');
-	return [...lines, '#6 11.020 Build complete', `Built ${d.image_digest}`].join('\n');
+	return [...lines, 'Build complete', `Built ${d.image_digest}`].join('\n');
 }
 
 /** The newest output of a running app: one line every few seconds. */

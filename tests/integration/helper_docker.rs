@@ -513,8 +513,7 @@ fn build_with_panel_packer(
     }
     let dest = h.build_dir().join(app).join("1.tar");
     let config = kh_deploy::source::GitConfig::default();
-    let (dockerfile, _) =
-        kh_deploy::source::package(checkout.path(), &kind, &dest, &config).unwrap();
+    let context = kh_deploy::source::package(checkout.path(), &kind, &dest, &config).unwrap();
     ok(
         h,
         Operation::DockerEnsureNetwork(AppRef { app: name.clone() }),
@@ -522,7 +521,7 @@ fn build_with_panel_packer(
     let op = Operation::DockerBuildImage(BuildImage {
         app: name.clone(),
         build: 1,
-        dockerfile: ContextPath::parse(&dockerfile).unwrap(),
+        dockerfile: ContextPath::parse(&context.dockerfile).unwrap(),
         limits: BuildLimits {
             memory_mib: 512,
             cpu_millis: 1000,
@@ -647,6 +646,100 @@ fn static_site_and_dockerfile_builds_against_real_docker() {
         page.contains(" 200 ") && page.contains("from-run"),
         "{page}"
     );
+}
+
+/// Recipes that Keelhost writes itself, in the container an app gets: no
+/// root, nothing writable but `/tmp`. The projects have no dependencies, so
+/// only the base images are downloaded.
+#[test]
+#[ignore = "needs a Docker daemon that can pull the Node, Bun and Caddy images; set KEELHOST_TEST_DOCKER and pass --ignored"]
+fn detected_apps_build_and_run_against_real_docker() {
+    let socket = std::env::var("KEELHOST_TEST_DOCKER").expect("KEELHOST_TEST_DOCKER");
+    let h = Harness::start_with(Some(vec![current_uid()]), vec![], |c| {
+        c.docker_socket = socket.into();
+        c.io_timeout = Duration::from_secs(30);
+        c.build_timeout = Duration::from_secs(600);
+    });
+    let pid = std::process::id();
+    let detect = || kh_deploy::source::ContextKind::Detect(Default::default());
+
+    let node = build_with_panel_packer(
+        &h,
+        &format!("n{pid}"),
+        detect(),
+        &[
+            (
+                "package.json",
+                r#"{"scripts": {"build": "node make.js", "start": "node server.js"}}"#,
+            ),
+            (
+                "make.js",
+                "require('fs').writeFileSync('made.txt', 'made by the build')",
+            ),
+            (
+                "server.js",
+                "const page = require('fs').readFileSync('made.txt');\n\
+                 require('http').createServer((_, res) => res.end(page)).listen(8080)",
+            ),
+        ],
+        29875,
+        &["/"],
+    );
+    let page = node[0].as_deref().expect("the Node app did not answer");
+    assert!(
+        page.contains(" 200 ") && page.contains("made by the build"),
+        "{page}"
+    );
+
+    let bun = build_with_panel_packer(
+        &h,
+        &format!("b{pid}"),
+        detect(),
+        &[
+            (
+                "package.json",
+                r#"{"module": "index.ts", "packageManager": "bun@1"}"#,
+            ),
+            (
+                "index.ts",
+                "Bun.serve({ port: 8080, fetch: () => new Response(`Bun ${typeof Bun.version}`) });",
+            ),
+        ],
+        29876,
+        &["/"],
+    );
+    let page = bun[0].as_deref().expect("the Bun app did not answer");
+    assert!(
+        page.contains(" 200 ") && page.contains("Bun string"),
+        "{page}"
+    );
+
+    let pages = build_with_panel_packer(
+        &h,
+        &format!("p{pid}"),
+        detect(),
+        &[
+            ("package.json", r#"{"scripts": {"build": "node make.js"}}"#),
+            (
+                "make.js",
+                "const fs = require('fs'); fs.mkdirSync('dist'); \
+                 fs.writeFileSync('dist/index.html', '<h1>one page</h1>')",
+            ),
+        ],
+        29877,
+        &["/", "/a/deep/link", "/make.js"],
+    );
+    let status = |i: usize| pages[i].as_deref().unwrap_or_default();
+    assert!(
+        status(0).contains(" 200 ") && status(0).contains("one page"),
+        "{pages:?}"
+    );
+    assert!(
+        status(1).contains(" 200 ") && status(1).contains("one page"),
+        "{pages:?}"
+    );
+    // Only what the build made is served, not what it was made from.
+    assert!(!status(2).contains("mkdirSync"), "{pages:?}");
 }
 
 /// Probes `/data` from inside the container and leaves its results there:

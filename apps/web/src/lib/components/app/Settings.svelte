@@ -90,7 +90,7 @@
 			</form>
 		</section>
 		<WebProtection slug={app.slug} protection={app.web_protection} {onchange} />
-		{#if app.source.kind === 'git_dockerfile' || app.source.kind === 'static_site'}
+		{#if 'url' in app.source}
 			<GitAccess slug={app.slug} access={app.git_access} {onchange} />
 		{/if}
 		{#if app.auto_deploy}<AutoDeploy slug={app.slug} auto={app.auto_deploy} {onchange} />{/if}

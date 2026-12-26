@@ -28,6 +28,14 @@ impl Store {
         )? == 1)
     }
 
+    /// Records the port a deploy found the app to listen on.
+    pub fn set_internal_port(&self, slug: &str, port: u16) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE apps SET internal_port = ?2 WHERE slug = ?1",
+            (slug, port),
+        )? == 1)
+    }
+
     /// Replaces the app's domains. If another app has one of them, nothing
     /// changes. Returns false if there is no such app.
     pub fn set_app_domains(&self, slug: &str, domains: &[String], now: i64) -> Result<bool> {
@@ -121,6 +129,10 @@ mod tests {
         assert_eq!((row.internal_port, row.limits), (9000, limits));
         assert_eq!(row.source_json, new.source_json);
         assert_eq!(row.domains, ["blog.example.com"]);
+        assert_eq!(s.app("shop").unwrap().unwrap().internal_port, 8080);
+        assert!(s.set_internal_port("blog", 3000).unwrap());
+        assert!(!s.set_internal_port("none", 3000).unwrap());
+        assert_eq!(s.app("blog").unwrap().unwrap().internal_port, 3000);
         assert_eq!(s.app("shop").unwrap().unwrap().internal_port, 8080);
     }
 

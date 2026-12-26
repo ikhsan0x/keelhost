@@ -49,9 +49,10 @@ your browser) or [browse all eleven pages on desktop and mobile](screenshots/REA
 
 Working now (alpha):
 
-- **Deploy apps** from a public container image, from a Git repository with
-  a Dockerfile, or as a static site from Git. Private repositories work with
-  a read-only access token. Each app gets
+- **Deploy apps** from a Git repository or a public container image.
+  Keelhost uses the repository's Dockerfile, or finds out by itself how to
+  build and start an app for Node.js or Bun, or serves the pages. Private
+  repositories work with a read-only access token. Each app gets
   its own Docker network, memory and CPU limits, a health check before
   traffic switches, and build logs for Git builds. Runtime logs, stop, start
   and restart from the app page. Optionally, new commits deploy by themselves
@@ -252,12 +253,16 @@ On the **Apps** page, fill in **New app**:
 
 1. A name (lowercase letters, digits and dashes).
 2. A source:
+   - **Git repository**: an `https://` Git URL and the branch. Keelhost
+     uses the `Dockerfile`, or finds out how to build an app for Node.js or
+     Bun. The [Git runbook](docs/runbooks/git-builds.md#what-keelhost-finds-out)
+     says how, and what you can set yourself.
+   - **Git repository with a Dockerfile elsewhere**: the same, with the
+     path of the Dockerfile and the port the app listens on.
+   - **Static site from Git**: every file in the branch is served as is;
+     nothing is built.
    - **Container image**, for example `nginxinc/nginx-unprivileged:alpine`
      with port `8080`.
-   - **Git repository with a Dockerfile**: an `https://` Git URL, the
-     branch and the Dockerfile path, plus the port the app listens on.
-   - **Static site from Git**: an `https://` Git URL and the branch.
-     Every file in the branch is served as is; nothing is built.
 
    If the repository is private, tick **The repository is private** and paste
    an access token that can only read it. The

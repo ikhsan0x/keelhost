@@ -947,7 +947,45 @@ async fn git_and_static_sources_are_checked() {
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
     assert_eq!(r.body["internal_port"], 8080);
 
+    // Built by what the repository holds; the port is found out later.
+    let auto = json!({
+        "slug": "shop",
+        "source": {"kind": "git_auto", "url": "https://github.com/acme/mono", "branch": "main",
+            "folder": "/apps/shop/", "start_command": ["node", "server.js"]},
+        "domains": ["shop.example.com"]
+    });
+    let r = h.call("POST", "/api/apps", Some(auto)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["source"]["folder"], "apps/shop");
+    assert_eq!(r.body["source"]["build_command"], json!([]));
+    assert_eq!(r.body["source"]["port"], Value::Null);
+    assert_eq!(r.body["internal_port"], 3000);
+    h.store.set_internal_port("shop", 8080).unwrap();
+    let limits = r.body["limits"].clone();
+    let mut source = r.body["source"].clone();
+    for (port, want) in [(Value::Null, 8080), (json!(4000), 4000)] {
+        source["port"] = port;
+        let body = json!({"source": source, "limits": limits});
+        let r = h.call("PUT", "/api/apps/shop", Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        assert_eq!(r.body["internal_port"], want);
+    }
+
+    let auto = |more: Value| {
+        let mut source = json!({"kind": "git_auto", "url": "https://github.com/acme/api",
+            "branch": "main"});
+        for (key, value) in more.as_object().unwrap() {
+            source[key] = value.clone();
+        }
+        source
+    };
     let bad_sources = [
+        auto(json!({"folder": "../x"})),
+        auto(json!({"folder": "a b"})),
+        auto(json!({"build_command": ["npm run build"]})),
+        auto(json!({"start_command": ["node", "a\nb"]})),
+        auto(json!({"port": 0})),
+        auto(json!({"url": "https://127.0.0.1/a"})),
         json!({"kind": "git_dockerfile", "url": "http://github.com/acme/api", "branch": "main"}),
         json!({"kind": "git_dockerfile", "url": "https://user:pw@github.com/acme/api", "branch": "main"}),
         json!({"kind": "static_site", "url": "https://u:x/pw@github.com/acme/api", "branch": "main"}),
