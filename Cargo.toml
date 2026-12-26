@@ -61,6 +61,7 @@ kh-api = { path = "crates/kh-api" }
 
 # External crates (versions checked on crates.io 2026-12-17)
 anyhow = "1.0.105"
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
 data-encoding = "2.11.1"
