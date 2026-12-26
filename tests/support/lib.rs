@@ -43,8 +43,16 @@ pub struct Seen {
 #[derive(Debug, Clone)]
 pub struct FakeCaddy {
     pub routes: Arc<Mutex<Vec<Value>>>,
+    /// Settings of the server besides its routes, such as time limits.
+    pub server: Arc<Mutex<serde_json::Map<String, Value>>>,
     pub seen: Arc<Mutex<Vec<Seen>>>,
     pub socket: PathBuf,
+}
+
+/// `idle_timeout` of `/config/apps/http/servers/keelhost/idle_timeout`.
+fn server_field(path: &str) -> Option<&str> {
+    path.strip_prefix("/config/apps/http/servers/keelhost/")
+        .filter(|name| !name.starts_with("routes") && !name.contains('/'))
 }
 
 impl FakeCaddy {
@@ -53,6 +61,7 @@ impl FakeCaddy {
         let listener = UnixListener::bind(&socket).unwrap();
         let fake = FakeCaddy {
             routes: Arc::new(Mutex::new(initial_routes)),
+            server: Arc::default(),
             seen: Arc::new(Mutex::new(Vec::new())),
             socket,
         };
@@ -102,9 +111,15 @@ impl FakeCaddy {
                 .position(|r| r.get("@id").and_then(Value::as_str) == Some(id))
         };
         match (method, path) {
-            ("GET", p) if p == routes_path => (200, Value::Array(routes.clone()).to_string()),
-            ("POST", p) if p == routes_path => {
-                routes.push(serde_json::from_str(body).unwrap());
+            ("GET", p) if routes_path.strip_suffix("/routes") == Some(p) => {
+                let mut server = self.server.lock().unwrap().clone();
+                server.insert("routes".into(), Value::Array(routes.clone()));
+                (200, Value::Object(server).to_string())
+            }
+            ("POST", p) if server_field(p).is_some() => {
+                let value = serde_json::from_str(body).unwrap();
+                let name = server_field(p).unwrap().to_owned();
+                self.server.lock().unwrap().insert(name, value);
                 (200, String::new())
             }
             // Caddy inserts into an array on PUT .../routes/<index>.
