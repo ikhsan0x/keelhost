@@ -464,9 +464,9 @@ fn tables() -> String {
                 continue;
             }
             let reach = match e.reach.unwrap() {
-                Reach::App => "this app",
+                Reach::App => "that app",
                 Reach::Server => "every app",
-                Reach::Listed => "any app",
+                Reach::Listed => "any",
             };
             out.push_str(&format!("| `{} {}` | {reach} |\n", e.method, e.path));
         }
