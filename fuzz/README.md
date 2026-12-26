@@ -6,6 +6,9 @@ Targets (cargo-fuzz, nightly):
   encode/decode round trip.
 - `caddy_http_response`: the helper's HTTP/1.1 response parser for the Caddy
   admin API.
+- `docker_responses`: what the helper reads out of Docker's answers.
+- `volume_archive`: the reader for volume archives that come back from a
+  bucket, and the writer for what it accepted.
 
 ```bash
 rustup toolchain install nightly

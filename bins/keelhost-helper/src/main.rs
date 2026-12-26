@@ -182,5 +182,6 @@ fn main() -> anyhow::Result<()> {
             .spawn(move || guard.watch_ssh())
             .context("starting the SSH guard thread")?;
     }
+    server.resume_paused();
     server.serve(&listener).context("accept loop failed")
 }

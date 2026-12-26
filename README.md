@@ -63,9 +63,10 @@ Working now (alpha):
   and a file manager for what is in it.
 - **Databases**: a PostgreSQL server per app, reachable by that app only,
   with dumps.
-- **Backups** of the panel's database, master key and app database dumps to an S3-compatible
-  bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, MinIO) with restic,
-  on a daily schedule, and restore onto a new server with `keel restore`.
+- **Backups** of the panel's database, master key, app database dumps and the
+  files in app volumes to an S3-compatible bucket (Cloudflare R2, AWS S3,
+  Backblaze B2, Wasabi, MinIO) with restic, on a daily schedule. The files of
+  an app come back with a button, the whole panel with `keel restore`.
 - **Monitoring**: host and container charts, alerts (disk full, memory or
   CPU high, app down, restart loop, out of memory, volume almost full,
   database down, backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
@@ -83,7 +84,7 @@ Working now (alpha):
 
 Planned, not built yet: the AI operations layer and MCP server (AI may only
 propose plans that you approve), `keel lockdown` and `keel ai off`, remote
-nodes, app volumes in backups, and releases for arm64. Architecture
+nodes, and releases for arm64. Architecture
 decisions are in [docs/adr/](docs/adr/README.md).
 
 ## How it works
@@ -281,8 +282,9 @@ volumes.
 ### 6. Set up backups
 
 Backups hold the panel's database (apps, domains, settings, users, audit
-log, sealed secrets) and the master key. App images and app volumes are
-**not** included yet.
+log, sealed secrets), the master key, a dump of each app's database and the
+files in each app's volume. App images are not included: a deploy pulls or
+builds them again.
 
 1. Create a bucket and an access key that can only use that bucket.
 2. On the **Backups** page, fill in the target: endpoint, bucket, a prefix
@@ -293,6 +295,10 @@ log, sealed secrets) and the master key. App images and app volumes are
    succeeds under **Recent runs**.
 4. Under **Schedule**, tick **Back up once a day**, choose how many daily,
    weekly and monthly snapshots to keep, and press **Save schedule**.
+
+To put the files of one app back, press **List app files** on the same page
+and **Restore** next to the time you want. The app is down until its files
+are in place.
 
 To restore onto a new server, install Keelhost there without finishing the
 setup page, then, over SSH as root:
@@ -305,6 +311,8 @@ systemctl stop keelhost
 keel restore latest --apply    # replace the database and master key
 systemctl start keelhost
 ```
+
+Then restore the files of each app on the **Backups** page, and deploy it.
 
 Endpoints for R2 and S3, what goes in `keelhost-backup.env`, protecting
 backups from a compromised server, and common errors:

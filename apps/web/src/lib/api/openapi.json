@@ -2876,6 +2876,85 @@
         }
       }
     },
+    "/api/apps/{slug}/volume/restore": {
+      "post": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "restore_volume",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued. The app is stopped until its files are in place",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app has no volume, or a backup or another restore is running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{slug}/web-protection": {
       "put": {
         "tags": [
@@ -3501,6 +3580,47 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/backups/volumes": {
+      "get": {
+        "tags": [
+          "backups"
+        ],
+        "operationId": "list_volume_snapshots",
+        "responses": {
+          "200": {
+            "description": "Newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VolumeSnapshotView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5033,6 +5153,7 @@
         "required": [
           "schedule",
           "running",
+          "restoring",
           "runs"
         ],
         "properties": {
@@ -5042,6 +5163,10 @@
               "null"
             ],
             "format": "int64"
+          },
+          "restoring": {
+            "type": "boolean",
+            "description": "The files of an app are being put back. No backup runs meanwhile."
           },
           "running": {
             "type": "boolean"
@@ -6338,6 +6463,24 @@
         },
         "additionalProperties": false
       },
+      "RestoreBody": {
+        "type": "object",
+        "required": [
+          "snapshot",
+          "delete_first"
+        ],
+        "properties": {
+          "delete_first": {
+            "type": "boolean",
+            "description": "Delete the current files before the backup is read, for a volume\nwithout room for both. If the restore fails then, they are gone."
+          },
+          "snapshot": {
+            "type": "string",
+            "description": "The snapshot's full id."
+          }
+        },
+        "additionalProperties": false
+      },
       "RunStarted": {
         "type": "object",
         "required": [
@@ -6356,7 +6499,8 @@
           "id",
           "trigger",
           "state",
-          "started_at"
+          "started_at",
+          "volumes"
         ],
         "properties": {
           "bytes_added": {
@@ -6407,6 +6551,13 @@
           "trigger": {
             "type": "string",
             "description": "`manual` or `schedule`."
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolumeRunView"
+            },
+            "description": "The files of the apps, added one app at a time."
           }
         }
       },
@@ -7257,6 +7408,78 @@
             ],
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "VolumeRunView": {
+        "type": "object",
+        "description": "How one app's volume fared in a backup.",
+        "required": [
+          "app",
+          "files",
+          "bytes",
+          "bytes_added",
+          "consistent"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytes_added": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "consistent": {
+            "type": "boolean",
+            "description": "Nothing could write to the volume while it was read."
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong, or which files were left out."
+          },
+          "snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`None` if it could not be backed up; `note` says why."
+          }
+        }
+      },
+      "VolumeSnapshotView": {
+        "type": "object",
+        "description": "One app's files at one time.",
+        "required": [
+          "id",
+          "time",
+          "app",
+          "restorable"
+        ],
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "restorable": {
+            "type": "boolean",
+            "description": "The app exists and has a volume to put the files in."
+          },
+          "time": {
+            "type": "string",
+            "description": "When the backup ran (RFC 3339, as restic reports it)."
           }
         }
       },

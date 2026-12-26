@@ -148,6 +148,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::put_backup_schedule))
         .routes(routes!(backups::run_backup))
         .routes(routes!(backups::list_snapshots))
+        .routes(routes!(backups::list_volume_snapshots))
+        .routes(routes!(backups::restore_volume))
         .routes(routes!(firewall::get_firewall, firewall::put_firewall))
         .routes(routes!(firewall::confirm_firewall))
         .routes(routes!(firewall::revert_firewall))

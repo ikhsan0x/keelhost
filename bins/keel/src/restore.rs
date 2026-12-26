@@ -218,7 +218,8 @@ pub(crate) async fn restore(settings: &Settings, wanted: &str, apply: bool) -> a
         );
     }
     eprintln!(
-        "Next: systemctl start keelhost, sign in, then redeploy each app (images and volumes are not in this backup)."
+        "Next: systemctl start keelhost and sign in. For each app with a volume, put its files back on the \
+         Backups page. Then deploy each app: its image is not in the backup."
     );
     Ok(())
 }

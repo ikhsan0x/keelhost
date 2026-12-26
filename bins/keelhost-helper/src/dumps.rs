@@ -3,7 +3,7 @@
 //! The panel reads them in pieces (`database.read_dump`).
 
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -23,7 +23,8 @@ pub struct Dumps<'a> {
 
 /// Stops writing before the disk is full: a dump must never take the space
 /// the apps on this server need.
-struct Guarded<'a> {
+#[derive(Debug)]
+pub struct Guarded<'a> {
     file: File,
     dir: &'a Path,
     min_free: u64,
@@ -133,6 +134,44 @@ impl<'a> Dumps<'a> {
             Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
+    }
+}
+
+/// A nameless file for the copy of a volume that uses `need` bytes. It is
+/// gone when it is closed, whatever happens. `None` if there is no room.
+pub fn spool<'a>(config: &'a VolumeConfig, need: u64) -> Result<Option<Guarded<'a>>, VolumeError> {
+    let io = |e: std::io::Error| VolumeError::Io(format!("making room for a copy: {e}"));
+    crate::volume::prepare(&config.dir, config.dir_owner)?;
+    let (free, reserve) = free_and_reserve(&config.dir, config.min_free_bytes)?;
+    if free < reserve.saturating_add(need).saturating_add(CHECK_EVERY) {
+        return Ok(None);
+    }
+    let dumps = config.dir.join("dumps");
+    ensure_dir(&dumps, 0o700, config.dir_owner)?;
+    let path = dumps.join("copy.tmp");
+    let _ = std::fs::remove_file(&path);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::CLOEXEC).bits() as i32)
+        .open(&path)
+        .map_err(io)?;
+    std::fs::remove_file(&path).map_err(io)?;
+    Ok(Some(Guarded {
+        file,
+        dir: &config.dir,
+        min_free: config.min_free_bytes,
+        until_check: 0,
+    }))
+}
+
+impl Guarded<'_> {
+    /// What was written, from the start.
+    pub fn into_reader(mut self) -> std::io::Result<File> {
+        self.file.seek(SeekFrom::Start(0))?;
+        Ok(self.file)
     }
 }
 

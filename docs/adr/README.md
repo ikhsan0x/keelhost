@@ -27,6 +27,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0020](0020-private-repositories.md) | Access to private Git repositories | proposed |
 | [0021](0021-passkeys-and-account-recovery.md) | Passkeys, managing two-factor, and account recovery | proposed |
 | [0022](0022-host-firewall.md) | A host firewall that cannot lock the owner out | proposed |
+| [0023](0023-volume-backups.md) | App volumes in backups | proposed |
 | [0024](0024-releases-and-updates.md) | Signed releases and updating a server | proposed |
 | [0028](0028-ssh-login-guard.md) | Blocking addresses that guess SSH passwords | proposed |
 | [0029](0029-web-protection.md) | Protecting apps before a request reaches them | proposed |

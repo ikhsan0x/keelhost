@@ -1,9 +1,14 @@
 # Runbook: backups and restore
 
-Keelhost backs up its own state to an S3-compatible bucket with restic
-(ADR-0011): the database (apps, domains, settings, users, audit log, sealed
-secrets) and the master key, encrypted with a repository password you
-choose. App images and app data volumes are **not** in the backup yet.
+Keelhost backs up to an S3-compatible bucket with restic, encrypted with a
+repository password you choose:
+
+- its own state (ADR-0011): the database with apps, domains, settings,
+  users, audit log and sealed secrets, and the master key;
+- a dump of each app's database (ADR-0019);
+- the files in each app's volume (ADR-0023), one snapshot per app.
+
+App images are **not** in the backup. A deploy pulls or builds them again.
 
 ## Set up
 
@@ -30,7 +35,53 @@ choose. App images and app data volumes are **not** in the backup yet.
 
 The schedule backs up once every 24 hours and retries an hour after a
 failure. After each successful backup old snapshots are pruned (default:
-7 daily, 4 weekly, 6 monthly).
+7 daily, 4 weekly, 6 monthly, counted for the panel and for each app
+separately).
+
+## The files of apps
+
+Every volume on the server is included, without a setting per app. **Recent
+runs** shows for each run how many apps were saved; open the entry for the
+size and for what went wrong.
+
+- An app with up to 2 GiB of files is paused while they are copied, for 20
+  seconds at most. Requests wait during that time. The copy holds one
+  moment, so SQLite files in it are usable.
+- A larger volume is copied while the app runs, and so is any volume when
+  the server's disk has no room for the copy. The entry then says "copied
+  while the app was running". A file that changed during the copy can be
+  inconsistent. For an SQLite file in a large volume, have a scheduled task
+  write a copy with `sqlite3 app.db ".backup copy.db"` before the backup.
+- Named pipes, sockets and devices are skipped. Files that could not be read
+  are named in the entry and in the alert.
+- The files and the database of one app are saved minutes apart.
+
+## Restore the files of an app
+
+1. Open **Backups → App files in the bucket** and press **List app files**.
+2. Pick the app and the time, and press **Restore**. This needs a recent
+   second factor.
+3. The app stops, gets the files of that time and starts again if it ran
+   before. What it wrote to the volume since then is lost. The database is
+   not touched: restore its dump separately if you need the same time
+   ([databases runbook](databases.md)).
+
+The current files stay on the volume until the backup is completely
+downloaded, so for a moment the volume holds both. If it has no room for
+that, the restore fails with "No space left on device" and the app goes on
+with its old files. Then restore again with **Delete the current files
+first**. If a restore with that option fails, the volume is empty and the
+app stays stopped: restore again, then start the app.
+
+No backup runs during a restore, and no restore during a backup.
+
+Without the panel, any computer with restic can read the files. The archive
+is an ordinary tar file:
+
+```bash
+restic snapshots --tag keelhost-volume
+restic dump <snapshot> /<app>.tar | tar -tv
+```
 
 ## When a backup fails
 
@@ -45,6 +96,13 @@ log gets `backup.failed`. Common causes:
 - **Access denied / 403 in the output**: the key lacks one of the
   permissions above, or is for another bucket.
 - **"restic is not installed at /usr/bin/restic"**: `apt install restic`.
+- **"The last backup is not complete"**: the panel's own data is safe, but
+  the named database or app is missing. "its volume is not mounted": see the
+  [volumes runbook](volumes.md).
+- **An app hangs after a backup was cut off**: the helper resumes paused
+  apps when it starts, but a version from before app files were in the
+  backups does not (after `keel update rollback`). Look with
+  `docker ps --filter status=paused`, then `docker unpause <name>`.
 
 ## Protect the backups from a compromised server
 
@@ -104,11 +162,22 @@ every account, setting and secret with the ones from the backup.
    The previous `state.db`, its WAL files and `/etc/keelhost/master-key.cred`
    are kept as `*.before-restore-<time>`. Delete them once the panel works.
 5. Sign in with the old account and second factor. Update **Settings →
-   Server addresses** if the IP changed, then redeploy each app (images and
-   volumes are not restored).
+   Server addresses** if the IP changed.
+6. For each app with a volume, restore its files on the **Backups** page as
+   described above. This creates the volume. Do it before the first deploy,
+   or the app starts with an empty one.
+7. Deploy each app. Images are not in the backup.
 
 ## Not tested yet
 
 - Real Cloudflare R2, AWS S3 and Backblaze B2 (tested with restic 0.16.4
   against a local S3 server).
 - `keel restore --apply` with `systemd-creds` on a real server and a TPM.
+- The files of apps in a bucket on the internet. Tested so far: from the
+  files through the helper, the panel and restic 0.16.4 into a local S3
+  server and back; and, apart from that, a real ext4 volume with Docker and
+  `userns-remap` while its app writes.
+- Large volumes: how long a backup of 10 GiB or more takes. For 512 MiB of
+  new files restic used up to 243 MiB of memory, and 62 MiB when nothing had
+  changed. Not tried on a server with 1 GB.
+- restic 0.14 (Debian 12) with the files of apps.

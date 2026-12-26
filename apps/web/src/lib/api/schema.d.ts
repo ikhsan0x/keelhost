@@ -592,6 +592,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/volume/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_volume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{slug}/web-protection": {
         parameters: {
             query?: never;
@@ -817,6 +833,22 @@ export interface paths {
         put: operations["put_backup_target"];
         post?: never;
         delete: operations["delete_backup_target"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backups/volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_volume_snapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1334,6 +1366,8 @@ export interface components {
         BackupOverview: {
             /** Format: int64 */
             last_success_at?: number | null;
+            /** @description The files of an app are being put back. No backup runs meanwhile. */
+            restoring: boolean;
             running: boolean;
             /** @description Newest first. */
             runs: components["schemas"]["RunView"][];
@@ -1772,6 +1806,15 @@ export interface components {
             from: string;
             to: string;
         };
+        RestoreBody: {
+            /**
+             * @description Delete the current files before the backup is read, for a volume
+             *     without room for both. If the restore fails then, they are gone.
+             */
+            delete_first: boolean;
+            /** @description The snapshot's full id. */
+            snapshot: string;
+        };
         RunStarted: {
             /** Format: int64 */
             run_id: number;
@@ -1793,6 +1836,8 @@ export interface components {
             state: string;
             /** @description `manual` or `schedule`. */
             trigger: string;
+            /** @description The files of the apps, added one app at a time. */
+            volumes: components["schemas"]["VolumeRunView"][];
         };
         RuntimeLogs: {
             /** Format: int64 */
@@ -2072,6 +2117,31 @@ export interface components {
             size_bytes: number;
             /** Format: int64 */
             used_bytes?: number | null;
+        };
+        /** @description How one app's volume fared in a backup. */
+        VolumeRunView: {
+            app: string;
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            bytes_added: number;
+            /** @description Nothing could write to the volume while it was read. */
+            consistent: boolean;
+            /** Format: int64 */
+            files: number;
+            /** @description What went wrong, or which files were left out. */
+            note?: string | null;
+            /** @description `None` if it could not be backed up; `note` says why. */
+            snapshot_id?: string | null;
+        };
+        /** @description One app's files at one time. */
+        VolumeSnapshotView: {
+            app: string;
+            id: string;
+            /** @description The app exists and has a volume to put the files in. */
+            restorable: boolean;
+            /** @description When the backup ran (RFC 3339, as restic reports it). */
+            time: string;
         };
         /** @description An app's volume with its last known usage. */
         VolumeView: {
@@ -4351,6 +4421,67 @@ export interface operations {
             };
         };
     };
+    restore_volume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreBody"];
+            };
+        };
+        responses: {
+            /** @description Queued. The app is stopped until its files are in place */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no volume, or a backup or another restore is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     put_web_protection: {
         parameters: {
             query?: never;
@@ -4898,6 +5029,42 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_volume_snapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeSnapshotView"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

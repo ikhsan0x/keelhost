@@ -65,6 +65,12 @@ app container ──(no access to /run/keelhost, not mounted)
 | Another app or the internet reaches a database | Only on the app's own network, no published port, SCRAM passwords of 192 random bits | Done + tests |
 | A dump leaks or fills the disk | Written by the helper to a root-only file with a name it derives; fixed `pg_dump` command; the disk's reserve stays free; complete or not at all; reading it through the panel is audited | Done + tests |
 | An attacker in an app takes over its database server | Not prevented: the app's user is a superuser. The container holds only that app's data, cannot run files from its volume and has no capabilities | Residual risk (ADR-0019) |
+| Compromised panel reads or writes host files through `volume.export` or `volume.import` | A request names the app and one flag; the helper derives the path and works only while that app's own image is mounted; every open starts at the volume with `openat2` beneath, no links, no other mounts | Done + tests, fuzz target |
+| A forged or damaged archive from the bucket writes outside the volume | Names are relative and cannot hold `..`; nothing is written through a link, also not one the archive brings; owners stay in the container's range; no devices, no set-id bits; unpacked beside the old files, which it replaces only when complete | Done + tests, fuzz target (tried with 300,000 random inputs, not yet with libFuzzer) |
+| A backup leaves an app paused | Resumed as soon as the copy is made, after 20 seconds at the latest, also on errors and when the panel goes away; a helper that starts resumes what a crash left | Done + tests (fake; real Docker 29) |
+| Something writes to a volume while it is replaced | Refused while a container of the app runs; until the end the helper starts no container or task of that app and opens none of its files | Done + tests |
+| Half a volume passes for a backup | restic's input is closed only after the helper confirmed the archive, otherwise restic is killed first; an archive without its end is refused at restore | Done + tests (restic 0.16.4 against a local S3 server) |
+| App files in the bucket are read or changed by others | Encrypted and authenticated by restic like the panel's own data | Done + tests (restic 0.16.4 against a local S3 server) |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Host SSH (`keel ssh`, ADR-0013)

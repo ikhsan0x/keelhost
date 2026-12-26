@@ -12,6 +12,7 @@
 //! images/<app>.img      the filesystem image (0600); <app>.db.img for its database
 //! mnt/<app>/            its mount point
 //! mnt/<app>/data/       what the container sees, owned by the container's root
+//! mnt/<app>/.restore/   the new files while a backup is restored (see `restore`)
 //! dumps/<app>.dump      the newest dump of its database (see `dumps`)
 //! .sync                 written to ask `keelhost-volumes.service` to mount
 //! ```
@@ -31,14 +32,16 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use kh_protocol::{AppName, VolumeInfo, VolumeKind};
-use rustix::fs::{FallocateFlags, OFlags};
+use rustix::fs::{FallocateFlags, OFlags, ResolveFlags};
 
+use crate::archive::IdBase;
 use crate::invariants;
 
 /// Mount options of every volume. `noexec`: a volume holds data, and a
@@ -91,6 +94,22 @@ pub struct VolumeConfig {
     /// these elsewhere).
     pub mountinfo: PathBuf,
     pub sys_block: PathBuf,
+    /// A volume that uses at most this much is copied while its app is
+    /// paused, for at most this long (see `server::transfer`).
+    pub pause_max_bytes: u64,
+    pub pause_limit: Duration,
+    /// How long a backup or restore of a volume waits for the one before
+    /// it, which may still be cleaning up after it broke off.
+    pub transfer_wait: Duration,
+    /// Tells how many bytes a mounted volume uses (tests replace it: their
+    /// volumes are plain directories).
+    pub used_bytes: fn(&OwnedFd) -> std::io::Result<u64>,
+}
+
+fn used_bytes(mount: &OwnedFd) -> std::io::Result<u64> {
+    let st = rustix::fs::fstatvfs(mount)?;
+    let blocks = st.f_blocks.saturating_sub(st.f_bfree);
+    Ok(blocks.saturating_mul(st.f_frsize))
 }
 
 impl VolumeConfig {
@@ -104,6 +123,10 @@ impl VolumeConfig {
             min_free_bytes: 1024 * 1024 * 1024,
             mountinfo: PathBuf::from("/proc/self/mountinfo"),
             sys_block: PathBuf::from("/sys/block"),
+            pause_max_bytes: 2 * 1024 * 1024 * 1024,
+            pause_limit: Duration::from_secs(20),
+            transfer_wait: Duration::from_secs(5 * 60),
+            used_bytes,
         }
     }
 }
@@ -599,6 +622,25 @@ impl Volumes {
         let p = paths(&self.config.dir, id);
         self.check_data(&p)?;
         Ok(p.data)
+    }
+
+    /// Host ids of the container's root, which volumes belong to.
+    pub fn id_base(&self) -> Result<IdBase, VolumeError> {
+        self.owner().map(|(uid, gid)| IdBase { uid, gid })
+    }
+
+    /// The root of a mounted volume, one level above what its containers
+    /// see. A restore prepares the new files there.
+    pub fn open_mount(&self, id: &VolumeId) -> Result<OwnedFd, VolumeError> {
+        self.bind_source(id)?;
+        rustix::fs::openat2(
+            rustix::fs::CWD,
+            paths(&self.config.dir, id).mount,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+        )
+        .map_err(|e| io("opening the volume", e))
     }
 
     /// Size of the volume's image in bytes.
