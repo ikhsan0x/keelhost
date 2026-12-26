@@ -43,11 +43,31 @@ UDP, for everyone or for up to 8 addresses.
 A blocked address or network (`203.0.113.7`, `198.51.100.0/24`,
 `2001:db8::/32`) cannot reach your apps or the ports you opened. It can
 still try SSH: the panel can never close SSH, so that no mistake locks you
-out. Use [`keel ssh harden`](ssh.md) there.
+out. Failed logins are blocked by themselves (see below), and
+[`keel ssh harden`](ssh.md) turns passwords off altogether.
 
 If your domains go through Cloudflare's proxy (orange cloud), the server
 sees Cloudflare's addresses and not the visitor's. Block visitors in
 Cloudflare then. Records that Keelhost creates are not proxied.
+
+## Failed SSH logins
+
+Ten failed logins within ten minutes block an address from SSH for an hour,
+and for a day the next time in the same week. This is on by default and also
+works while the firewall is off. Addresses you logged in from during the
+last 30 days are never blocked, open sessions are not cut, and your apps stay
+reachable for everyone. The design is in
+[ADR-0028](../adr/0028-ssh-login-guard.md).
+
+- See and lift blocks in the panel under **Firewall**, or on the server with
+  `sudo keel firewall status` and `sudo keel firewall unblock 203.0.113.7`.
+- Blocked yourself, for example on a new connection? Wait an hour, use
+  another connection (your phone's), or run the `unblock` command on your
+  provider's console.
+- **Cannot read the SSH log** in the panel: check that
+  `sudo journalctl _COMM=sshd -n 5` shows logins.
+- The list is empty after a restart of the server. Whoever goes on guessing
+  is back on it within minutes.
 
 ## With ufw
 
@@ -72,6 +92,7 @@ when ufw is on. To use only one of them, either leave Keelhost's off or run
 ```sh
 sudo keel firewall status
 sudo nft list table inet keelhost
+sudo nft list table inet keelhost_ssh
 journalctl -u keelhost-helper -u keelhost-hostfw | grep -i firewall
 ```
 
@@ -86,8 +107,8 @@ journalctl -u keelhost-helper -u keelhost-hostfw | grep -i firewall
 
 ## Tests
 
-`tests/security/helper_firewall.rs` runs the real helper against stand-ins
-for `nft`, `sshd` and `systemctl`. `tests/integration/firewall_network.rs`
+`tests/security/helper_firewall.rs` and `helper_ssh_guard.rs` run the real
+helper against stand-ins for `nft`, `sshd`, `systemctl` and `journalctl`. `tests/integration/firewall_network.rs`
 sends real packets through the kernel's nftables. It changes the firewall of
 the network namespace it runs in and refuses to run anywhere but an empty
 one:

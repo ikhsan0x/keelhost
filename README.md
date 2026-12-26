@@ -73,7 +73,8 @@ Working now (alpha):
   recovery codes, `keel recover` for a lost account, a fresh second factor for
   risky actions, a hash-chained audit log, secrets sealed with a master key
   kept in `systemd-creds`, a host firewall that closes every port but SSH, 80
-  and 443 and undoes a change that would lock you out, network rules that keep
+  and 443 and undoes a change that would lock you out, blocking of addresses
+  that guess SSH passwords, network rules that keep
   containers away from the host and cloud metadata, key-only SSH with
   automatic rollback, and automatic security updates.
 - **Updates**: `keel update` installs a newer release after checking its
@@ -387,6 +388,7 @@ Run on the server over SSH. `keel help` prints the same list.
 | `keel restore [SNAPSHOT\|latest] [--apply]` | Download a backup and check it; with `--apply`, replace `state.db` and the master key (root, panel stopped). |
 | `keel firewall status` | Show the firewall's rules and whether they are in use (root). |
 | `keel firewall off` | Turn the firewall off from your provider's console; the rules are kept (root). |
+| `keel firewall unblock ADDRESS` | Let an address that was blocked after failed SSH logins try again (root). |
 | `keel firewall on` | Turn it on again. Works only while you are logged in over SSH (root). |
 | `keel ssh status` | Show the SSH login settings and who can log in with a key. |
 | `keel ssh harden [--root-login no\|prohibit-password] [--minutes N] [--dry-run]` | Key-only SSH logins, rolled back after N minutes (default 10) unless confirmed (root). |
