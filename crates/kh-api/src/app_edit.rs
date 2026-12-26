@@ -103,7 +103,7 @@ pub(crate) async fn put_domains(
     auth.require(RiskLevel::Medium, state.now())?;
     let row = load(&state, &raw)?;
     let app = slug(&row.slug)?;
-    let domains = validate_domains(&body.domains)?;
+    let domains = validate_domains(&state, &body.domains)?;
     if !state
         .store
         .set_app_domains(&row.slug, &domains, state.now())?

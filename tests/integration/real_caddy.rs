@@ -1,5 +1,6 @@
-//! The web protection of an app (ADR-0029) through a real Caddy, with the
-//! configuration Keelhost installs. Ignored by default:
+//! The web protection of an app (ADR-0029) and the panel's public address
+//! (ADR-0035) through a real Caddy, with the configuration Keelhost
+//! installs. Ignored by default:
 //!
 //!   packaging/caddy/build-caddy.sh /tmp/caddy
 //!   KEELHOST_TEST_CADDY=/tmp/caddy/caddy \
@@ -15,7 +16,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use keelhost_helper::caddy::CaddyAdmin;
-use kh_protocol::{AppName, ApplyRoute, Hostname, IpNet, Upstream, WebProtection};
+use keelhost_helper::public_api;
+use kh_protocol::{AppName, ApplyRoute, Hostname, IpNet, SetPublicApi, Upstream, WebProtection};
 use serde_json::{Value, json};
 
 struct Caddy {
@@ -37,6 +39,10 @@ fn free_port() -> u16 {
 }
 
 fn start(dir: &Path) -> Caddy {
+    start_with(dir, |_| {})
+}
+
+fn start_with(dir: &Path, change: impl Fn(&mut Value)) -> Caddy {
     let program = std::env::var("KEELHOST_TEST_CADDY").expect("KEELHOST_TEST_CADDY=<path>");
     let bootstrap = include_str!("../../packaging/caddy/bootstrap.json");
     let mut config: Value = serde_json::from_str(bootstrap).unwrap();
@@ -51,6 +57,7 @@ fn start(dir: &Path) -> Caddy {
         .as_object_mut()
         .unwrap()
         .remove("read_header_timeout");
+    change(&mut config);
     let file = dir.join("caddy.json");
     std::fs::write(&file, config.to_string()).unwrap();
     let process = Command::new(program)
@@ -239,4 +246,160 @@ fn protection_through_a_real_caddy() {
     let _ = slow.read_to_end(&mut Vec::new());
     let took = began.elapsed().as_secs_f64();
     assert!((8.0..14.0).contains(&took), "cut off after {took} s");
+}
+
+/// Stands in for the panel's second listener: remembers what it got and
+/// answers 202.
+fn second_listener() -> std::sync::mpsc::Receiver<String> {
+    let listener = TcpListener::bind(("127.0.0.1", public_api::PORT)).unwrap();
+    let (tell, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let mut head = String::new();
+            while let Some(Ok(line)) = lines
+                .next()
+                .filter(|l| l.as_ref().is_ok_and(|l| !l.is_empty()))
+            {
+                head += &line.to_ascii_lowercase();
+                head.push('\n');
+            }
+            let _ = tell.send(head);
+            let answer = "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    got
+}
+
+/// A request over TLS, with Caddy's own test certificate. Returns the status.
+fn https(port: u16, host: &str, method: &str, path: &str, more: &[&str]) -> String {
+    let out = Command::new("curl")
+        .args([
+            "-sk",
+            "--noproxy",
+            "*",
+            "--max-time",
+            "10",
+            "--path-as-is",
+            "-o",
+            "/dev/null",
+        ])
+        .args(["-w", "%{http_code}", "-X", method])
+        .args(["--resolve", &format!("{host}:{port}:127.0.0.1")])
+        .args(more)
+        .arg(format!("https://{host}:{port}{path}"))
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+#[ignore = "needs KEELHOST_TEST_CADDY=<path of a Caddy 2.11 program>, curl and port 8471"]
+fn the_public_address_through_a_real_caddy() {
+    let dir = tempfile::tempdir().unwrap();
+    // Certificates from Caddy's local authority, and no port 80.
+    let caddy = start_with(dir.path(), |config| {
+        config["apps"]["http"]["servers"]["keelhost"]["automatic_https"] =
+            json!({ "disable_redirects": true });
+        config["apps"]["http"]["servers"]["keelhost"]["tls_connection_policies"] = json!([{}]);
+        config["apps"]["tls"] = json!({
+            "automation": { "policies": [{ "issuers": [{ "module": "internal" }] }] }
+        });
+        config["apps"]["pki"] =
+            json!({ "certificate_authorities": { "local": { "install_trust": false } } });
+    });
+    let got = second_listener();
+    let host = "hooks.example.com";
+    let open = |host: Option<&str>| {
+        let host = host.map(|h| Hostname::parse(h).unwrap());
+        public_api::set(&caddy.admin, &SetPublicApi { host }).unwrap();
+    };
+    open(Some(host));
+    // The certificate comes a moment after the route.
+    let end = Instant::now() + Duration::from_secs(20);
+    while https(caddy.port, host, "GET", "/", &[]) != "404" {
+        assert!(Instant::now() < end, "no certificate");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(got.try_recv().is_err(), "a stranger's GET / got through");
+
+    let cookie = [
+        "-H",
+        "Cookie: __Host-kh_session=stolen",
+        "-H",
+        "X-Test: kept",
+    ];
+    for (method, path) in [
+        ("POST", "/hooks/0123456789abcdef0123456789abcdef"),
+        ("POST", "/api/apps/blog/deploy"),
+        ("GET", "/api/jobs/7"),
+    ] {
+        assert_eq!(
+            https(caddy.port, host, method, path, &cookie),
+            "202",
+            "{path}"
+        );
+        let head = got.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            head.starts_with(&format!("{} {path} http/1.1", method.to_lowercase())),
+            "{head}"
+        );
+        assert!(head.contains("host: hooks.example.com"), "{head}");
+        assert!(
+            head.contains("x-test: kept") && !head.contains("cookie"),
+            "{head}"
+        );
+    }
+    for (method, path) in [
+        ("GET", "/"),
+        ("GET", "/hooks/0123456789abcdef0123456789abcdef"),
+        ("POST", "/hooks"),
+        ("GET", "/api/apps"),
+        ("GET", "/api/apps/blog/deploy"),
+        ("DELETE", "/api/apps/blog"),
+        ("POST", "/api/apps/blog/x/deploy"),
+        ("POST", "/api/apps/blog/stop"),
+        ("POST", "/api/auth/login"),
+        ("POST", "/api/jobs/7"),
+        ("POST", "/hooks/../api/auth/login"),
+        ("POST", "/api/apps/../auth/login"),
+        ("PUT", "/api/settings/public-api"),
+    ] {
+        assert_eq!(
+            https(caddy.port, host, method, path, &cookie),
+            "404",
+            "{method} {path}"
+        );
+        assert!(got.try_recv().is_err(), "{method} {path} got through");
+    }
+    // Another name does not lead there.
+    assert_ne!(
+        https(caddy.port, "blog.example.com", "POST", "/hooks/x", &[]),
+        "202"
+    );
+    // Closed again.
+    open(None);
+    assert_ne!(https(caddy.port, host, "POST", "/hooks/x", &[]), "202");
+    assert!(got.try_recv().is_err());
+}
+
+/// Tokens and signatures never travel in the clear.
+#[test]
+#[ignore = "needs KEELHOST_TEST_CADDY=<path of a Caddy 2.11 program>"]
+fn the_public_address_answers_only_over_https() {
+    let dir = tempfile::tempdir().unwrap();
+    let caddy = start(dir.path());
+    let host = Some(Hostname::parse("blog.example.com").unwrap());
+    public_api::set(&caddy.admin, &SetPublicApi { host }).unwrap();
+    let mut s = TcpStream::connect(("127.0.0.1", caddy.port)).unwrap();
+    s.write_all(
+        b"POST /hooks/x HTTP/1.1\r\nHost: blog.example.com\r\nContent-Length: 0\r\n\
+          Connection: close\r\n\r\n",
+    )
+    .unwrap();
+    let mut text = String::new();
+    s.read_to_string(&mut text).unwrap();
+    assert!(text.starts_with("HTTP/1.1 404"), "{text}");
 }

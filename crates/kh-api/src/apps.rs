@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use kh_core::{AppSlug, JobKind, RiskLevel, Source, Template};
-use kh_deploy::env_scope;
+use kh_deploy::{env_scope, settings as keys};
 use kh_protocol::{EnsureVolume, EnvName, EnvValue, Hostname, ImageRef, MountPath};
 use kh_store::apps::{AppLimits, AppRow, AppVolume, DeploymentRow, NewApp};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use crate::access::Caller;
 use crate::databases::{CacheView, DatabaseView, cache_view, database_view};
 use crate::error::ErrorBody;
 use crate::git_access::{GitAccessBody, GitAccessView, git_access_view, save_token, try_token};
-use crate::jobs::{JobView, enqueue};
+use crate::jobs::{JobView, enqueue, waiting};
 use crate::schedules::{AutoDeployView, auto_deploy_view};
 use crate::session::Authed;
 use crate::web_protection::AppWebProtection;
@@ -400,21 +400,34 @@ pub(crate) fn load(state: &AppState, raw: &str) -> ApiResult<AppRow> {
     state.store.app(s.as_str())?.ok_or(ApiError::NotFound)
 }
 
-pub(crate) fn validate_domains(domains: &[String]) -> ApiResult<Vec<String>> {
+/// One name, no wildcard, in lower case.
+pub(crate) fn valid_host(raw: &str) -> ApiResult<String> {
+    let host = Hostname::parse(&raw.trim().to_ascii_lowercase()).map_err(ApiError::BadRequest)?;
+    if host.is_wildcard() {
+        return Err(ApiError::bad(
+            "wildcard domains need DNS-01, which is not in this version",
+        ));
+    }
+    Ok(host.as_str().to_owned())
+}
+
+pub(crate) fn validate_domains(state: &AppState, domains: &[String]) -> ApiResult<Vec<String>> {
     if domains.is_empty() || domains.len() > MAX_DOMAINS {
         return Err(ApiError::bad(format!("give 1 to {MAX_DOMAINS} domains")));
     }
     let mut out: Vec<String> = Vec::with_capacity(domains.len());
     for d in domains {
-        let host = Hostname::parse(&d.trim().to_ascii_lowercase()).map_err(ApiError::BadRequest)?;
-        if host.is_wildcard() {
-            return Err(ApiError::bad(
-                "wildcard domains need DNS-01, which is not in this version",
-            ));
+        let host = valid_host(d)?;
+        if !out.contains(&host) {
+            out.push(host);
         }
-        if !out.iter().any(|o| o == host.as_str()) {
-            out.push(host.as_str().to_owned());
-        }
+    }
+    if let Some(host) = state.store.setting(keys::PUBLIC_API_HOST)?
+        && out.contains(&host)
+    {
+        return Err(ApiError::Conflict(format!(
+            "{host} is the public address in Settings"
+        )));
     }
     Ok(out)
 }
@@ -463,7 +476,7 @@ pub(crate) async fn create_app(
         ));
     }
     let internal_port = container_port(&source, req.internal_port)?;
-    let domains = validate_domains(&req.domains)?;
+    let domains = validate_domains(&state, &req.domains)?;
     let limits = req.limits.unwrap_or_default().validate()?;
     let volume = req.volume.as_ref().map(VolumeBody::validate).transpose()?;
     if let Some(v) = &volume {
@@ -566,7 +579,7 @@ pub(crate) async fn delete_app(
 
 #[utoipa::path(post, path = "/api/apps/{slug}/deploy", tag = "apps",
     params(("slug" = String, Path, description = "App slug")),
-    responses((status = 202, body = JobView, description = "Deploy queued"),
+    responses((status = 202, body = JobView, description = "Deploy queued, or the one that is waiting already"),
         (status = 403, body = ErrorBody, description = "Step-up required")))]
 pub(crate) async fn deploy_app(
     State(state): State<AppState>,
@@ -575,13 +588,15 @@ pub(crate) async fn deploy_app(
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     auth.require(RiskLevel::Medium, state.now())?;
     let row = load(&state, &raw)?;
-    let job = enqueue(
-        &state,
-        auth.actor(),
-        &JobKind::Deploy {
-            app: slug(&row.slug)?,
-        },
-    )?;
+    let kind = JobKind::Deploy {
+        app: slug(&row.slug)?,
+    };
+    // A deploy that has not begun will take whatever is newest when it does,
+    // so a second one behind it would only repeat it.
+    let job = match waiting(&state, &kind)? {
+        Some(job) => job,
+        None => enqueue(&state, auth.actor(), &kind)?,
+    };
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 

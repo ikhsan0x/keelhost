@@ -47,6 +47,12 @@ impl From<JobRow> for JobView {
     }
 }
 
+/// The job of this kind that waits for its first try, if there is one.
+pub(crate) fn waiting(state: &AppState, kind: &JobKind) -> ApiResult<Option<JobView>> {
+    let json = serde_json::to_string(kind).map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(state.store.waiting_job(&json)?.map(Into::into))
+}
+
 /// Queues a job, records it and wakes the worker.
 /// `actor` goes to the audit log.
 pub(crate) fn enqueue(state: &AppState, actor: &str, kind: &JobKind) -> ApiResult<JobView> {

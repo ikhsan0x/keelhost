@@ -1,5 +1,7 @@
 //! Changes to an existing app, and rollback deployments (ADR-0015).
 
+use rusqlite::OptionalExtension;
+
 use crate::apps::{AppLimits, is_unique_violation, state};
 use crate::{Result, Store, StoreError};
 
@@ -56,6 +58,18 @@ impl Store {
         }
         tx.commit()?;
         Ok(true)
+    }
+
+    /// The app that has this domain.
+    pub fn domain_owner(&self, host: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT app_slug FROM app_domains WHERE hostname = ?1",
+                [host],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// Records whether the owner wants the app to be down.

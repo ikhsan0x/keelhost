@@ -100,6 +100,13 @@ impl Helper for FakeHelper {
                 change: RouteChange::Created,
             },
             Operation::CaddyRemoveRoute(_) => OkDetail::RouteRemoved { existed: true },
+            Operation::CaddySetPublicApi(a) => match a.host {
+                Some(_) => OkDetail::RouteApplied {
+                    route_id: "kh-public-api".into(),
+                    change: RouteChange::Created,
+                },
+                None => OkDetail::RouteRemoved { existed: true },
+            },
             Operation::DockerAppStatus(_) => OkDetail::AppStatus {
                 state: if *self.missing.lock().unwrap() {
                     kh_protocol::ContainerState::Missing
@@ -390,6 +397,38 @@ async fn remove_app_removes_route_containers_and_record() {
     );
     assert!(store.app("blog").unwrap().is_none());
     assert!(store.secrets(&env_scope("blog")).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_public_address_follows_the_setting() {
+    let (d, store, helper) = setup(true);
+    let hosts = || {
+        let mut ops = helper.ops.lock().unwrap();
+        let host = |op: Operation| match op {
+            Operation::CaddySetPublicApi(a) => a.host.map(|h| h.as_str().to_owned()),
+            other => panic!("{other:?}"),
+        };
+        ops.drain(..).map(host).collect::<Vec<_>>()
+    };
+    let apply = job(&JobKind::ApplyPublicApi);
+    d.run(&apply).await.unwrap();
+    assert_eq!(hosts(), [None]);
+    // Nothing to do when the panel starts without one.
+    settle_public_api(&store, &*d.helper, true).await;
+    assert!(hosts().is_empty());
+
+    let key = settings::PUBLIC_API_HOST;
+    store.set_setting(key, "hooks.example.com").unwrap();
+    d.run(&apply).await.unwrap();
+    settle_public_api(&store, &*d.helper, true).await;
+    let open = Some("hooks.example.com".to_owned());
+    assert_eq!(hosts(), [open.clone(), open]);
+    // Another program has the port: nothing may lead there.
+    settle_public_api(&store, &*d.helper, false).await;
+    assert_eq!(hosts(), [None]);
+
+    *helper.refuse.lock().unwrap() = Some("caddy.set_public_api");
+    assert!(!d.run(&apply).await.unwrap_err().retryable);
 }
 
 const GIT_SOURCE: &str = r#"{"kind":"git_dockerfile","url":"https://git.example.com/team/blog.git","branch":"main","dockerfile":"docker/web.Dockerfile"}"#;

@@ -529,6 +529,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/push-webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes a webhook for the app, in place of an earlier one. It does
+         *     something only while automatic deploys are on.
+         * @description API tokens cannot use this.
+         */
+        post: operations["create_push_webhook"];
+        /**
+         * Ends the app's webhook. New commits are still found every 5 minutes.
+         * @description API tokens cannot use this.
+         */
+        delete: operations["delete_push_webhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{slug}/restart": {
         parameters: {
             query?: never;
@@ -1507,6 +1532,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/public-api": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Opens the public address, or moves it. Webhooks have the new address
+         *     right away; the Git hosts have to be told.
+         * @description API tokens cannot use this.
+         */
+        put: operations["put_public_api"];
+        post?: never;
+        /**
+         * Closes the public address. It only takes access away, so it needs no
+         *     fresh second factor. Webhooks stay, and work again under a new address.
+         * @description API tokens cannot use this.
+         */
+        delete: operations["delete_public_api"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup": {
         parameters: {
             query?: never;
@@ -1875,6 +1926,7 @@ export interface components {
             enabled: boolean;
             /** @description Why the last look for new commits failed. */
             error?: string | null;
+            webhook?: components["schemas"]["PushWebhookView"] | null;
         };
         BackupOverview: {
             /** Format: int64 */
@@ -2478,6 +2530,32 @@ export interface components {
             /** @description App and build log lines may be sent to the provider. */
             share_logs: boolean;
         };
+        PublicApiBody: {
+            /** @description A name of its own, such as `hooks.example.com`. No app may have it. */
+            host: string;
+        };
+        PushWebhookCreated: {
+            /** @description For the secret field at the Git host. Shown once. */
+            secret: string;
+            url: string;
+        };
+        PushWebhookView: {
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description When the Git host last sent something with the right secret, to the
+             *     minute.
+             */
+            last_ok_at?: number | null;
+            /**
+             * Format: int64
+             * @description When something with a wrong secret, or none, last came.
+             */
+            last_refused_at?: number | null;
+            /** @description Null while there is no public address. */
+            url?: string | null;
+        };
         RecoverBegin: {
             /** @description Printed by `keel recover` on the server. */
             token: string;
@@ -2587,6 +2665,11 @@ export interface components {
             alerts_webhook_configured: boolean;
             /** @description True when a Cloudflare token is stored. The token is never returned. */
             cloudflare_configured: boolean;
+            /**
+             * @description The name under which the internet reaches webhooks and deploys with
+             *     an API token. Null while that is closed.
+             */
+            public_api_host?: string | null;
         };
         SetupBegin: {
             /** @description Printed by `keel bootstrap-token` on the server. */
@@ -3487,7 +3570,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description While on, the branch is looked at every 5 minutes */
+            /** @description While on, the branch is looked at every 5 minutes, and when the webhook reports a push */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3907,7 +3990,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deploy queued */
+            /** @description Deploy queued, or the one that is waiting already */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -4811,6 +4894,85 @@ export interface operations {
             };
             /** @description The helper or Docker did not answer */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_push_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secret is shown only in this answer */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushWebhookCreated"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app does not come from Git, or there is no public address */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_push_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It stops working at once */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such app, or it has no webhook */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7358,6 +7520,85 @@ export interface operations {
                 content?: never;
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_public_api: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicApiBody"];
+            };
+        };
+        responses: {
+            /** @description Saved; the job sets DNS and the route */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description An app has this name, or the port behind it is taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_public_api: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The panel answers nothing there from now on; the job removes the route */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description It was not open */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

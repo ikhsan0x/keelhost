@@ -61,6 +61,7 @@ fn setup(source_json: &str) -> Setup {
         key: Arc::new(MasterKey::generate().unwrap()),
         fetcher: branch.clone(),
         jobs: Arc::new(Notify::new()),
+        pushes: Arc::new(Pushes::default()),
         clock: Arc::new(|| 100),
     };
     Setup {
@@ -72,7 +73,7 @@ fn setup(source_json: &str) -> Setup {
 
 impl Setup {
     async fn check(&self) -> Checked {
-        self.auto.check("blog").await.unwrap()
+        self.auto.check("blog", Reason::Round).await.unwrap()
     }
 
     /// Plays the worker: ends the queued job, as a deploy of `commit`.
@@ -93,7 +94,7 @@ impl Setup {
 async fn each_commit_is_deployed_once_even_if_it_fails() {
     let s = setup(GIT);
     assert_eq!(s.check().await, Checked::Queued);
-    assert_eq!(s.check().await, Checked::Skipped, "the deploy still waits");
+    assert_eq!(s.check().await, Checked::Busy, "the deploy still waits");
     s.work("aaa", false);
     assert_eq!(s.check().await, Checked::Unchanged);
     *s.branch.0.lock().unwrap() = Some("bbb");
@@ -173,4 +174,87 @@ async fn a_private_repository_is_asked_with_its_token() {
         error.contains("access token could not be opened"),
         "{error}"
     );
+}
+
+/// Runs the whole loop while `during` acts, in made-up time.
+async fn running(s: Setup, during: impl AsyncFnOnce(Arc<Store>, Arc<Branch>, Arc<Pushes>)) {
+    let (store, branch, pushes) = (s.store, s.branch, s.auto.pushes.clone());
+    s.auto.run(during(store, branch, pushes)).await;
+}
+
+fn open_deploys(store: &Store) -> usize {
+    let jobs = store.recent_jobs(None, 50).unwrap();
+    let open = |j: &&kh_store::jobs::JobRow| matches!(j.state.as_str(), "queued" | "running");
+    jobs.iter().filter(open).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_push_is_deployed_right_away() {
+    let s = setup(GIT);
+    running(s, async |store, _, pushes| {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(open_deploys(&store), 0, "the first round is later");
+        pushes.report("blog");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(open_deploys(&store), 1);
+        let events = store.audit_page(None, None, 10).unwrap();
+        assert!(events.iter().any(|e| e.detail == "aaa (webhook)"));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn pushes_during_a_build_come_to_one_more_build() {
+    let s = setup(GIT);
+    running(s, async |store, branch, pushes| {
+        pushes.report("blog");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let job = store.claim_job(100).unwrap().expect("the first deploy");
+        for commit in ["bbb", "ccc", "ddd"] {
+            *branch.0.lock().unwrap() = Some(commit);
+            pushes.report("blog");
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+        assert_eq!(open_deploys(&store), 1, "only the one that runs");
+        store.finish_job(job.id, "succeeded", None, 100).unwrap();
+        tokio::time::sleep(BUSY_WAIT * 2).await;
+        assert_eq!(open_deploys(&store), 1);
+        assert_eq!(
+            store.auto_deploy("blog").unwrap().seen_commit.as_deref(),
+            Some("ddd")
+        );
+        assert_eq!(store.recent_jobs(None, 50).unwrap().len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_without_a_new_commit_deploys_nothing() {
+    let s = setup(GIT);
+    let id = s.store.create_deployment("blog", 1).unwrap();
+    s.store.start_build(id, Some("aaa")).unwrap();
+    running(s, async |store, _, pushes| {
+        // A replayed request, over and over.
+        for _ in 0..100 {
+            pushes.report("blog");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        assert!(store.recent_jobs(None, 50).unwrap().is_empty());
+        // Turned off, a push does nothing either.
+        store.set_auto_deploy("blog", false).unwrap();
+        pushes.report("blog");
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(pushes.waiting().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_push_that_no_webhook_told_of_is_found_by_the_next_round() {
+    let s = setup(GIT);
+    running(s, async |store, _, _| {
+        tokio::time::sleep(FIRST_CHECK + Duration::from_secs(1)).await;
+        assert_eq!(open_deploys(&store), 1);
+    })
+    .await;
 }

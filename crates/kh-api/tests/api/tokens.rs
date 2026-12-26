@@ -57,7 +57,12 @@ fn request(name: &str, rights: &[&str], apps: Option<&[&str]>) -> Value {
     json!({"name": name, "rights": rights, "apps": apps, "expires_in_days": 30})
 }
 
-async fn make(h: &mut Harness, name: &str, rights: &[&str], apps: Option<&[&str]>) -> String {
+pub(super) async fn make(
+    h: &mut Harness,
+    name: &str,
+    rights: &[&str],
+    apps: Option<&[&str]>,
+) -> String {
     let r = h
         .call("POST", "/api/tokens", Some(request(name, rights, apps)))
         .await;
@@ -65,7 +70,7 @@ async fn make(h: &mut Harness, name: &str, rights: &[&str], apps: Option<&[&str]
     r.body["token"].as_str().unwrap().to_owned()
 }
 
-async fn step_up(h: &mut Harness) {
+pub(super) async fn step_up(h: &mut Harness) {
     let code = h.code();
     let r = h
         .call("POST", "/api/auth/step-up", Some(json!({"code": code})))
@@ -73,7 +78,7 @@ async fn step_up(h: &mut Harness) {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
 }
 
-async fn add_app(h: &mut Harness, slug: &str) {
+pub(super) async fn add_app(h: &mut Harness, slug: &str) {
     let mut body = app_body();
     body["slug"] = json!(slug);
     body["domains"] = json!([format!("{slug}.example.com")]);

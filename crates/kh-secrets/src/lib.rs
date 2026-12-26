@@ -8,16 +8,19 @@
 //! - [`passkey`]: the server side of WebAuthn.
 //! - [`token`]: random tokens (sessions, bootstrap, recovery codes) that
 //!   are stored only as SHA-256 hashes.
+//! - [`hook`]: the shared secret of a webhook and how Git hosts sign.
 //!
 //! Nothing in this crate logs, and every type holding a secret redacts it
 //! in `Debug`.
 
+pub mod hook;
 pub mod passkey;
 pub mod password;
 pub mod token;
 pub mod totp;
 pub mod vault;
 
+pub use hook::HookSecret;
 pub use token::Token;
 pub use totp::TotpSecret;
 pub use vault::MasterKey;
