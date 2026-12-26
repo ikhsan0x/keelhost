@@ -1,34 +1,26 @@
 # Runbook: install Keelhost on a VPS
 
-Status: written in phase 1 and checked with `--dry-run` only. The firewall
-rules were applied and removed in a container (container to host traffic
-was blocked, then allowed again). Nobody has run the whole installer on a
-real VPS yet; the first person to do so should record the results at the
-end of this file.
+Status: run for real on Vultr with Ubuntu 24.04 (`docs/runbooks/e2e-vultr.md`
+has the results). Debian 12 has not been tried on a real VPS yet.
 
 ## You need
 
 - A fresh, disposable VPS: Ubuntu 24.04 or Debian 12, at least 1 GB RAM,
   5 GB free disk, a public IPv4 address, SSH key login.
-- A release bundle: a directory with `keelhost`, `keelhost-helper`, `keel`,
-  `caddy` and `web/` (the built UI). Until releases are published, build it:
-
-  ```sh
-  cargo build --release -p keelhost -p keelhost-helper -p keel
-  (cd apps/web && bun install --frozen-lockfile && bun run build)
-  packaging/caddy/build-caddy.sh dist/
-  cp target/release/{keelhost,keelhost-helper,keel} dist/
-  cp -R apps/web/build dist/web
-  ```
-
+- An unpacked release: `keelhost-<version>/`, with `packaging/` (the
+  installer) and `bundle/` (the programs and the web UI). Step 1 of the
+  [README](../../README.md#1-get-keelhost) says how to download and check
+  one, or how to build it. The installer also takes a directory with
+  `keelhost`, `keelhost-helper`, `keel`, `caddy` and `web/` of your own:
+  `--bundle DIR`.
 - For HTTPS on real domains: a Cloudflare zone and an API token with
   Zone · DNS · Edit on that zone only.
 
 ## Steps
 
-1. Copy the repository's `packaging/` directory and the bundle to the server.
-2. Preview: `sudo packaging/installer/install.sh --bundle dist --dry-run`
-3. Install: `sudo packaging/installer/install.sh --bundle dist`. Add
+1. Unpack the release on the server and go into its directory.
+2. Preview: `sudo packaging/installer/install.sh --dry-run`
+3. Install: `sudo packaging/installer/install.sh`. Add
    `--harden-ssh` to allow SSH keys only; then confirm from a new SSH
    login as the installer says (`docs/runbooks/ssh.md`).
 4. On your computer: `ssh -L 8470:127.0.0.1:8470 you@server`, then open
@@ -62,6 +54,10 @@ end of this file.
   (`docs/runbooks/docker-vs-ufw-port-scan.md`).
 - `docker run --rm alpine wget -T3 -qO- http://169.254.169.254/` fails.
 - `free -m` while idle with one app deployed (the blueprint's 1 GB target).
+
+## Update
+
+`sudo keel update`; see [update.md](update.md).
 
 ## Undo
 

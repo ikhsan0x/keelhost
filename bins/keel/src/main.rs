@@ -1,10 +1,12 @@
 //! `keel`: break-glass admin CLI, run on the server over SSH.
 //!
-//! `bootstrap-token`, `recover`, `gen-master-key`, `snapshots`, `restore`
-//! and `ssh` work today; `lockdown` and `ai off` come in later phases.
+//! `bootstrap-token`, `recover`, `gen-master-key`, `update`, `snapshots`,
+//! `restore` and `ssh` work today; `lockdown` and `ai off` come in later
+//! phases.
 
 mod restore;
 mod ssh;
+mod update;
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,12 @@ commands:
                    minutes) and sign out every session; the panel's /recover
                    page then sets a new password and authenticator
   gen-master-key   print a new random master key (hex) for systemd-creds
+  version          print the installed version
+  update [--check] [--version X.Y.Z] [--from DIR]
+                   install a newer signed release; goes back by itself if it
+                   does not come up (root). --check only looks
+  update rollback [--yes]
+                   go back to the version before the last update (root)
   snapshots        list the off-site backups (root)
   restore [SNAPSHOT|latest] [--apply]
                    fetch a backup and check it; with --apply, replace
@@ -133,6 +141,13 @@ fn gen_master_key() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Only the number: `keel update` of other versions reads it.
+#[allow(clippy::print_stdout, reason = "the version is this command's output")]
+fn version() -> anyhow::Result<()> {
+    println!("{}", env!("CARGO_PKG_VERSION"));
+    Ok(())
+}
+
 fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
     match words {
         [] | ["help"] | ["--help"] | ["-h"] => {
@@ -142,6 +157,8 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
         ["bootstrap-token"] => bootstrap_token().map(|()| ExitCode::SUCCESS),
         ["recover"] => recover().map(|()| ExitCode::SUCCESS),
         ["gen-master-key"] => gen_master_key().map(|()| ExitCode::SUCCESS),
+        ["version" | "--version"] => version().map(|()| ExitCode::SUCCESS),
+        ["update", rest @ ..] => update::run(rest).map(|()| ExitCode::SUCCESS),
         ["snapshots"] => {
             let settings = restore::Settings::from_env();
             block_on(restore::snapshots(&settings)).map(|()| ExitCode::SUCCESS)

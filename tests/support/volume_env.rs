@@ -31,6 +31,9 @@ impl VolumeEnv {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
             std::fs::write(root.join("mountinfo"), "").unwrap();
             std::fs::create_dir(root.join("block")).unwrap();
+            // These tests connect once per request, faster than a busy machine
+            // notices that the connections before are closed.
+            c.max_connections = 64;
             let mut v = VolumeConfig::new(dir.clone());
             v.dir_owner = current_uid();
             v.owner = VolumeOwner::Fixed {

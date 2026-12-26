@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Keelhost installer for a fresh Ubuntu 24.04 or Debian 12 VPS.
 #
-#   sudo ./install.sh --bundle DIR [--harden-ssh] [--dry-run] [--yes]
+#   sudo ./install.sh [--bundle DIR] [--harden-ssh] [--dry-run] [--yes]
 #   sudo ./install.sh --uninstall [--purge] [--dry-run]
 #
 # DIR holds the release binaries (keelhost, keelhost-helper, keel, caddy)
-# and the built web UI in DIR/web. The other files come from this
-# repository's packaging/ directory, next to this script.
+# and the built web UI in DIR/web. In an unpacked release it is found by
+# itself. The other files come from the packaging/ directory this script
+# is in.
 #
 # --harden-ssh also runs `keel ssh harden` at the end (key-only logins,
 # rolled back after 10 minutes unless confirmed from a new SSH login).
 # --dry-run prints every change instead of making it. Read
 # docs/runbooks/install.md before running it on a real server.
+#
+# --update is only for `keel update`, which first saves what it needs to
+# go back to the old version.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -21,6 +25,7 @@ LIB=/usr/lib/keelhost
 WEB=/usr/share/keelhost/web
 ETC=/etc/keelhost
 STATE=/var/lib/keelhost
+RELEASES=/var/lib/keelhost-releases
 VOLUMES=/var/lib/keelhost-volumes
 UNITS=/etc/systemd/system
 MIN_RAM_MB=900
@@ -32,6 +37,8 @@ BUNDLE=""
 MODE=install
 PURGE=0
 HARDEN_SSH=0
+RESTART_CADDY=1
+RESTART_DOCKER=1
 
 log() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -61,7 +68,7 @@ write_file() {
 }
 
 usage() {
-	sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 	exit "${1:-0}"
 }
 
@@ -74,6 +81,7 @@ parse_args() {
 			;;
 		--dry-run) DRY_RUN=1 ;;
 		--yes | -y) ASSUME_YES=1 ;;
+		--update) MODE=update ;;
 		--uninstall) MODE=uninstall ;;
 		--purge) PURGE=1 ;;
 		--harden-ssh) HARDEN_SSH=1 ;;
@@ -104,18 +112,29 @@ preflight() {
 	ram_mb=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
 	((ram_mb >= MIN_RAM_MB)) || die "at least 1 GB RAM is needed (found ${ram_mb} MB)"
 	disk_mb=$(df -Pm /var | awk 'NR == 2 {print $4}')
-	((disk_mb >= MIN_DISK_MB)) || die "at least 5 GB free on /var is needed (found ${disk_mb} MB)"
+	((disk_mb >= MIN_DISK_MB)) || [[ $MODE == update ]] || die "at least 5 GB free on /var is needed (found ${disk_mb} MB)"
 	command -v systemd-creds >/dev/null || die "systemd-creds is missing (systemd 250 or newer is needed)"
 	if ! command -v ss >/dev/null; then
 		warn "ss (iproute2) is missing; skipping the check that ports 80 and 443 are free"
 	elif [[ -n $(ss -Hltn '( sport = :80 or sport = :443 )') ]]; then
 		systemctl is-active --quiet caddy || die "ports 80/443 are in use by another program; stop it first"
 	fi
+	# An unpacked release has bundle/ next to packaging/.
+	[[ -n $BUNDLE || ! -d $PKG/../bundle ]] || BUNDLE=$(cd "$PKG/../bundle" && pwd)
 	[[ -n $BUNDLE ]] || die "--bundle DIR is required"
 	local f
 	for f in keelhost keelhost-helper keel caddy web/200.html; do
 		[[ -e $BUNDLE/$f ]] || die "$BUNDLE/$f is missing"
 	done
+	if [[ $MODE == update ]]; then
+		[[ -x $LIB/keel && -f $ETC/master-key.cred ]] || ((DRY_RUN)) || die "Keelhost is not installed here"
+		# Apps stay up during an update: Docker and Caddy restart only when
+		# what they run with changes.
+		cmp -s "$PKG/docker/daemon.json" /etc/docker/daemon.json && RESTART_DOCKER=0
+		cmp -s "$BUNDLE/caddy" /usr/bin/caddy &&
+			cmp -s "$PKG/caddy/caddy-keelhost.conf" "$UNITS/caddy.service.d/keelhost.conf" && RESTART_CADDY=0
+		return 0
+	fi
 	if command -v docker >/dev/null && [[ -n $(docker ps -aq 2>/dev/null) ]]; then
 		warn "Docker already has containers. Turning on userns-remap hides them from Docker until it is turned off again."
 		confirm "Continue anyway?" || die "stopped; nothing was changed"
@@ -123,10 +142,21 @@ preflight() {
 }
 
 install_packages() {
+	local packages=(docker.io iptables ca-certificates git restic unattended-upgrades)
+	# Wait for another apt (often unattended-upgrades) instead of failing.
+	local apt=(env DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300)
+	local upgrade=()
+	if [[ $MODE == update ]]; then
+		# An update adds what the new version needs and leaves the versions
+		# that are here alone, so it never restarts Docker through apt.
+		upgrade=(--no-upgrade)
+		local states
+		states=$(dpkg-query -W -f '${db:Status-Status}\n' "${packages[@]}" 2>/dev/null) &&
+			! grep -qvx installed <<<"$states" && return 0
+	fi
 	log "Installing Docker, firewall tools, Git and restic from the distribution"
-	run env DEBIAN_FRONTEND=noninteractive apt-get update -q
-	run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io iptables ca-certificates git restic \
-		unattended-upgrades
+	run "${apt[@]}" update
+	run "${apt[@]}" install -y "${upgrade[@]}" "${packages[@]}"
 }
 
 create_users() {
@@ -260,8 +290,9 @@ start_services() {
 		keelhost-ssh-guard keelhost-helper keelhost
 	run systemctl start keelhost-volumes.path
 	run systemctl start keelhost-volumes.service
-	run systemctl restart docker
-	run systemctl restart keelhost-firewall caddy keelhost-helper keelhost
+	((!RESTART_DOCKER)) || run systemctl restart docker
+	((!RESTART_CADDY)) || run systemctl restart caddy
+	run systemctl restart keelhost-firewall keelhost-helper keelhost
 }
 
 print_next_steps() {
@@ -344,7 +375,7 @@ uninstall() {
 	run systemctl daemon-reload
 	if ((PURGE)); then
 		confirm "Delete $STATE and $ETC, including the master key and every app's settings?" || return 0
-		run rm -rf "$STATE" "$ETC"
+		run rm -rf "$STATE" "$ETC" "$RELEASES"
 		run userdel keelhost || true
 		# App data is never deleted by --yes alone: it needs an answer typed here.
 		if [[ -d $VOLUMES ]] && { ((!ASSUME_YES)) || ((DRY_RUN)); } &&
@@ -378,6 +409,7 @@ main() {
 	open_ufw
 	create_master_key
 	start_services
+	[[ $MODE == install ]] || return 0
 	print_next_steps
 	harden_ssh
 }
