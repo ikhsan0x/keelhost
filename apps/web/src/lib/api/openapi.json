@@ -6462,7 +6462,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Port the app listens on inside its container. Static sites always\nuse 8080, so this is ignored for them.",
+            "description": "Port the app listens on inside its container. Ignored for static\nsites, which use 8080, and for `git_auto`, which has a port of its own.",
             "minimum": 0
           },
           "limits": {
@@ -8466,6 +8466,56 @@
           },
           {
             "type": "object",
+            "description": "A Git repository that Keelhost builds by what it holds: with its\nDockerfile, or as an app for Node or Bun, or as a site.",
+            "required": [
+              "url",
+              "branch",
+              "kind"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "build_command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Replaces the build step: a program and its arguments, not a line\nfor a shell. Empty to use what the repository says."
+              },
+              "folder": {
+                "type": "string",
+                "description": "The app's folder in the repository; empty for the top one."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "git_auto"
+                ]
+              },
+              "port": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The port the app listens on, for one that ignores the `PORT`\nvariable. Absent to use what is found.",
+                "minimum": 0
+              },
+              "start_command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Replaces the command that starts the app, in the same form."
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "An app from a template, which has a way of its own to be created.",
             "required": [
               "template",
@@ -8910,7 +8960,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Port the app listens on inside its container. Static sites always\nuse 8080, so this is ignored for them.",
+            "description": "Port the app listens on inside its container. Ignored for static\nsites, which use 8080, and for `git_auto`, which has a port of its own.",
             "minimum": 0
           },
           "limits": {

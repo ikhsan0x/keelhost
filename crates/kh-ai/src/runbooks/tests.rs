@@ -198,6 +198,10 @@ fn failed_deploys_get_advice_for_their_error() {
     for (error, advice) in [
         ("the app did not answer on its port: timed out", "0.0.0.0"),
         ("source: git failed: not found", "repository"),
+        (
+            "repository: Keelhost cannot tell how to build this repository",
+            "Settings tab",
+        ),
         ("DNS: the token is not active", "Cloudflare"),
         ("the root helper is unavailable: x", "keelhost-helper"),
         ("something new", "deploy again"),

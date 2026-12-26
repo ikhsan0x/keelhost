@@ -82,6 +82,25 @@ pub fn check(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The first port that the last stage of a checked Dockerfile exposes.
+pub(super) fn exposed_port(text: &str) -> Option<u16> {
+    let mut port = None;
+    for (_, instruction) in instructions(text).ok()? {
+        let mut words = instruction.split_whitespace();
+        match words.next()?.to_ascii_uppercase().as_str() {
+            "FROM" => port = None,
+            "EXPOSE" if port.is_none() => {
+                port = words.find_map(|w| {
+                    let number = w.strip_suffix("/tcp").unwrap_or(w);
+                    number.parse().ok().filter(|p| *p != 0)
+                });
+            }
+            _ => {}
+        }
+    }
+    port
+}
+
 /// A base image or `--from` source: an earlier stage, `scratch`, or a
 /// registry reference that a pull would accept.
 fn check_image(raw: &str, stages: &[String]) -> Result<(), String> {
@@ -189,6 +208,23 @@ mod tests {
             "FROM alpine\nADD [\"a b.txt\", \"/srv/\"]\nCOPY --from=nginx:1.27 /etc/nginx /etc/nginx\n",
         ] {
             assert_eq!(check(ok), Ok(()), "{ok}");
+        }
+    }
+
+    #[test]
+    fn the_port_is_that_of_the_last_stage() {
+        for (text, want) in [
+            ("FROM a\nEXPOSE 3000\n", Some(3000)),
+            (
+                "FROM a\nexpose 53/udp 8080/tcp 9090\nEXPOSE 1\n",
+                Some(8080),
+            ),
+            ("FROM a AS build\nEXPOSE 3000\nFROM b\n", None),
+            ("FROM a\nEXPOSE $PORT\n", None),
+            ("FROM a\nEXPOSE 0 99999\n", None),
+            ("FROM a\n# EXPOSE 3000\n", None),
+        ] {
+            assert_eq!(exposed_port(text), want, "{text}");
         }
     }
 

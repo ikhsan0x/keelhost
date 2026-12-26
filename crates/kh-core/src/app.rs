@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
+use crate::source::BuildHints;
 
 /// URL- and DNS-safe application identifier, e.g. `blog` or `client-a-api`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -94,6 +95,13 @@ pub enum Source {
     },
     /// A static site built from Git and served by Caddy.
     StaticSite { url: String, branch: String },
+    /// A Git repository whose files say how it is built (ADR-0032).
+    GitAuto {
+        url: String,
+        branch: String,
+        #[serde(default)]
+        hints: BuildHints,
+    },
     /// An official image with the panel's own set-up, built here.
     Template { template: Template },
 }
@@ -120,6 +128,11 @@ impl Source {
                 crate::source::GitUrl::parse(url)?;
                 crate::source::check_branch(branch)
             }
+            Source::GitAuto { url, branch, hints } => {
+                crate::source::GitUrl::parse(url)?;
+                crate::source::check_branch(branch)?;
+                hints.validate()
+            }
         }
     }
 
@@ -127,7 +140,7 @@ impl Source {
     pub fn is_git(&self) -> bool {
         matches!(
             self,
-            Source::GitDockerfile { .. } | Source::StaticSite { .. }
+            Source::GitDockerfile { .. } | Source::StaticSite { .. } | Source::GitAuto { .. }
         )
     }
 
@@ -141,7 +154,9 @@ impl Source {
     /// The repository and branch of a source that comes from Git.
     pub fn repository(&self) -> Option<(crate::source::GitUrl, &str)> {
         match self {
-            Source::GitDockerfile { url, branch, .. } | Source::StaticSite { url, branch } => {
+            Source::GitDockerfile { url, branch, .. }
+            | Source::StaticSite { url, branch }
+            | Source::GitAuto { url, branch, .. } => {
                 Some((crate::source::GitUrl::parse(url).ok()?, branch))
             }
             Source::OciImage { .. } | Source::Template { .. } => None,

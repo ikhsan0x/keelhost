@@ -3,6 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use kh_core::source::BuildHints;
 use kh_core::{AppSlug, JobKind, RiskLevel, Source, Template};
 use kh_deploy::env_scope;
 use kh_protocol::{EnsureVolume, EnvName, EnvValue, Hostname, ImageRef, MountPath};
@@ -122,6 +123,26 @@ pub(crate) enum SourceBody {
     },
     /// A Git repository whose files are served as a static site.
     StaticSite { url: String, branch: String },
+    /// A Git repository that Keelhost builds by what it holds: with its
+    /// Dockerfile, or as an app for Node or Bun, or as a site.
+    GitAuto {
+        url: String,
+        branch: String,
+        /// The app's folder in the repository; empty for the top one.
+        #[serde(default)]
+        folder: String,
+        /// Replaces the build step: a program and its arguments, not a line
+        /// for a shell. Empty to use what the repository says.
+        #[serde(default)]
+        build_command: Vec<String>,
+        /// Replaces the command that starts the app, in the same form.
+        #[serde(default)]
+        start_command: Vec<String>,
+        /// The port the app listens on, for one that ignores the `PORT`
+        /// variable. Absent to use what is found.
+        #[serde(default)]
+        port: Option<u16>,
+    },
     /// An app from a template, which has a way of its own to be created.
     Template { template: TemplateName },
 }
@@ -178,6 +199,23 @@ impl SourceBody {
                 url: url.trim().to_owned(),
                 branch: branch.trim().to_owned(),
             },
+            SourceBody::GitAuto {
+                url,
+                branch,
+                folder,
+                build_command,
+                start_command,
+                port,
+            } => Source::GitAuto {
+                url: url.trim().to_owned(),
+                branch: branch.trim().to_owned(),
+                hints: BuildHints {
+                    folder: folder.trim().trim_matches('/').to_owned(),
+                    build_command,
+                    start_command,
+                    port,
+                },
+            },
             SourceBody::Template { template } => Source::Template {
                 template: template.into(),
             },
@@ -201,6 +239,14 @@ impl SourceBody {
                 dockerfile,
             },
             Source::StaticSite { url, branch } => SourceBody::StaticSite { url, branch },
+            Source::GitAuto { url, branch, hints } => SourceBody::GitAuto {
+                url,
+                branch,
+                folder: hints.folder,
+                build_command: hints.build_command,
+                start_command: hints.start_command,
+                port: hints.port,
+            },
             Source::Template { template } => SourceBody::Template {
                 template: template.into(),
             },
@@ -212,7 +258,8 @@ impl SourceBody {
         match self {
             SourceBody::OciImage { image } => image.clone(),
             SourceBody::GitDockerfile { url, branch, .. }
-            | SourceBody::StaticSite { url, branch } => format!("{url}#{branch}"),
+            | SourceBody::StaticSite { url, branch }
+            | SourceBody::GitAuto { url, branch, .. } => format!("{url}#{branch}"),
             SourceBody::Template { template } => Template::from(*template).title().to_owned(),
         }
     }
@@ -225,10 +272,15 @@ pub(crate) fn template_of(row: &AppRow) -> ApiResult<Option<Template>> {
     Ok(source.template())
 }
 
-/// The port the app listens on; static sites and templates have a fixed one.
+/// Port of an app before its first deploy finds out the right one.
+const USUAL_PORT: u16 = 3000;
+
+/// The port the app listens on; static sites and templates have a fixed one,
+/// and an app that is built by what it holds brings its own.
 pub(crate) fn container_port(source: &Source, asked: Option<u16>) -> ApiResult<u16> {
     match (source, asked) {
         (Source::StaticSite { .. }, _) => Ok(Source::STATIC_SITE_PORT),
+        (Source::GitAuto { hints, .. }, _) => Ok(hints.port.unwrap_or(USUAL_PORT)),
         (Source::Template { template }, _) => Ok(template.port()),
         (_, Some(p)) if p != 0 => Ok(p),
         _ => Err(ApiError::bad("internal_port must be 1-65535")),
@@ -241,8 +293,8 @@ pub(crate) struct CreateApp {
     /// Lowercase letters, digits and single dashes; 1 to 32 characters.
     pub(crate) slug: String,
     pub(crate) source: SourceBody,
-    /// Port the app listens on inside its container. Static sites always
-    /// use 8080, so this is ignored for them.
+    /// Port the app listens on inside its container. Ignored for static
+    /// sites, which use 8080, and for `git_auto`, which has a port of its own.
     #[serde(default)]
     pub(crate) internal_port: Option<u16>,
     pub(crate) domains: Vec<String>,

@@ -1704,8 +1704,8 @@ export interface components {
             git_access?: components["schemas"]["GitAccessBody"] | null;
             /**
              * Format: int32
-             * @description Port the app listens on inside its container. Static sites always
-             *     use 8080, so this is ignored for them.
+             * @description Port the app listens on inside its container. Ignored for static
+             *     sites, which use 8080, and for `git_auto`, which has a port of its own.
              */
             internal_port?: number | null;
             limits?: components["schemas"]["Limits"] | null;
@@ -2403,6 +2403,26 @@ export interface components {
             kind: "static_site";
             url: string;
         } | {
+            branch: string;
+            /**
+             * @description Replaces the build step: a program and its arguments, not a line
+             *     for a shell. Empty to use what the repository says.
+             */
+            build_command?: string[];
+            /** @description The app's folder in the repository; empty for the top one. */
+            folder?: string;
+            /** @enum {string} */
+            kind: "git_auto";
+            /**
+             * Format: int32
+             * @description The port the app listens on, for one that ignores the `PORT`
+             *     variable. Absent to use what is found.
+             */
+            port?: number | null;
+            /** @description Replaces the command that starts the app, in the same form. */
+            start_command?: string[];
+            url: string;
+        } | {
             /** @enum {string} */
             kind: "template";
             template: components["schemas"]["TemplateName"];
@@ -2548,8 +2568,8 @@ export interface components {
         UpdateApp: {
             /**
              * Format: int32
-             * @description Port the app listens on inside its container. Static sites always
-             *     use 8080, so this is ignored for them.
+             * @description Port the app listens on inside its container. Ignored for static
+             *     sites, which use 8080, and for `git_auto`, which has a port of its own.
              */
             internal_port?: number | null;
             limits: components["schemas"]["Limits"];

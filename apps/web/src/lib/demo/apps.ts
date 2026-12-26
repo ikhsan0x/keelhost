@@ -24,6 +24,12 @@ function gitAccess(source: Schemas['SourceBody']): App['git_access'] {
 	return host ? { host, saved_at: now() } : null;
 }
 
+/** An app that is built by what it holds brings its own port. */
+function portOf(source: Schemas['SourceBody'], asked?: number | null): number {
+	if (source.kind === 'git_auto') return source.port ?? 3000;
+	return source.kind === 'static_site' ? 8080 : (asked ?? 8080);
+}
+
 function refuseName(slug: string): Response | null {
 	if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(slug)) {
 		return fail(400, 'bad_request', 'name must be lowercase letters, digits and dashes');
@@ -38,7 +44,7 @@ function createApp({ body }: Context): Response {
 	const app: App = {
 		slug: b.slug,
 		source: b.source,
-		internal_port: b.internal_port ?? 8080,
+		internal_port: portOf(b.source, b.internal_port),
 		domains: b.domains,
 		limits: b.limits ?? { cpu_millis: 1000, memory_mib: 512, pids: 256 },
 		volume: b.volume ?? null,
@@ -146,7 +152,7 @@ function rollBack(app: App, { params }: Context): Response {
 function update(app: App, { body }: Context): Response {
 	const b = body as Schemas['UpdateApp'];
 	app.source = b.source;
-	app.internal_port = b.source.kind === 'static_site' ? 8080 : (b.internal_port ?? app.internal_port);
+	app.internal_port = portOf(b.source, b.internal_port ?? app.internal_port);
 	app.limits = b.limits;
 	app.auto_deploy = repository(b.source) ? (app.auto_deploy ?? autoDeploy(b.source)) : null;
 	// A token is for one host and does not follow the app to another.
