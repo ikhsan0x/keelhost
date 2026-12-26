@@ -5,6 +5,7 @@ Operations and spikes:
 - [docker-vs-ufw-port-scan.md](docker-vs-ufw-port-scan.md): Docker vs UFW port scan spike on a 1 GB VPS.
 - [spike-real-caddy.md](spike-real-caddy.md): the helper against a real Caddy.
 - [install.md](install.md): install Keelhost on a VPS with the phase 1 installer.
+- [account.md](account.md): passkeys, a new phone, lost devices, and getting back in with `keel recover`.
 - [databases.md](databases.md): an app's PostgreSQL database, dumps and loading them.
 - [monitoring.md](monitoring.md): what the panel samples, alert rules, the alert webhook and the audit log.
 - [git-builds.md](git-builds.md): apps built from Git, build failures and build logs.
