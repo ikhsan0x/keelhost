@@ -3,6 +3,7 @@
 	import GitAccess from '#lib/components/app/GitAccess.svelte';
 	import LimitFields from '#lib/components/app/LimitFields.svelte';
 	import SourceFields from '#lib/components/app/SourceFields.svelte';
+	import WebProtection from '#lib/components/app/WebProtection.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { api, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
@@ -88,6 +89,7 @@
 				<button type="submit" disabled={busy}>Save domains</button>
 			</form>
 		</section>
+		<WebProtection slug={app.slug} protection={app.web_protection} {onchange} />
 		{#if app.source.kind === 'git_dockerfile' || app.source.kind === 'static_site'}
 			<GitAccess slug={app.slug} access={app.git_access} {onchange} />
 		{/if}

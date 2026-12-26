@@ -702,6 +702,11 @@ async fn new_domains_are_routed_to_the_live_port_or_wait_for_a_deploy() {
     helper.ops.lock().unwrap().clear();
     let new = ["new.example.com".to_owned()];
     store.set_app_domains("blog", &new, 3).unwrap();
+    let only_me = kh_store::web_protection::WebProtectionRow {
+        enabled: true,
+        allow_from: vec!["203.0.113.7".into()],
+    };
+    store.set_web_protection("blog", &only_me, 3).unwrap();
     d.run(&apply).await.unwrap();
     let ops = helper.ops.lock().unwrap();
     let [Operation::CaddyApplyRoute(route)] = ops.as_slice() else {
@@ -709,6 +714,8 @@ async fn new_domains_are_routed_to_the_live_port_or_wait_for_a_deploy() {
     };
     assert_eq!(route.hosts[0].as_str(), "new.example.com");
     assert_eq!(route.upstream, Upstream::Loopback { port: 20000 });
+    assert!(route.protection.enabled);
+    assert_eq!(route.protection.allow_from[0].to_string(), "203.0.113.7");
 }
 
 fn blog() -> AppSlug {

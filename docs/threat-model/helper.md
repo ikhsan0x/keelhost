@@ -111,6 +111,16 @@ cannot change how the owner logs in.
 | A flood of addresses fills memory | At most 4,096 counted sources; nftables sets of 65,535 entries | Done + tests |
 | Compromised panel turns it off or lifts blocks | Not prevented; a stolen browser session needs a fresh code | Residual risk |
 
+## Web protection (ADR-0029)
+
+| Threat | Control | Status |
+| --- | --- | --- |
+| Scanners fetch `.env` or `.git` that a deploy published by accident | 404 from Caddy for a fixed list of names in any folder, on by default; decoded and case-insensitive | Done + tests (real Caddy 2.11.9: encoded, doubled and `..` paths) |
+| An internal app is open to the internet | Optional list of addresses per app; others get a 403 before the app | Done + tests (real Caddy) |
+| Many connections that send almost nothing (slowloris) | 10 s for a request's head, 64 KiB for its size, 2 min idle | Done + tests (real Caddy) |
+| Compromised panel injects Caddy configuration through these settings | A switch and parsed networks only; the helper builds the JSON | Done + tests |
+| A compromised panel turns it off for an app | Not prevented | Residual risk |
+
 ## Out of scope for phase 0
 
 The release chain has controls in the blueprint but no code yet.

@@ -16,6 +16,7 @@ Operations and spikes:
 - [volumes.md](volumes.md): app volumes, their size limit, growing and removing them by hand.
 - [ssh.md](ssh.md): key-only SSH with `keel ssh`, the connection rate limit, and getting back in after a lockout.
 - [firewall.md](firewall.md): the host firewall: open ports, blocked addresses, and getting back in.
+- [web-protection.md](web-protection.md): hidden files, security headers, and who can open an app.
 - [e2e-vultr.md](e2e-vultr.md): the manual real-server test on a throwaway Vultr VPS, what it costs and what it checks.
 
 Incident runbooks (not written yet, target before beta): compromised app,

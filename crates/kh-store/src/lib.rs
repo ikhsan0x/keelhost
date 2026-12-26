@@ -21,6 +21,7 @@ pub mod kv;
 pub mod metrics;
 pub mod passkeys;
 pub mod schedules;
+pub mod web_protection;
 
 pub use metrics::MetricsDb;
 
@@ -101,6 +102,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0011_account_security",
         include_str!("../../../migrations/state/0011_account_security.sql"),
+    ),
+    (
+        "0014_web_protection",
+        include_str!("../../../migrations/state/0014_web_protection.sql"),
     ),
     (
         "0016_app_services",

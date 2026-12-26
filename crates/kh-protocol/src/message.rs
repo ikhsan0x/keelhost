@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppName, ApplyFirewall, BuildLimits, ContextPath, EnvVar, FileEntry, FileVersion,
-    FirewallState, HexBytes, Hostname, ImageDigest, ImageRef, Limits, ListDir, MakeDir, MountPath,
-    ProtocolError, ReadDump, ReadFile, ReleaseSsh, RemovePath, RenamePath, RunCache, RunDatabase,
-    RunTask, SetSshGuard, SshGuardState, TrialRef, Upstream, WriteFile,
+    FirewallState, HexBytes, Hostname, ImageDigest, ImageRef, IpNet, Limits, ListDir, MakeDir,
+    MountPath, ProtocolError, ReadDump, ReadFile, ReleaseSsh, RemovePath, RenamePath, RunCache,
+    RunDatabase, RunTask, SetSshGuard, SshGuardState, TrialRef, Upstream, WriteFile,
 };
 
 /// Bumped on any incompatible change. Both sides must match exactly.
@@ -200,11 +200,35 @@ pub struct ApplyRoute {
     pub app: AppName,
     pub hosts: Vec<Hostname>,
     pub upstream: Upstream,
+    pub protection: WebProtection,
 }
 
 impl ApplyRoute {
     /// Upper bound on hostnames per app route.
     pub const MAX_HOSTS: usize = 16;
+}
+
+/// What Caddy does for an app before a request reaches it (ADR-0029).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebProtection {
+    /// Hide files such as `.env` and `.git`, and add security headers.
+    pub enabled: bool,
+    /// Who may open the app; empty means everyone.
+    pub allow_from: Vec<IpNet>,
+}
+
+impl WebProtection {
+    pub const MAX_FROM: usize = 32;
+}
+
+impl Default for WebProtection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_from: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -629,6 +653,7 @@ mod tests {
                 app: AppName::parse("blog").unwrap(),
                 hosts: vec![Hostname::parse("blog.example.com").unwrap()],
                 upstream: Upstream::Loopback { port: 3000 },
+                protection: WebProtection::default(),
             }),
         )
     }
@@ -646,7 +671,7 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":14,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
+            r#"{"version":14,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"protection":{"enabled":true,"allow_from":[]}}}}"#
         );
     }
 

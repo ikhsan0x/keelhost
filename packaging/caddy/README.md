@@ -9,7 +9,9 @@
   and containers cannot change routing. The `keelhost` server starts with one catch-all route,
   `keelhost-fallback`, that answers 404 for any hostname without an app
   route. `keelhost-helper` inserts one route per app with id
-  `kh-route-<app>` in front of it, so the fallback always stays last.
+  `kh-route-<app>` in front of it, so the fallback always stays last. Its
+  time and size limits are the ones in `SERVER_LIMITS` of the helper's
+  `web_protection.rs` (ADR-0029).
 - `caddy-keelhost.conf`: systemd drop-in for `caddy.service` that creates
   `/run/caddy` and starts Caddy from the bootstrap config, resuming the last
   config the helper applied.
