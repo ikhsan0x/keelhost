@@ -55,7 +55,7 @@ Option 3 for commands and option 2 for commits.
 - Off by default, one switch per app that comes from Git.
 - Every 5 minutes the panel asks for the branch's commit with `git
   ls-remote`, under the same locked configuration and checked address as a
-  clone (ADR-0010).
+  clone (ADR-0010) and with the app's token if it has one (ADR-0020).
 - Each commit is dealt with once. When its deploy fails, or the owner rolls
   back, the next commit is waited for. Stopped apps and apps with a job
   under way are left alone and catch up later.

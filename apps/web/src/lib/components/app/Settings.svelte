@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AutoDeploy from '#lib/components/app/AutoDeploy.svelte';
+	import GitAccess from '#lib/components/app/GitAccess.svelte';
 	import LimitFields from '#lib/components/app/LimitFields.svelte';
 	import SourceFields from '#lib/components/app/SourceFields.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
@@ -78,6 +79,9 @@
 				<button type="submit" disabled={busy}>Save domains</button>
 			</form>
 		</section>
+		{#if app.source.kind !== 'oci_image'}
+			<GitAccess slug={app.slug} access={app.git_access} {onchange} />
+		{/if}
 		{#if app.auto_deploy}<AutoDeploy slug={app.slug} auto={app.auto_deploy} {onchange} />{/if}
 	</div>
 </div>

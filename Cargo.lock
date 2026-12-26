@@ -1142,6 +1142,7 @@ dependencies = [
 name = "kh-deploy"
 version = "0.0.1"
 dependencies = [
+ "data-encoding",
  "kh-cloudflare",
  "kh-core",
  "kh-jobs",

@@ -94,7 +94,7 @@ export default {
         title: "A whole hosting stack, without a big server",
         lead: "Everything below works today in the alpha, with unit and integration tests, and several parts were run against the real tools.",
         items: [
-          { icon: "rocket", title: "Deploy apps", text: "From a public container image, a public Git repository with a Dockerfile, or a static site from Git. A health check runs before traffic switches." },
+          { icon: "rocket", title: "Deploy apps", text: "From a public container image, a Git repository with a Dockerfile, or a static site from Git, public or private. A health check runs before traffic switches." },
           { icon: "box", title: "Isolated containers", text: "Each app gets its own Docker network, memory and CPU limits, runtime logs, and stop, start and restart buttons." },
           { icon: "lock", title: "Automatic HTTPS", text: "Caddy serves every app. With a Cloudflare API token, deploys also create the DNS records for each domain." },
           { icon: "database", title: "Databases and volumes", text: "A PostgreSQL server per app with dumps, and one persistent directory per app with a fixed size limit and a file manager." },
@@ -216,7 +216,7 @@ export default {
         title: "Satu tumpukan hosting utuh, tanpa server besar",
         lead: "Semua fitur di bawah sudah berjalan di versi alpha, dengan unit test dan integration test, dan beberapa bagian sudah dicoba dengan tool aslinya.",
         items: [
-          { icon: "rocket", title: "Deploy aplikasi", text: "Dari container image publik, repositori Git publik dengan Dockerfile, atau situs statis dari Git. Health check dijalankan sebelum trafik dipindahkan." },
+          { icon: "rocket", title: "Deploy aplikasi", text: "Dari container image publik, repositori Git dengan Dockerfile, atau situs statis dari Git, publik maupun privat. Health check dijalankan sebelum trafik dipindahkan." },
           { icon: "box", title: "Container yang terisolasi", text: "Setiap aplikasi punya jaringan Docker sendiri, batas memori dan CPU, log runtime, serta tombol stop, start dan restart." },
           { icon: "lock", title: "HTTPS otomatis", text: "Caddy menyajikan setiap aplikasi. Dengan API token Cloudflare, deploy juga membuat record DNS untuk setiap domain." },
           { icon: "database", title: "Database dan volume", text: "Server PostgreSQL per aplikasi dengan dump, dan satu direktori persisten per aplikasi dengan batas ukuran tetap dan file manager." },

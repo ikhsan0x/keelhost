@@ -19,7 +19,16 @@ impl GitUrl {
     pub const MAX_LEN: usize = 400;
 
     pub fn parse(raw: &str) -> Result<Self, CoreError> {
-        let err = || CoreError::InvalidSource(format!("invalid Git URL {raw:?}"));
+        // The message repeats the URL, but never one that may hold a token.
+        let err = || {
+            CoreError::InvalidSource(if raw.contains('@') {
+                "a Git URL may not contain a user name or token; the access token of a \
+                 private repository has its own field"
+                    .into()
+            } else {
+                format!("invalid Git URL {raw:?}")
+            })
+        };
         if raw.len() > Self::MAX_LEN || !raw.is_ascii() {
             return Err(err());
         }
@@ -28,9 +37,7 @@ impl GitUrl {
         })?;
         let (authority, path) = rest.split_once('/').ok_or_else(err)?;
         if authority.contains('@') {
-            return Err(CoreError::InvalidSource(
-                "Git URLs may not contain credentials".into(),
-            ));
+            return Err(err());
         }
         let (host, port) = match authority.split_once(':') {
             Some((h, p)) => {
@@ -193,6 +200,22 @@ mod tests {
             "https://github.com/ä",
         ] {
             assert!(GitUrl::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_token_in_a_url_is_not_repeated() {
+        let long = format!("https://u:s3cret@github.com/{}", "a".repeat(400));
+        for bad in [
+            "https://s3cret@github.com/a/b",
+            "https://u:s3cret@github.com/a/b",
+            "https://u:x/s3cret@github.com/a/b",
+            "https://u:s3cret@github.com/ä",
+            "http://u:s3cret@github.com/a/b",
+            long.as_str(),
+        ] {
+            let e = GitUrl::parse(bad).unwrap_err().to_string();
+            assert!(!e.contains("s3cret"), "{e}");
         }
     }
 

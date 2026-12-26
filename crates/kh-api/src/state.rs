@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use kh_deploy::backup::Backups;
+use kh_deploy::source::access::RepoCheck;
 use kh_deploy::{FileAccess, LogReader, TaskStarter};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
@@ -50,6 +51,8 @@ pub struct Inner {
     pub(crate) files: Option<Files>,
     /// Runs scheduled tasks by hand; `None` when there is no scheduler.
     pub(crate) tasks: Option<Arc<dyn TaskStarter>>,
+    /// Tries tokens of private repositories; `None` without Git.
+    pub(crate) repos: Option<Arc<dyn RepoCheck>>,
 }
 
 #[derive(Clone)]
@@ -96,6 +99,7 @@ impl AppState {
             logs: None,
             files: None,
             tasks: None,
+            repos: None,
         }))
     }
 
@@ -139,6 +143,22 @@ impl AppState {
             }
             Err(shared) => {
                 tracing::error!("tasks were added after the state was shared; they stay off");
+                Self(shared)
+            }
+        }
+    }
+
+    /// Adds the check of repository tokens. Call right after
+    /// [`AppState::new`].
+    #[must_use]
+    pub fn with_repos(self, repos: Arc<dyn RepoCheck>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.repos = Some(repos);
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!("repos were added after the state was shared; they stay off");
                 Self(shared)
             }
         }

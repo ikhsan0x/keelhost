@@ -30,5 +30,15 @@ export function sourceBody(f: SourceForm): { source: Source; internal_port: numb
 	}
 }
 
+/** An access token for a private repository, while it is being entered. */
+export type TokenForm = { username: string; token: string };
+
+export const tokenForm = (): TokenForm => ({ username: '', token: '' });
+
+export const tokenBody = ({ username, token }: TokenForm): Schemas['GitAccessBody'] => ({
+	username: username.trim() || null,
+	token
+});
+
 /** Splits a comma or space separated list of domains. */
 export const splitDomains = (text: string) => text.split(/[\s,]+/).filter(Boolean);

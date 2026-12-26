@@ -77,9 +77,7 @@ Option 2 with the classic builder (`version=1`):
 
 ## Consequences
 
-- Only public repositories for now. Private repositories need a deploy key
-  or token, which is a secret the panel would have to hand to Git; that is
-  a later ADR.
+- Only public repositories. ADR-0020 adds access tokens for private ones.
 - No HTTP proxy support for clones.
 - Symlinks in a repository are dropped. A project that relies on them will
   build differently than on a laptop; the build log says how many were

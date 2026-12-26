@@ -1,6 +1,7 @@
 //! Deploys new commits by themselves (ADR-0018). The panel listens on
 //! loopback only, so no Git host can send it a webhook; it asks instead,
-//! for one branch at a time, with the same guarded `git` as a deploy.
+//! for one branch at a time, with the same guarded `git` and the same
+//! repository token as a deploy.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -9,10 +10,12 @@ use std::time::Duration;
 use kh_core::source::GitUrl;
 use kh_core::{AppSlug, JobKind, Source};
 use kh_jobs::Clock;
+use kh_secrets::MasterKey;
 use kh_store::{Store, StoreError};
 use tokio::sync::Notify;
 
 use crate::source::Fetcher;
+use crate::source::access::{self, AccessError};
 
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// The first check waits until the server has settled after a boot.
@@ -31,6 +34,8 @@ pub enum Checked {
 
 pub struct AutoDeploy<F> {
     pub store: Arc<Store>,
+    /// Opens the tokens of private repositories.
+    pub key: Arc<MasterKey>,
     pub fetcher: F,
     /// Wakes the job worker.
     pub jobs: Arc<Notify>,
@@ -45,15 +50,28 @@ impl<F> std::fmt::Debug for AutoDeploy<F> {
 
 /// The repository and branch of a source that comes from Git.
 fn git_source(json: &str) -> Option<(GitUrl, String)> {
-    match serde_json::from_str(json).ok()? {
-        Source::GitDockerfile { url, branch, .. } | Source::StaticSite { url, branch } => {
-            Some((GitUrl::parse(&url).ok()?, branch))
-        }
-        Source::OciImage { .. } => None,
-    }
+    let source: Source = serde_json::from_str(json).ok()?;
+    let (url, branch) = source.repository()?;
+    Some((url, branch.to_owned()))
 }
 
 impl<F: Fetcher> AutoDeploy<F> {
+    /// The branch's newest commit, or why it could not be read.
+    async fn newest(
+        &self,
+        slug: &str,
+        url: &GitUrl,
+        branch: &str,
+    ) -> Result<Result<String, String>, StoreError> {
+        let access = match access::load(&self.store, &self.key, slug, url) {
+            Ok(a) => a,
+            Err(AccessError::Store(e)) => return Err(e),
+            Err(e) => return Ok(Err(e.to_string())),
+        };
+        let commit = self.fetcher.latest_commit(url, branch, access.as_ref());
+        Ok(commit.await.map_err(|e| e.to_string()))
+    }
+
     /// Asks for the branch's newest commit and queues a deploy if it is one
     /// that has not been dealt with. Every commit gets one deploy: when it
     /// fails, or its owner rolls it back, the next commit is waited for.
@@ -69,13 +87,12 @@ impl<F: Fetcher> AutoDeploy<F> {
         if self.store.has_open_job(slug)? {
             return Ok(Checked::Skipped);
         }
-        let commit = match self.fetcher.latest_commit(&url, &branch).await {
+        let commit = match self.newest(slug, &url, &branch).await? {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(app = slug, error = %e, "could not look for new commits");
                 let now = (self.clock)();
-                self.store
-                    .record_auto_check(slug, Err(&e.to_string()), now)?;
+                self.store.record_auto_check(slug, Err(&e), now)?;
                 return Ok(Checked::Failed);
             }
         };
