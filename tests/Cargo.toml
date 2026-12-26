@@ -54,13 +54,25 @@ path = "security/helper_umask.rs"
 name = "helper_unit"
 path = "security/helper_unit.rs"
 
+[[test]]
+name = "helper_volume_backup"
+path = "security/helper_volume_backup.rs"
+
+[[test]]
+name = "volume_backup"
+path = "integration/volume_backup.rs"
+
 [dependencies]
 keelhost-helper = { path = "../bins/keelhost-helper" }
+kh-core.workspace = true
 kh-deploy = { path = "../crates/kh-deploy" }
 kh-protocol.workspace = true
+kh-secrets.workspace = true
+kh-store.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

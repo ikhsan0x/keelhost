@@ -139,6 +139,28 @@ async fn main() -> anyhow::Result<()> {
         clock: clock(),
     };
     let repos = Arc::new(fetcher.clone());
+    let restic = Restic::new(ResticConfig {
+        restic: cfg.restic.clone(),
+        cache_dir: cfg.state_dir.join("restic-cache"),
+        ..ResticConfig::default()
+    });
+    let backups = Backups::new(
+        store.clone(),
+        key.clone(),
+        Arc::new(restic),
+        cfg.state_dir.join("backup-staging"),
+        clock(),
+    );
+    backups.include_databases(Arc::new(Dumper {
+        store: store.clone(),
+        helper: helper.clone(),
+        clock: clock(),
+    }));
+    // The same client: the helper has a connection for each volume.
+    backups.include_volumes(helper.clone());
+    backups
+        .recover()
+        .context("cleaning up after an interrupted backup")?;
     let deployer = Deployer {
         store: store.clone(),
         key: key.clone(),
@@ -155,6 +177,7 @@ async fn main() -> anyhow::Result<()> {
             ..DeployerConfig::default()
         },
         clock: clock(),
+        backups: Some(backups.clone()),
     };
     let worker = kh_jobs::Worker::new(store.clone(), Arc::new(deployer), jobs.clone(), clock());
 
@@ -186,26 +209,6 @@ async fn main() -> anyhow::Result<()> {
         HostCollector::new("/proc", cfg.state_dir.clone()),
     )
     .context("starting the monitor")?;
-    let restic = Restic::new(ResticConfig {
-        restic: cfg.restic.clone(),
-        cache_dir: cfg.state_dir.join("restic-cache"),
-        ..ResticConfig::default()
-    });
-    let backups = Backups::new(
-        store.clone(),
-        key.clone(),
-        Arc::new(restic),
-        cfg.state_dir.join("backup-staging"),
-        clock(),
-    );
-    backups.include_databases(Arc::new(Dumper {
-        store: store.clone(),
-        helper: helper.clone(),
-        clock: clock(),
-    }));
-    backups
-        .recover()
-        .context("cleaning up after an interrupted backup")?;
     let interrupted = store.fail_interrupted_assistant_runs(kh_store::now())?;
     if interrupted > 0 {
         tracing::warn!("an assistant run was interrupted by a restart");

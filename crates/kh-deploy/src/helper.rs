@@ -6,12 +6,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use kh_protocol::{
-    ErrorCode, FRAME_HEADER_LEN, OkDetail, Operation, Outcome, Request, decode_len,
+    ErrorCode, FRAME_HEADER_LEN, OkDetail, Operation, Outcome, ProtocolError, Request, decode_len,
     decode_response, encode_frame,
 };
 use thiserror::Error;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
+
+mod transfer;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum HelperError {
@@ -27,6 +29,9 @@ pub enum HelperError {
     },
     #[error("bad answer from the helper: {0}")]
     Protocol(String),
+    /// The other side of a volume transfer stopped, which says why.
+    #[error("the transfer broke off")]
+    Interrupted,
 }
 
 impl HelperError {
@@ -77,36 +82,56 @@ impl HelperClient {
         self
     }
 
-    async fn exchange(&self, request: &Request) -> Result<OkDetail, HelperError> {
-        let unavailable = |e: std::io::Error| HelperError::Unavailable(e.to_string());
+    fn request(&self, op: Operation) -> Request {
+        Request::new(self.next_id.fetch_add(1, Ordering::Relaxed), op)
+    }
+
+    async fn send(&self, request: &Request) -> Result<UnixStream, HelperError> {
         let mut stream = UnixStream::connect(&self.socket)
             .await
             .map_err(unavailable)?;
-        let frame = encode_frame(request).map_err(|e| HelperError::Protocol(e.to_string()))?;
+        let frame = encode_frame(request).map_err(protocol)?;
         stream.write_all(&frame).await.map_err(unavailable)?;
-        let mut header = [0u8; FRAME_HEADER_LEN];
-        stream.read_exact(&mut header).await.map_err(unavailable)?;
-        let len = decode_len(header).map_err(|e| HelperError::Protocol(e.to_string()))?;
-        let mut body = vec![0u8; len];
-        stream.read_exact(&mut body).await.map_err(unavailable)?;
-        let response = decode_response(&body).map_err(|e| HelperError::Protocol(e.to_string()))?;
-        if response.id != request.id {
-            return Err(HelperError::Protocol("response id does not match".into()));
-        }
-        match response.outcome {
-            Outcome::Ok(detail) => Ok(detail),
-            Outcome::Err { code, message } => Err(HelperError::Refused {
-                op: request.op.name(),
-                code,
-                message,
-            }),
-        }
+        Ok(stream)
+    }
+
+    async fn exchange(&self, request: &Request) -> Result<OkDetail, HelperError> {
+        read_answer(&mut self.send(request).await?, request).await
+    }
+}
+
+fn unavailable(e: std::io::Error) -> HelperError {
+    HelperError::Unavailable(e.to_string())
+}
+
+fn protocol(e: ProtocolError) -> HelperError {
+    HelperError::Protocol(e.to_string())
+}
+
+async fn read_answer(
+    stream: &mut (impl AsyncRead + Unpin),
+    request: &Request,
+) -> Result<OkDetail, HelperError> {
+    let mut header = [0u8; FRAME_HEADER_LEN];
+    stream.read_exact(&mut header).await.map_err(unavailable)?;
+    let mut body = vec![0u8; decode_len(header).map_err(protocol)?];
+    stream.read_exact(&mut body).await.map_err(unavailable)?;
+    let response = decode_response(&body).map_err(protocol)?;
+    if response.id != request.id {
+        return Err(HelperError::Protocol("response id does not match".into()));
+    }
+    match response.outcome {
+        Outcome::Ok(detail) => Ok(detail),
+        Outcome::Err { code, message } => Err(HelperError::Refused {
+            op: request.op.name(),
+            code,
+            message,
+        }),
     }
 }
 
 impl Helper for HelperClient {
     async fn call(&self, op: Operation) -> Result<OkDetail, HelperError> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let timeout = match op {
             Operation::DockerBuildImage(_) => self.build_timeout,
             // A dump may take the helper up to an hour.
@@ -117,7 +142,7 @@ impl Helper for HelperClient {
             }
             _ => self.timeout,
         };
-        let request = Request::new(id, op);
+        let request = self.request(op);
         tokio::time::timeout(timeout, self.exchange(&request))
             .await
             .map_err(|_| HelperError::Unavailable("timed out".into()))?

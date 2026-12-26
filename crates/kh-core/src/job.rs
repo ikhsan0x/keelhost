@@ -43,6 +43,18 @@ pub enum JobKind {
     RemoveDatabase {
         app: AppSlug,
     },
+    /// Replaces the files in the app's volume with those in a backup.
+    RestoreVolume {
+        app: AppSlug,
+        /// The snapshot's full id.
+        snapshot: String,
+        /// Delete the current files before the backup is read, for a
+        /// volume without room for both.
+        delete_first: bool,
+        /// The app ran when this was asked for. Kept here, because the job
+        /// stops the app and may run a second time.
+        start_after: bool,
+    },
     /// Removes the app's route and containers, then its records.
     RemoveApp {
         app: AppSlug,
@@ -62,6 +74,7 @@ impl JobKind {
             | JobKind::ApplyDatabase { app }
             | JobKind::DumpDatabase { app }
             | JobKind::RemoveDatabase { app }
+            | JobKind::RestoreVolume { app, .. }
             | JobKind::RemoveApp { app } => app,
         }
     }

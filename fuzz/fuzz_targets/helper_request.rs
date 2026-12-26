@@ -7,7 +7,8 @@ use keelhost_helper::config::DEFAULT_APP_PORT_RANGE as PORTS;
 use keelhost_helper::firewall::ruleset;
 use keelhost_helper::invariants;
 use kh_protocol::{
-    FRAME_HEADER_LEN, Operation, VolumePath, decode_len, decode_request, encode_frame,
+    FRAME_HEADER_LEN, MAX_CHUNK_LEN, Operation, VolumePath, decode_chunk_len, decode_len,
+    decode_request, encode_frame,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -24,6 +25,7 @@ fuzz_target!(|data: &[u8]| {
         let mut header = [0u8; FRAME_HEADER_LEN];
         header.copy_from_slice(&data[..FRAME_HEADER_LEN]);
         let _ = decode_len(header);
+        assert!(!matches!(decode_chunk_len(header), Ok(Some(len)) if len > MAX_CHUNK_LEN));
     }
 
     let Ok(req) = decode_request(data) else {
@@ -80,6 +82,12 @@ fuzz_target!(|data: &[u8]| {
                 assert!(q.starts_with("/build?t=keelhost.invalid%2F"));
                 assert!(!q.contains("networkmode=host"));
             }
+        }
+        Operation::VolumeExport(args) => {
+            let _ = invariants::check_transfer(&args.app);
+        }
+        Operation::VolumeImport(args) => {
+            let _ = invariants::check_transfer(&args.app);
         }
         Operation::DatabaseRun(args) => {
             if invariants::check_run_database(args).is_ok() {

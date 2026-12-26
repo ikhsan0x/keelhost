@@ -21,6 +21,7 @@ pub mod plans;
 mod probe;
 pub mod source;
 pub mod tasks;
+pub mod volumes;
 mod workflow;
 
 pub use auto_deploy::AutoDeploy;

@@ -32,6 +32,8 @@ use serde_json::json;
 mod database;
 #[path = "helper_docker/tasks.rs"]
 mod tasks;
+#[path = "helper_docker/volume_backup.rs"]
+mod volume_backup;
 
 fn ok(h: &Harness, op: Operation) -> OkDetail {
     // Real builds pull base images; give them more than the usual 5 s.

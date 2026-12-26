@@ -225,3 +225,18 @@ An older peer gets `unsupported_version`. See ADR-0029 for the design.
 `allow_from` with at most 32 addresses or networks (empty means everyone).
 The helper turns it into Caddy handlers in front of the app, and also sets
 the server's time and size limits when they are missing.
+
+## Update: protocol v14 (volumes in backups)
+
+An older peer gets `unsupported_version`. See ADR-0023 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `volume.export` | `app` | Answers `stream_ready`, sends the app's volume as one archive, and then answers `volume_exported` with the number of files and bytes, whether nothing could change meanwhile, and which files were left out. |
+| `volume.import` | `app`, `delete_first` | Refuses (`conflict`) while a container of the app runs. Answers `stream_ready`, reads an archive, replaces the volume's files with it, and answers `volume_imported`. |
+
+A volume does not fit a frame, so its data travels between the two answers
+in chunks: a big-endian `u32` length of at most 64 KiB and that many bytes. A
+length of zero ends the data. A connection that ends anywhere else means
+that the data is not complete. The helper closes the connection after the
+second answer, and serves one transfer at a time.

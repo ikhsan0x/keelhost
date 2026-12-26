@@ -9,7 +9,8 @@
 		rollback: 'Roll back',
 		backup: 'Back up',
 		apply_route: 'Update route',
-		remove_app: 'Delete app'
+		remove_app: 'Delete app',
+		restore_volume: 'Restore files'
 	};
 	const FILTERS = ['All', 'Active', 'Succeeded', 'Failed'] as const;
 

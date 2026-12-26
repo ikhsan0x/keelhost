@@ -3,7 +3,8 @@
 //! Jobs live in the state store (`kh-store::jobs`), so a restart loses
 //! nothing: jobs that were running when the panel stopped are queued again
 //! on startup, and each workflow is written to be safe to run twice. Jobs
-//! for one app never run at the same time; jobs for different apps can.
+//! for one app never run at the same time. Jobs for different apps run one
+//! after the other, but none waits for a long one ([`Runner::is_long`]).
 //!
 //! The engine knows nothing about deploys. A [`Runner`] (see `kh-deploy`)
 //! does the work; the engine only claims, retries and records.
@@ -17,6 +18,7 @@ use kh_store::Store;
 use kh_store::jobs::JobRow;
 use thiserror::Error;
 use tokio::sync::Notify;
+use tokio::task::JoinSet;
 
 /// A job that keeps failing stops after this many attempts.
 pub const MAX_ATTEMPTS: i64 = 3;
@@ -64,6 +66,13 @@ impl Failure {
 
 pub trait Runner: Send + Sync + 'static {
     fn run(&self, job: &JobRow) -> impl Future<Output = Result<(), Failure>> + Send;
+
+    /// A long job, which may take hours, runs next to the others. When the
+    /// panel stops it is dropped where it is, and runs again from the start
+    /// when the panel is back.
+    fn is_long(&self, _job: &JobRow) -> bool {
+        false
+    }
 }
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -103,6 +112,11 @@ impl<R: Runner> Worker<R> {
         let Some(job) = self.store.claim_job((self.clock)())? else {
             return Ok(false);
         };
+        self.work(job).await?;
+        Ok(true)
+    }
+
+    async fn work(&self, job: JobRow) -> Result<(), JobError> {
         tracing::info!(job = job.id, app = ?job.app_slug, attempt = job.attempts, "job started");
         let outcome = self.runner.run(&job).await;
         let now = (self.clock)();
@@ -127,23 +141,38 @@ impl<R: Runner> Worker<R> {
                 tracing::warn!(job = job.id, error = %f.message, "job failed");
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Runs jobs until `shutdown` resolves. A running job is finished
-    /// before the worker stops.
+    /// before the worker stops, unless it is a long one.
     pub async fn run(self, shutdown: impl Future<Output = ()>) -> Result<(), JobError> {
         let requeued = self.store.requeue_running_jobs((self.clock)())?;
         if requeued > 0 {
             tracing::warn!(requeued, "jobs interrupted by a restart were queued again");
         }
+        let this = Arc::new(self);
+        // Dropping the set at the end stops what is left in it.
+        let mut long = JoinSet::new();
         tokio::pin!(shutdown);
         loop {
-            while self.run_once().await? {}
+            while let Some(job) = this.store.claim_job((this.clock)())? {
+                if this.runner.is_long(&job) {
+                    let this = this.clone();
+                    long.spawn(async move { this.work(job).await });
+                } else {
+                    this.work(job).await?;
+                }
+            }
             tokio::select! {
                 () = &mut shutdown => return Ok(()),
-                () = self.notify.notified() => {}
+                () = this.notify.notified() => {}
                 () = tokio::time::sleep(IDLE_POLL) => {}
+                // Another job for the same app may have waited for it.
+                Some(done) = long.join_next() => match done {
+                    Ok(result) => result?,
+                    Err(e) => tracing::error!(error = %e, "a long job broke down"),
+                },
             }
         }
     }

@@ -104,6 +104,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/state/0011_account_security.sql"),
     ),
     (
+        "0012_backup_volumes",
+        include_str!("../../../migrations/state/0012_backup_volumes.sql"),
+    ),
+    (
         "0013_assistant",
         include_str!("../../../migrations/state/0013_assistant.sql"),
     ),
