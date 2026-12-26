@@ -146,8 +146,10 @@ apps() {
 	done
 }
 
-volume() {
-	local slug=$1
+volume() { # volume SLUG MIB: mounted, with a filesystem of more than MIB
+	local slug=$1 want=$2 have
+	have=$(df -m --output=size "/var/lib/keelhost-volumes/mnt/$slug" 2>/dev/null | tail -1 | tr -d ' ')
+	check "volume $slug has its new size" "${have:-0} MiB" test "${have:-0}" -gt "$want"
 	if findmnt -n "/var/lib/keelhost-volumes/mnt/$slug" >/dev/null 2>&1; then
 		result PASS "volume $slug mounted" "$(findmnt -n -o SOURCE,FSTYPE,OPTIONS "/var/lib/keelhost-volumes/mnt/$slug" | tr -s ' ')"
 	else

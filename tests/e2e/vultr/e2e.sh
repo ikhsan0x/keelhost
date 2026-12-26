@@ -224,7 +224,7 @@ panel() {
 		SHOTS_DIR="$E2E_DIR/screenshots" E2E_GIT_URL=${E2E_GIT_URL:-} E2E_STATIC_URL=${E2E_STATIC_URL:-} \
 		node "$HERE/panel.mjs" 2>&1 | collect
 	remote apps e2e-image e2e-git e2e-static | collect
-	remote volume e2e-image | collect
+	remote volume e2e-image 100 | collect
 	# HTTPS through Caddy with a real certificate. The names are under
 	# sslip.io, which resolves to the server's own address; Let's Encrypt
 	# limits certificates for sslip.io, so a failure here is a warning.
@@ -274,7 +274,7 @@ reboot_test() {
 	record INFO "boot finished" "systemctl is-system-running: ${state:-timeout after 180 s}"
 	remote after-reboot | collect
 	remote apps e2e-image e2e-git e2e-static | collect
-	remote volume e2e-image | collect
+	remote volume e2e-image 100 | collect
 	# Leave SSH hardened and confirmed for the remaining checks.
 	if ! { on sudo keel ssh harden >/dev/null 2>&1 && on_fresh sudo keel ssh confirm >/dev/null 2>&1; }; then
 		record WARN "re-harden after reboot" "harden or confirm failed"
