@@ -16,10 +16,17 @@
 use std::path::Path;
 
 fn unit() -> Vec<(String, String)> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/systemd/keelhost-helper.service");
-    let text = std::fs::read_to_string(&path).expect("read keelhost-helper.service");
-    text.lines()
+    read_unit("keelhost-helper.service")
+}
+
+fn read_unit(name: &str) -> Vec<(String, String)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../packaging/systemd")
+        .join(name);
+    let text = std::fs::read_to_string(&path).expect("read the unit");
+    // A trailing backslash continues the line.
+    text.replace("\\\n", " ")
+        .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
         .filter_map(|l| l.split_once('='))
@@ -85,4 +92,26 @@ fn the_rest_of_the_hardening_stays() {
         !caps.contains("CAP_FSETID") && !caps.contains("CAP_SYS_ADMIN"),
         "bounding set grew: {caps}"
     );
+}
+
+/// The panel's user must not be able to write the firewall's saved rules,
+/// and the service, the boot unit and `keel` must mean the same directory.
+#[test]
+fn firewall_rules_live_in_one_directory_for_root_only() {
+    const DIR: &str = "/var/lib/keelhost-firewall";
+    let flag = format!("--firewall-dir {DIR}");
+    assert!(values("ExecStart").iter().any(|v| v.contains(&flag)));
+    assert_eq!(values("StateDirectory"), ["keelhost-firewall"]);
+    assert_eq!(values("StateDirectoryMode"), ["0700"]);
+    let boot = read_unit("keelhost-hostfw.service");
+    let has = |key: &str, part: &str| boot.iter().any(|(k, v)| k == key && v.contains(part));
+    assert!(has("ExecStart", &format!("firewall load {flag}")));
+    assert!(has("Before", "network-pre.target"));
+    assert!(
+        !boot.iter().any(|(k, _)| k == "ExecStop"),
+        "stopping the boot unit must not open the server"
+    );
+    let keel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bins/keel/src/main.rs");
+    let keel = std::fs::read_to_string(keel).expect("read keel");
+    assert!(keel.contains(&format!("FIREWALL_DIR: &str = \"{DIR}\"")));
 }

@@ -7,7 +7,8 @@
 //! blocking route changes or the monitor's reads. File operations in
 //! volumes have a lock too: they touch neither Docker nor Caddy, so a slow
 //! image pull does not hold up a download, or the other way round. A task
-//! can run for an hour: it takes the main lock only to start.
+//! can run for an hour: it takes the main lock only to start. The firewall
+//! has its own lock, so an undo never waits for an image pull.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
@@ -27,6 +28,7 @@ use crate::database::Storage;
 use crate::docker::{DockerApi, DockerError};
 use crate::dumps::Dumps;
 use crate::files::{FileError, VolumeFiles};
+use crate::firewall::{Firewall, FirewallError};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
 use crate::task::Running;
@@ -38,6 +40,7 @@ pub struct Server {
     caddy: CaddyAdmin,
     docker: DockerApi,
     volumes: Option<Volumes>,
+    firewall: Option<Firewall>,
     /// Held while any operation without a lock of its own runs.
     ops: Mutex<()>,
     /// Held while a build runs.
@@ -63,11 +66,13 @@ impl Server {
             config.pull_timeout,
         );
         let volumes = config.volumes.clone().map(Volumes::new);
+        let firewall = config.firewall.clone().map(Firewall::new);
         Self {
             config,
             caddy,
             docker,
             volumes,
+            firewall,
             ops: Mutex::new(()),
             builds: Mutex::new(()),
             files: Mutex::new(()),
@@ -216,7 +221,11 @@ impl Server {
     /// Runs one validated request. Every path through here is logged.
     pub fn dispatch(&self, cred: &PeerCred, req: &Request) -> Response {
         let lock = match req.op {
-            Operation::DockerRunTask(_) => None,
+            Operation::DockerRunTask(_)
+            | Operation::FirewallStatus
+            | Operation::FirewallApply(_)
+            | Operation::FirewallConfirm(_)
+            | Operation::FirewallRevert(_) => None,
             Operation::DockerBuildImage(_) => Some(&self.builds),
             Operation::VolumeListDir(_)
             | Operation::VolumeReadFile(_)
@@ -496,6 +505,18 @@ impl Server {
                     version,
                 })
             }
+            Operation::FirewallStatus => {
+                invariants::check_firewall_status();
+                firewall_answer(self.firewall()?.status())
+            }
+            Operation::FirewallApply(args) => {
+                invariants::check_firewall(&args.rules, ports).map_err(violation)?;
+                firewall_answer(self.firewall()?.apply(args))
+            }
+            Operation::FirewallConfirm(args) => {
+                firewall_answer(self.firewall()?.confirm(args.trial))
+            }
+            Operation::FirewallRevert(args) => firewall_answer(self.firewall()?.revert(args.trial)),
         }
     }
 
@@ -565,6 +586,21 @@ impl Server {
         Ok(Dumps::new(self.volumes()?.config()))
     }
 
+    fn firewall(&self) -> Result<&Firewall, OpError> {
+        self.firewall
+            .as_ref()
+            .ok_or_else(|| firewall_err(FirewallError::Disabled))
+    }
+
+    /// Loads the saved firewall rules if they are not loaded, undoes trials
+    /// nobody confirms and follows sshd to another port. Returns only when
+    /// the helper has no firewall.
+    pub fn watch_firewall(&self) {
+        if let Some(firewall) = &self.firewall {
+            firewall.watch();
+        }
+    }
+
     fn volumes(&self) -> Result<&Volumes, OpError> {
         self.volumes
             .as_ref()
@@ -597,6 +633,24 @@ fn volume_err(e: VolumeError) -> OpError {
         }
         VolumeError::NotMounted(_) | VolumeError::Mkfs(_) => ErrorCode::Upstream,
         VolumeError::Unsafe(_) | VolumeError::Io(_) => ErrorCode::Internal,
+    };
+    (code, e.to_string())
+}
+
+fn firewall_answer(
+    result: Result<kh_protocol::FirewallState, FirewallError>,
+) -> Result<OkDetail, OpError> {
+    let state = Box::new(result.map_err(firewall_err)?);
+    Ok(OkDetail::Firewall { state })
+}
+
+fn firewall_err(e: FirewallError) -> OpError {
+    let code = match e {
+        FirewallError::Disabled | FirewallError::Conflict(_) | FirewallError::NoSshPort => {
+            ErrorCode::Conflict
+        }
+        FirewallError::Nft(_) => ErrorCode::Upstream,
+        FirewallError::Io(_) => ErrorCode::Internal,
     };
     (code, e.to_string())
 }

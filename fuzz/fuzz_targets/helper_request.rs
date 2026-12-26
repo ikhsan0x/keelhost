@@ -4,6 +4,7 @@
 #![no_main]
 
 use keelhost_helper::config::DEFAULT_APP_PORT_RANGE as PORTS;
+use keelhost_helper::firewall::ruleset;
 use keelhost_helper::invariants;
 use kh_protocol::{
     FRAME_HEADER_LEN, Operation, VolumePath, decode_len, decode_request, encode_frame,
@@ -127,7 +128,31 @@ fuzz_target!(|data: &[u8]| {
                 assert_stays_inside(&args.path);
             }
         }
-        Operation::Ping | Operation::DockerStats | Operation::VolumeList => {}
+        Operation::FirewallApply(args) => {
+            if invariants::check_firewall(&args.rules, &PORTS).is_ok() {
+                // Whatever is accepted, SSH comes first and the script holds
+                // nothing but the characters of ports and addresses.
+                let script = ruleset::build(&args.rules, &[22]).text;
+                let ssh = script.find("tcp dport { 22 } accept").unwrap();
+                assert!(script.find("@blocked").is_none_or(|at| at > ssh));
+                assert!(script.contains("policy drop;"));
+                assert!(script.bytes().all(|b| {
+                    b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || b" \t\n{}.,:;/-_@\"".contains(&b)
+                }));
+                assert_eq!(
+                    script.matches(['{', '}']).count(),
+                    2 * script.matches('{').count()
+                );
+            }
+        }
+        Operation::Ping
+        | Operation::DockerStats
+        | Operation::VolumeList
+        | Operation::FirewallStatus
+        | Operation::FirewallConfirm(_)
+        | Operation::FirewallRevert(_) => {}
     }
     let frame = encode_frame(&req).expect("a decoded request must re-encode");
     let again = decode_request(&frame[FRAME_HEADER_LEN..]).expect("round trip must decode");

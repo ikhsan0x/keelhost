@@ -1,8 +1,8 @@
 //! `keel`: break-glass admin CLI, run on the server over SSH.
 //!
 //! `bootstrap-token`, `recover`, `gen-master-key`, `update`, `snapshots`,
-//! `restore` and `ssh` work today; `lockdown` and `ai off` come in later
-//! phases.
+//! `restore`, `ssh` and `firewall` work today; `lockdown` and `ai off` come in
+//! later phases.
 
 mod restore;
 mod ssh;
@@ -40,6 +40,10 @@ commands:
                    10) unless confirmed (root)
   ssh confirm      keep the hardened settings; run from a NEW SSH login (root)
   ssh rollback     remove the Keelhost SSH settings (root)
+  firewall status  show the server's firewall and its open ports (root)
+  firewall on      turn it on; only while you are logged in over SSH (root)
+  firewall off     turn it off, for example from the provider's console when
+                   a port you need is closed (root)
   lockdown         revoke sessions and MCP tokens, disable AI, freeze deploys
   ai off           disable every AI feature immediately
   help             show this message
@@ -53,6 +57,9 @@ environment:
   KEELHOST_BACKUP_BUCKET, KEELHOST_BACKUP_PREFIX, KEELHOST_BACKUP_REGION,
   KEELHOST_BACKUP_ACCESS_KEY_ID, KEELHOST_BACKUP_SECRET_ACCESS_KEY and
   KEELHOST_BACKUP_PASSWORD.";
+
+/// The same directory as in the systemd units.
+const FIREWALL_DIR: &str = "/var/lib/keelhost-firewall";
 
 const TOKEN_TTL_SECS: i64 = 30 * 60;
 
@@ -178,6 +185,7 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
             block_on(restore::restore(&settings, wanted, apply)).map(|()| ExitCode::SUCCESS)
         }
         ["ssh", rest @ ..] => ssh::run(&ssh::System::new()?, rest).map(|()| ExitCode::SUCCESS),
+        ["firewall", word @ ("status" | "on" | "off")] => firewall(word),
         ["lockdown"] | ["ai", "off"] => {
             eprintln!("keel {}: not implemented yet", words.join(" "));
             Ok(ExitCode::from(2))
@@ -187,6 +195,28 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::from(64))
         }
     }
+}
+
+/// The helper's own program does the work, so there is one place that
+/// writes firewall rules. It needs neither the panel nor a running helper.
+fn firewall(word: &str) -> anyhow::Result<ExitCode> {
+    anyhow::ensure!(
+        euid() == Some(0),
+        "run this as root (sudo keel firewall {word})"
+    );
+    let helper = std::env::current_exe()
+        .context("finding the keel binary")?
+        .with_file_name("keelhost-helper");
+    let status = std::process::Command::new(&helper)
+        .args(["firewall", word, "--firewall-dir"])
+        .arg(FIREWALL_DIR)
+        .status()
+        .with_context(|| format!("running {}", helper.display()))?;
+    Ok(if status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 fn block_on<T>(f: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {

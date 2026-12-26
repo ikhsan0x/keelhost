@@ -1,13 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppName, BuildLimits, ContextPath, EnvVar, FileEntry, FileVersion, HexBytes, Hostname,
-    ImageDigest, ImageRef, Limits, ListDir, MakeDir, MountPath, ProtocolError, ReadDump, ReadFile,
-    RemovePath, RenamePath, RunDatabase, RunTask, Upstream, WriteFile,
+    AppName, ApplyFirewall, BuildLimits, ContextPath, EnvVar, FileEntry, FileVersion,
+    FirewallState, HexBytes, Hostname, ImageDigest, ImageRef, Limits, ListDir, MakeDir, MountPath,
+    ProtocolError, ReadDump, ReadFile, RemovePath, RenamePath, RunDatabase, RunTask, TrialRef,
+    Upstream, WriteFile,
 };
 
 /// Bumped on any incompatible change. Both sides must match exactly.
-pub const PROTOCOL_VERSION: u16 = 9;
+pub const PROTOCOL_VERSION: u16 = 10;
 
 /// Panel -> helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +118,18 @@ pub enum Operation {
     /// A piece of that file. Read-only.
     #[serde(rename = "database.read_dump")]
     DatabaseReadDump(ReadDump),
+    /// The host firewall's rules and what listens on the server. Read-only.
+    #[serde(rename = "firewall.status")]
+    FirewallStatus,
+    /// Use new host firewall rules, on trial until they are confirmed.
+    #[serde(rename = "firewall.apply")]
+    FirewallApply(ApplyFirewall),
+    /// Keep the rules that are on trial.
+    #[serde(rename = "firewall.confirm")]
+    FirewallConfirm(TrialRef),
+    /// Go back to the saved rules now.
+    #[serde(rename = "firewall.revert")]
+    FirewallRevert(TrialRef),
 }
 
 impl Operation {
@@ -149,6 +162,10 @@ impl Operation {
             Operation::DatabaseRemove(_) => "database.remove",
             Operation::DatabaseDump(_) => "database.dump",
             Operation::DatabaseReadDump(_) => "database.read_dump",
+            Operation::FirewallStatus => "firewall.status",
+            Operation::FirewallApply(_) => "firewall.apply",
+            Operation::FirewallConfirm(_) => "firewall.confirm",
+            Operation::FirewallRevert(_) => "firewall.revert",
         }
     }
 }
@@ -498,6 +515,10 @@ pub enum OkDetail {
     },
     /// Made, renamed or removed.
     PathChanged,
+    /// The answer to every `firewall.*` operation.
+    Firewall {
+        state: Box<FirewallState>,
+    },
 }
 
 impl OkDetail {
@@ -597,18 +618,18 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert_eq!(
             json,
-            r#"{"version":9,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
+            r#"{"version":10,"id":7,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#
         );
     }
 
     #[test]
     fn rejects_other_versions_before_parsing_the_rest() {
-        let body = br#"{"version":10,"id":1,"op":{"name":"future.op"}}"#;
+        let body = br#"{"version":11,"id":1,"op":{"name":"future.op"}}"#;
         assert!(matches!(
             decode_request(body),
             Err(ProtocolError::UnsupportedVersion {
-                got: 10,
-                supported: 9
+                got: 11,
+                supported: 10
             })
         ));
     }
@@ -616,11 +637,11 @@ mod tests {
     #[test]
     fn rejects_unknown_operations_and_fields() {
         for body in [
-            r#"{"version":9,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
-            r#"{"version":9,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
-            r#"{"version":9,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
-            r#"{"version":9,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
-            r#"{"version":9,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":10,"id":1,"op":{"name":"shell.exec","args":{"cmd":"id"}}}"#,
+            r#"{"version":10,"id":1,"op":{"name":"helper.ping"},"admin":true}"#,
+            r#"{"version":10,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000},"raw":"{}"}}}"#,
+            r#"{"version":10,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"../etc","hosts":["blog.example.com"],"upstream":{"kind":"loopback","port":3000}}}}"#,
+            r#"{"version":10,"id":1,"op":{"name":"caddy.apply_route","args":{"app":"blog","hosts":["169.254.169.254"],"upstream":{"kind":"loopback","port":3000}}}}"#,
         ] {
             assert!(decode_request(body.as_bytes()).is_err(), "{body}");
         }
@@ -630,7 +651,7 @@ mod tests {
     fn run_app_rejects_unsafe_extras() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":9,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":10,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = wrap(&format!("{base}}}"));
         assert!(decode_request(ok.as_bytes()).is_ok(), "{ok}");
@@ -653,7 +674,7 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_env_values() {
-        let body = r#"{"version":9,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
+        let body = r#"{"version":10,"id":1,"op":{"name":"docker.run_app","args":{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[{"name":"API_KEY","value":"canary-7f3a"}]}}}"#;
         let req = decode_request(body.as_bytes()).unwrap();
         assert!(!format!("{req:?}").contains("canary-7f3a"));
     }
@@ -688,9 +709,9 @@ mod tests {
 
     #[test]
     fn stats_takes_no_arguments() {
-        let ok = br#"{"version":9,"id":1,"op":{"name":"docker.stats"}}"#;
+        let ok = br#"{"version":10,"id":1,"op":{"name":"docker.stats"}}"#;
         assert_eq!(decode_request(ok).unwrap().op, Operation::DockerStats);
-        let extra = br#"{"version":9,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
+        let extra = br#"{"version":10,"id":1,"op":{"name":"docker.stats","args":{"all":true}}}"#;
         assert!(decode_request(extra).is_err());
     }
 
@@ -698,7 +719,7 @@ mod tests {
     fn build_image_takes_no_path_or_options() {
         let base = r#"{"app":"blog","build":12,"dockerfile":"Dockerfile","limits":{"memory_mib":1024,"cpu_millis":1000}"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":9,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
+            format!(r#"{{"version":10,"id":1,"op":{{"name":"docker.build_image","args":{args}}}}}"#)
         };
         assert!(decode_request(wrap(&format!("{base}}}")).as_bytes()).is_ok());
         for extra in [
@@ -740,7 +761,7 @@ mod tests {
     fn run_app_volume_is_only_a_container_path() {
         let base = r#"{"app":"blog","deployment":3,"image":"nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","container_port":8080,"host_port":20001,"limits":{"memory_mib":256,"cpu_millis":500,"pids":256},"env":[]"#;
         let wrap = |args: &str| {
-            format!(r#"{{"version":9,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
+            format!(r#"{{"version":10,"id":1,"op":{{"name":"docker.run_app","args":{args}}}}}"#)
         };
         let ok = decode_request(wrap(&format!(r#"{base},"volume":"/data"}}"#)).as_bytes()).unwrap();
         let Operation::DockerRunApp(run) = ok.op else {
@@ -761,7 +782,7 @@ mod tests {
 
     #[test]
     fn volume_ops_take_no_paths() {
-        let wrap = |op: &str| format!(r#"{{"version":9,"id":1,"op":{op}}}"#);
+        let wrap = |op: &str| format!(r#"{{"version":10,"id":1,"op":{op}}}"#);
         let ok =
             wrap(r#"{"name":"volume.ensure","args":{"app":"blog","kind":"app","size_mib":1024}}"#);
         assert!(decode_request(ok.as_bytes()).is_ok());
@@ -797,6 +818,96 @@ mod tests {
             OkDetail::Volumes {
                 volumes: vec![info; VolumeInfo::MAX_PER_ANSWER],
                 truncated: true,
+            },
+        );
+        let frame = encode_frame(&resp).unwrap();
+        assert_eq!(decode_response(&frame[FRAME_HEADER_LEN..]).unwrap(), resp);
+    }
+
+    #[test]
+    fn firewall_rules_have_no_field_for_ssh_or_raw_code() {
+        let wrap = |rules: &str| {
+            format!(
+                r#"{{"version":10,"id":1,"op":{{"name":"firewall.apply","args":{{"base":0,"rules":{rules}}}}}}}"#
+            )
+        };
+        let ok = r#"{"enabled":true,"allow":[{"transport":"udp","ports":{"first":51820,"last":51820},"from":["203.0.113.0/24"],"note":"vpn"}],"block":[{"net":"198.51.100.7","note":""}]}"#;
+        let req = decode_request(wrap(ok).as_bytes()).unwrap();
+        assert!(matches!(req.op, Operation::FirewallApply(_)));
+        for bad in [
+            ok.replace(r#""enabled":true"#, r#""enabled":true,"ssh":false"#),
+            ok.replace(
+                r#""enabled":true"#,
+                r#""enabled":true,"raw":"flush ruleset""#,
+            ),
+            ok.replace(r#""udp""#, r#""udp accept; tcp""#),
+            ok.replace(r#""first":51820"#, r#""first":"51820""#),
+            ok.replace(r#""first":51820"#, r#""first":99999"#),
+            ok.replace("203.0.113.0/24", "any"),
+            ok.replace("198.51.100.7", "198.51.100.7 } accept"),
+            ok.replace(r#""note":"vpn""#, r#""note":"a\nb""#),
+        ] {
+            assert!(decode_request(wrap(&bad).as_bytes()).is_err(), "{bad}");
+        }
+        let extra = br#"{"version":10,"id":1,"op":{"name":"firewall.status","args":{"all":1}}}"#;
+        assert!(decode_request(extra).is_err());
+    }
+
+    #[test]
+    fn firewall_answer_for_the_maximum_fits_one_frame() {
+        use crate::{
+            AllowRule, BlockRule, FirewallRules, IpNet, Listening, PortRange, RuleNote, Transport,
+            Trial,
+        };
+        let net = IpNet::parse("2001:db8:1111:2222:3333:4444:5555:6660/127").unwrap();
+        // Quotes double in JSON, the worst case for a printable note.
+        let note = RuleNote::parse(&"\"".repeat(RuleNote::MAX_LEN)).unwrap();
+        let state = FirewallState {
+            revision: u64::MAX,
+            rules: FirewallRules {
+                enabled: true,
+                allow: vec![
+                    AllowRule {
+                        transport: Transport::Tcp,
+                        ports: PortRange {
+                            first: 60_000,
+                            last: 65_535
+                        },
+                        from: vec![net; AllowRule::MAX_FROM],
+                        note: note.clone(),
+                    };
+                    FirewallRules::MAX_ALLOW
+                ],
+                block: vec![BlockRule { net, note }; FirewallRules::MAX_BLOCK],
+            },
+            trial: Some(Trial {
+                trial: u64::MAX,
+                seconds_left: u32::MAX,
+            }),
+            loaded: false,
+            ssh_ports: vec![65_535; FirewallState::MAX_SSH_PORTS],
+            listening: vec![
+                Listening {
+                    transport: Transport::Tcp,
+                    port: 65_535
+                };
+                FirewallState::MAX_LISTENING
+            ],
+            ufw: false,
+        };
+        let request = Request::new(
+            u64::MAX,
+            Operation::FirewallApply(ApplyFirewall {
+                base: u64::MAX,
+                rules: state.rules.clone(),
+            }),
+        );
+        let frame = encode_frame(&request).unwrap();
+        assert_eq!(decode_request(&frame[FRAME_HEADER_LEN..]).unwrap(), request);
+        let resp = Response::ok(
+            u64::MAX,
+            OkDetail::Firewall {
+                state: Box::new(state),
             },
         );
         let frame = encode_frame(&resp).unwrap();
