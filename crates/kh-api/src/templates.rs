@@ -11,11 +11,11 @@ use kh_store::apps::NewApp;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::{AppView, Limits, VolumeBody, check_leftover, slug, validate_domains, view};
 use crate::databases::{self, DatabaseBody, Engine};
 use crate::error::ErrorBody;
 use crate::jobs::enqueue;
-use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
 
 /// WordPress itself takes about 80 MiB, a few plugins as much again.
@@ -126,7 +126,7 @@ impl CreateWordpress {
         (status = 409, body = ErrorBody)))]
 pub(crate) async fn create_wordpress(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Json(req): Json<CreateWordpress>,
 ) -> ApiResult<(StatusCode, Json<AppView>)> {
     auth.require(RiskLevel::Medium, state.now())?;
@@ -175,14 +175,14 @@ pub(crate) async fn create_wordpress(
         volume: Some(&volume),
     };
     state.store.create_app(&new, state.now())?;
-    state.audit(&auth.username, "app.create", app.as_str(), template.title())?;
+    state.audit(auth.actor(), "app.create", app.as_str(), template.title())?;
     let scope = env_scope(app.as_str());
     for (name, value) in WORDPRESS_SETUP.iter().zip(&setup) {
         let sealed = state.key.seal(&scope, name, value.expose().as_bytes())?;
         state.store.put_secret(&scope, name, &sealed, state.now())?;
     }
     databases::apply(&state, &auth, app.as_str(), &database)?;
-    enqueue(&state, &auth, &JobKind::Deploy { app: app.clone() })?;
+    enqueue(&state, auth.actor(), &JobKind::Deploy { app: app.clone() })?;
     let row = state.store.app(app.as_str())?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(view(&state, row)?)))
 }

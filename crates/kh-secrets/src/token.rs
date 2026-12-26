@@ -7,6 +7,10 @@ use zeroize::Zeroizing;
 
 use crate::{SecretError, random_bytes};
 
+/// How every API token begins, so that people and secret scanners recognise
+/// one: `keelhost_` and 52 characters from `a-z` and `2-7`.
+pub const API_TOKEN_PREFIX: &str = "keelhost_";
+
 /// A token as handed to the client. Redacted in `Debug`.
 #[derive(Clone)]
 pub struct Token(Zeroizing<String>);
@@ -23,6 +27,20 @@ impl Token {
         let mut bytes = Zeroizing::new([0u8; 32]);
         random_bytes(bytes.as_mut())?;
         Ok(Self(Zeroizing::new(BASE64URL_NOPAD.encode(bytes.as_ref()))))
+    }
+
+    /// 256 random bits for a script that calls the API (ADR-0034). Base32
+    /// without `-`, so a double click selects all of it and no shell takes
+    /// it for an option.
+    pub fn api() -> Result<Self, SecretError> {
+        let mut bytes = Zeroizing::new([0u8; 32]);
+        random_bytes(bytes.as_mut())?;
+        let mut raw = Zeroizing::new(BASE32_NOPAD.encode(bytes.as_ref()));
+        raw.make_ascii_lowercase();
+        Ok(Self(Zeroizing::new(format!(
+            "{API_TOKEN_PREFIX}{}",
+            raw.as_str()
+        ))))
     }
 
     /// 80 random bits as `xxxx-xxxx-xxxx-xxxx` (base32, lowercase): recovery
@@ -71,6 +89,20 @@ mod tests {
         assert_eq!(a.expose().len(), 43);
         assert_eq!(a.hash(), hash_token(a.expose()));
         assert!(!format!("{a:?}").contains(a.expose()));
+    }
+
+    #[test]
+    fn api_tokens_are_easy_to_recognise() {
+        let t = Token::api().unwrap();
+        let random = t.expose().strip_prefix(API_TOKEN_PREFIX).unwrap();
+        assert_eq!(random.len(), 52);
+        assert!(
+            random
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7'))
+        );
+        assert_ne!(t.expose(), Token::api().unwrap().expose());
+        assert_eq!(t.hash(), hash_token(t.expose()));
     }
 
     #[test]

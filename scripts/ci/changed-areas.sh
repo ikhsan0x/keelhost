@@ -26,6 +26,11 @@ while IFS= read -r f; do
 
   # Files that no check reads.
   case $f in
+    # kh-api's tests compare its tables with the endpoints open to tokens.
+    docs/runbooks/api.md)
+      rust=true
+      continue
+      ;;
     docs/* | *.md | LICENSE | .gitignore | .code-review-graphignore | \
       .claude/* | .github/CODEOWNERS | .github/ISSUE_TEMPLATE/*)
       continue
