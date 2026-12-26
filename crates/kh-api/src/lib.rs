@@ -142,6 +142,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::put_backup_schedule))
         .routes(routes!(backups::run_backup))
         .routes(routes!(backups::list_snapshots))
+        .routes(routes!(backups::list_volume_snapshots))
+        .routes(routes!(backups::restore_volume))
 }
 
 /// File contents need other body limits than the usual 2 MiB: uploads are

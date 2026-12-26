@@ -11,14 +11,18 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use kh_api::{ApiConfig, AppState, COOKIE_NAME};
 use kh_deploy::backup::{BackupError, Backups, BoxFuture, Repo, ResticCommand, ResticRunner};
+use kh_deploy::volumes::Piece;
 use kh_secrets::{MasterKey, Token, TotpSecret};
 use kh_store::{MetricsDb, Store};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
+use tokio::sync::mpsc::{Receiver, Sender};
 use tower::ServiceExt;
 use wiremock::matchers::{bearer_token, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "api/backup_volumes.rs"]
+mod backup_volumes;
 #[path = "api/databases.rs"]
 mod databases;
 #[path = "api/files.rs"]
@@ -44,6 +48,7 @@ struct Harness {
     volume: Arc<files::FakeVolume>,
     /// Holds the backup staging directory while backups are on.
     _staging: Option<tempfile::TempDir>,
+    backups: Option<Arc<Backups>>,
 }
 
 /// Answers `docker.app_logs` for deployment 1 and refuses the others.
@@ -116,7 +121,7 @@ impl Harness {
         state = state.with_repos(Arc::new(git_access::FakeHost::default()));
         let volume = files::FakeVolume::new();
         state = state.with_files(volume.clone(), volume.uploads()).unwrap();
-        let mut staging = None;
+        let (mut staging, mut service) = (None, None);
         if let Some(runner) = runner {
             let dir = tempfile::tempdir().unwrap();
             let backups = Backups::new(
@@ -126,7 +131,9 @@ impl Harness {
                 dir.path().join("backup-staging"),
                 clock,
             );
-            state = state.with_backups(backups);
+            backups.include_volumes(Arc::new(backup_volumes::NoVolumes));
+            state = state.with_backups(backups.clone());
+            service = Some(backups);
             staging = Some(dir);
         }
         Self {
@@ -139,6 +146,7 @@ impl Harness {
             totp: None,
             volume,
             _staging: staging,
+            backups: service,
         }
     }
 
@@ -568,7 +576,9 @@ async fn openapi_lists_every_route() {
         "/api/backups",
         "/api/backups/target",
         "/api/backups/run",
+        "/api/backups/volumes",
         "/api/apps/{slug}/volume",
+        "/api/apps/{slug}/volume/restore",
         "/api/apps/{slug}/domains",
         "/api/apps/{slug}/logs",
         "/api/apps/{slug}/files",
@@ -970,6 +980,11 @@ impl ResticRunner for FakeRestic {
                 ResticCommand::Snapshots => "snapshots",
                 ResticCommand::Forget(_) => "forget",
                 ResticCommand::Restore { .. } => "restore",
+                ResticCommand::VolumeSnapshots => "volume snapshots",
+                ResticCommand::Unlock => "unlock",
+                ResticCommand::SaveVolume { .. } | ResticCommand::LoadVolume { .. } => {
+                    unreachable!("these need a stream")
+                }
             };
             self.calls.lock().unwrap().push(name.to_owned());
             match cmd {
@@ -987,9 +1002,28 @@ impl ResticRunner for FakeRestic {
                 ResticCommand::Snapshots => Ok(format!(
                     "[{{\"id\":\"{SNAP}\",\"time\":\"2027-01-15T08:00:00Z\",\"paths\":[\"/x/panel\"]}}]"
                 )),
+                ResticCommand::VolumeSnapshots => Ok(backup_volumes::snapshots()),
                 _ => Ok(String::new()),
             }
         })
+    }
+
+    fn feed<'a>(
+        &'a self,
+        _: &'a Repo,
+        _: &'a ResticCommand,
+        _: Receiver<Piece>,
+    ) -> BoxFuture<'a, Result<String, BackupError>> {
+        unreachable!("the API copies no volume itself")
+    }
+
+    fn pour<'a>(
+        &'a self,
+        _: &'a Repo,
+        _: &'a ResticCommand,
+        _: Sender<Piece>,
+    ) -> BoxFuture<'a, Result<(), BackupError>> {
+        unreachable!("the API copies no volume itself")
     }
 }
 

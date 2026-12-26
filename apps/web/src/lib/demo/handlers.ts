@@ -2,6 +2,7 @@
 // (ADR-0014). `bun run check:demo` fails if an API path has no handler here.
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { appRoutes } from '#lib/demo/apps.ts';
+import { backupVolumeRoutes, restoring } from '#lib/demo/backups.ts';
 import { databaseRoutes } from '#lib/demo/databases.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
 import { scheduleRoutes } from '#lib/demo/schedules.ts';
@@ -53,8 +54,9 @@ function auditPage({ query }: Context): Response {
 
 function runBackup(): Response {
 	if (state.backups.runs[0]?.state === 'running') return fail(409, 'conflict', 'a backup is already running');
+	if (restoring()) return fail(409, 'conflict', 'a volume is being restored');
 	const run_id = (state.backups.runs[0]?.id ?? 0) + 1;
-	state.backups.runs.unshift({ id: run_id, trigger: 'manual', state: 'running', started_at: now() });
+	state.backups.runs.unshift({ id: run_id, trigger: 'manual', state: 'running', started_at: now(), volumes: [] });
 	record('backup.run', 'backups');
 	return ok({ run_id } satisfies Schemas['RunStarted'], 202);
 }
@@ -106,6 +108,7 @@ export const routes: Record<string, Handler> = {
 	'GET /api/audit/verify': () => ok({ intact: true } satisfies Schemas['AuditVerification']),
 
 	...appRoutes,
+	...backupVolumeRoutes,
 	...databaseRoutes,
 	...fileRoutes,
 	...scheduleRoutes,
@@ -118,7 +121,8 @@ export const routes: Record<string, Handler> = {
 	'GET /api/backups': () =>
 		ok({
 			...state.backups,
-			running: state.backups.runs[0]?.state === 'running'
+			running: state.backups.runs[0]?.state === 'running',
+			restoring: restoring()
 		} satisfies Schemas['BackupOverview']),
 	'POST /api/backups/run': stepUp(runBackup),
 	'PUT /api/backups/schedule': stepUp(({ body }) => {
