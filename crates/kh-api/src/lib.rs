@@ -4,6 +4,7 @@
 
 mod app_edit;
 mod apps;
+mod assistant;
 mod auth;
 mod backups;
 mod databases;
@@ -64,6 +65,7 @@ async fn healthz() -> Json<Health> {
         (name = "settings", description = "Server settings and integrations"),
         (name = "monitoring", description = "Metrics, alerts and the audit log"),
         (name = "backups", description = "Off-site backups with restic"),
+        (name = "assistant", description = "Checks, questions to the AI and the plans they propose"),
         (name = "system")
     )
 )]
@@ -142,6 +144,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::put_backup_schedule))
         .routes(routes!(backups::run_backup))
         .routes(routes!(backups::list_snapshots))
+        .merge(assistant::routes())
 }
 
 /// File contents need other body limits than the usual 2 MiB: uploads are

@@ -9,6 +9,7 @@
 pub mod alerts;
 pub mod app_edit;
 pub mod apps;
+pub mod assistant;
 pub mod audit;
 pub mod auth;
 pub mod auto_deploy;
@@ -94,6 +95,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0010_databases",
         include_str!("../../../migrations/state/0010_databases.sql"),
+    ),
+    (
+        "0013_assistant",
+        include_str!("../../../migrations/state/0013_assistant.sql"),
     ),
 ];
 

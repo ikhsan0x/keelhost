@@ -11,6 +11,7 @@ publish.workspace = true
 axum.workspace = true
 data-encoding.workspace = true
 futures-util.workspace = true
+kh-ai.workspace = true
 kh-cloudflare.workspace = true
 kh-core.workspace = true
 kh-deploy.workspace = true
@@ -23,11 +24,12 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "sync"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "sync", "time"] }
 tower-http.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true

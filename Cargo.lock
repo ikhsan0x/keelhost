@@ -1083,7 +1083,13 @@ name = "kh-ai"
 version = "0.0.1"
 dependencies = [
  "kh-core",
+ "reqwest",
+ "serde",
+ "serde_json",
  "thiserror",
+ "tokio",
+ "wiremock",
+ "zeroize",
 ]
 
 [[package]]
@@ -1094,6 +1100,7 @@ dependencies = [
  "data-encoding",
  "futures-util",
  "http-body-util",
+ "kh-ai",
  "kh-cloudflare",
  "kh-core",
  "kh-deploy",
@@ -1114,6 +1121,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]
@@ -1147,6 +1155,7 @@ dependencies = [
  "kh-core",
  "kh-jobs",
  "kh-metrics",
+ "kh-policy",
  "kh-protocol",
  "kh-secrets",
  "kh-store",

@@ -13,6 +13,7 @@ kh-cloudflare.workspace = true
 kh-core.workspace = true
 kh-jobs.workspace = true
 kh-metrics.workspace = true
+kh-policy.workspace = true
 kh-protocol.workspace = true
 kh-secrets.workspace = true
 kh-store.workspace = true

@@ -1,7 +1,6 @@
 //! `keel`: break-glass admin CLI, run on the server over SSH.
 //!
-//! `bootstrap-token`, `gen-master-key`, `snapshots`, `restore` and `ssh`
-//! work today; `recover`, `lockdown` and `ai off` come in later phases.
+//! `recover` and `lockdown` come in later phases; the rest works today.
 
 mod restore;
 mod ssh;
@@ -31,7 +30,10 @@ commands:
   ssh rollback     remove the Keelhost SSH settings (root)
   recover          reset the owner account and MFA (audited, notifies)
   lockdown         revoke sessions and MCP tokens, disable AI, freeze deploys
-  ai off           disable every AI feature immediately
+  ai off           turn every AI feature off at once; nothing more is sent
+                   to the provider and no plan of the AI starts another step
+  ai on            turn them on again
+  ai status        show whether they are on
   help             show this message
 
 environment:
@@ -94,6 +96,29 @@ fn bootstrap_token() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[allow(clippy::print_stdout, reason = "the answer is this command's output")]
+fn ai(word: &str) -> anyhow::Result<()> {
+    let db = state_db();
+    check_owner(&db)?;
+    let store = Store::open(&db).with_context(|| format!("opening {}", db.display()))?;
+    // The panel reads the switch before every request to the provider and
+    // before every step, so there is nothing to restart.
+    match word {
+        "off" => {
+            store.set_ai_enabled(false)?;
+            store.audit("keel", "assistant.off", "", "")?;
+        }
+        "on" => {
+            store.set_ai_enabled(true)?;
+            store.audit("keel", "assistant.on", "", "")?;
+        }
+        _ => {}
+    }
+    let state = if store.ai_enabled()? { "on" } else { "off" };
+    println!("AI features are {state}.");
+    Ok(())
+}
+
 #[allow(clippy::print_stdout, reason = "the key is this command's output")]
 fn gen_master_key() -> anyhow::Result<()> {
     let key = MasterKey::generate()?;
@@ -128,7 +153,8 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
             block_on(restore::restore(&settings, wanted, apply)).map(|()| ExitCode::SUCCESS)
         }
         ["ssh", rest @ ..] => ssh::run(&ssh::System::new()?, rest).map(|()| ExitCode::SUCCESS),
-        ["recover"] | ["lockdown"] | ["ai", "off"] => {
+        ["ai", word @ ("on" | "off" | "status")] => ai(word).map(|()| ExitCode::SUCCESS),
+        ["recover"] | ["lockdown"] => {
             eprintln!("keel {}: not implemented yet", words.join(" "));
             Ok(ExitCode::from(2))
         }

@@ -447,7 +447,11 @@ pub(crate) async fn get_app(
     _auth: Authed,
     Path(raw): Path<String>,
 ) -> ApiResult<Json<AppDetail>> {
-    let row = load(&state, &raw)?;
+    Ok(Json(detail(&state, &raw)?))
+}
+
+pub(crate) fn detail(state: &AppState, raw: &str) -> ApiResult<AppDetail> {
+    let row = load(state, raw)?;
     let slug = row.slug.clone();
     let deployments = state
         .store
@@ -467,19 +471,19 @@ pub(crate) async fn get_app(
         .into_iter()
         .map(JobView::from)
         .collect();
-    let database = database_view(&state, &slug)?;
+    let database = database_view(state, &slug)?;
     let git_access = match serde_json::from_str(&row.source_json) {
-        Ok(source) => git_access_view(&state, &slug, &source)?,
+        Ok(source) => git_access_view(state, &slug, &source)?,
         Err(_) => None,
     };
-    Ok(Json(AppDetail {
-        app: view(&state, row)?,
+    Ok(AppDetail {
+        app: view(state, row)?,
         deployments,
         env,
         git_access,
         database,
         jobs,
-    }))
+    })
 }
 
 #[utoipa::path(delete, path = "/api/apps/{slug}", tag = "apps",

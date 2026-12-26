@@ -19,6 +19,8 @@ use tower::ServiceExt;
 use wiremock::matchers::{bearer_token, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "api/assistant.rs"]
+mod assistant;
 #[path = "api/databases.rs"]
 mod databases;
 #[path = "api/files.rs"]
@@ -99,6 +101,7 @@ impl Harness {
         let config = ApiConfig {
             web_dir: None,
             cloudflare_api: cloudflare_api.to_owned(),
+            offline: true,
         };
         let metrics = Arc::new(MetricsDb::open_in_memory().unwrap());
         let key = Arc::new(MasterKey::generate().unwrap());
@@ -590,6 +593,14 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/schedules/{id}/runs",
         "/api/apps/{slug}/schedules/{id}/runs/{run}",
         "/api/volumes",
+        "/api/assistant",
+        "/api/assistant/enabled",
+        "/api/assistant/provider",
+        "/api/assistant/provider/test",
+        "/api/assistant/runs",
+        "/api/assistant/runs/{id}",
+        "/api/assistant/plans/{id}/approve",
+        "/api/assistant/plans/{id}/dismiss",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }
@@ -609,8 +620,13 @@ async fn openapi_lists_every_route() {
 fn schema_names_are_unique() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut names = std::collections::BTreeSet::new();
-    for file in std::fs::read_dir(src).unwrap() {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+    let mut left = vec![src];
+    while let Some(path) = left.pop() {
+        if path.is_dir() {
+            left.extend(std::fs::read_dir(path).unwrap().map(|f| f.unwrap().path()));
+            continue;
+        }
+        let text = std::fs::read_to_string(path).unwrap();
         for item in text.split("ToSchema)]").skip(1) {
             let mut words = item.split_whitespace();
             words.find(|w| *w == "struct" || *w == "enum").unwrap();

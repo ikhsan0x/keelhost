@@ -35,7 +35,7 @@ use kh_deploy::backup::restic::{Restic, ResticConfig};
 use kh_deploy::source::{GitConfig, GitFetcher};
 use kh_deploy::{
     AutoDeploy, CloudflareDns, Deployer, DeployerConfig, Dumper, HelperClient, HttpProbe, Monitor,
-    MonitorConfig, Tasks, WebhookNotifier,
+    MonitorConfig, PlanRunner, Tasks, WebhookNotifier,
 };
 use kh_metrics::HostCollector;
 use kh_secrets::MasterKey;
@@ -206,11 +206,22 @@ async fn main() -> anyhow::Result<()> {
     backups
         .recover()
         .context("cleaning up after an interrupted backup")?;
+    let interrupted = store.fail_interrupted_assistant_runs(kh_store::now())?;
+    if interrupted > 0 {
+        tracing::warn!("an assistant run was interrupted by a restart");
+    }
+    let plans = PlanRunner {
+        store: store.clone(),
+        jobs: jobs.clone(),
+        approved: Arc::new(Notify::new()),
+        clock: clock(),
+    };
     let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config)
         .with_backups(backups.clone())
         .with_logs(helper.clone())
         .with_tasks(Arc::new(tasks.clone()))
         .with_repos(repos)
+        .with_plan_signal(plans.approved.clone())
         .with_files(helper, cfg.state_dir.join("uploads"))
         .context("preparing the upload directory")?;
 
@@ -220,6 +231,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(backups.run_schedule(stopped(stop_rx.clone()))),
         tokio::spawn(tasks.run_schedule(stopped(stop_rx.clone()))),
         tokio::spawn(auto_deploy.run(stopped(stop_rx.clone()))),
+        tokio::spawn(plans.run(stopped(stop_rx.clone()))),
     ];
     let worker_task = tokio::spawn(async move {
         if let Err(e) = worker.run(stopped(stop_rx)).await {
