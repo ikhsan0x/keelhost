@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "keel"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "keelhost"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "kh-api",
@@ -1057,14 +1057,14 @@ dependencies = [
 
 [[package]]
 name = "keelhost-agent"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
 ]
 
 [[package]]
 name = "keelhost-helper"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "kh-protocol",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "keelhost-tests"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "keelhost-helper",
  "kh-core",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "kh-ai"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "kh-core",
  "reqwest",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "kh-api"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -1138,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "kh-cloudflare"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "kh-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "kh-deploy"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "data-encoding",
  "kh-cloudflare",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "kh-jobs"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "kh-core",
  "kh-store",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "kh-mcp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "kh-core",
  "kh-policy",
@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "kh-metrics"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "kh-policy"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "hex",
  "kh-core",
@@ -1225,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "kh-protocol"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "serde",
@@ -1235,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "kh-secrets"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "kh-store"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "hex",
  "kh-metrics",
@@ -2711,7 +2711,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",

@@ -27,7 +27,7 @@ export default {
   name: "Keelhost",
   url: "https://ikhsan0x.github.io/keelhost",
   repo,
-  version: "0.0.1",
+  version: "0.1.0",
   license: "https://www.gnu.org/licenses/gpl-3.0.html",
   category: "DeveloperApplication",
   os: "Ubuntu 24.04, Debian 12",
