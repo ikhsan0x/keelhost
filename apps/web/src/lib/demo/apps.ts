@@ -11,6 +11,15 @@ import {
 const autoDeploy = (source: Schemas['SourceBody']): App['auto_deploy'] =>
 	source.kind === 'oci_image' ? null : { enabled: false, checked_at: null, error: null };
 
+/** The host of a Git source, as the panel shows it next to a token. */
+const gitHost = (source: Schemas['SourceBody']) => (source.kind === 'oci_image' ? null : URL.parse(source.url)?.host);
+
+/** What the demo keeps of a token: that there is one, never the token. */
+function gitAccess(source: Schemas['SourceBody']): App['git_access'] {
+	const host = gitHost(source);
+	return host ? { host, saved_at: now() } : null;
+}
+
 function createApp({ body }: Context): Response {
 	const b = body as Schemas['CreateApp'];
 	if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(b.slug)) {
@@ -26,11 +35,13 @@ function createApp({ body }: Context): Response {
 		volume: b.volume ?? null,
 		stopped: false,
 		auto_deploy: autoDeploy(b.source),
+		git_access: b.git_access ? gitAccess(b.source) : null,
 		env: [],
 		deployments: []
 	};
 	state.apps.push(app);
 	record('app.create', b.slug);
+	if (app.git_access) record('app.git_access.set', b.slug, app.git_access.host);
 	return ok(view(app), 201);
 }
 
@@ -108,6 +119,8 @@ function update(app: App, { body }: Context): Response {
 	app.internal_port = b.source.kind === 'static_site' ? 8080 : (b.internal_port ?? app.internal_port);
 	app.limits = b.limits;
 	app.auto_deploy = b.source.kind === 'oci_image' ? null : (app.auto_deploy ?? autoDeploy(b.source));
+	// A token is for one host and does not follow the app to another.
+	if (app.git_access?.host !== gitHost(b.source)) app.git_access = null;
 	record('app.update', app.slug);
 	return ok(view(app));
 }
@@ -182,6 +195,27 @@ export const appRoutes: Record<string, Handler> = {
 			if (!app.env.includes(params.name!)) return notFound();
 			app.env = app.env.filter((n) => n !== params.name);
 			record('app.env.delete', app.slug, params.name);
+			return done();
+		})
+	),
+	'PUT /api/apps/{slug}/git-access': stepUp(
+		withApp((app, { body }) => {
+			const { token } = body as Schemas['GitAccessBody'];
+			const access = gitAccess(app.source);
+			if (!access) {
+				return fail(409, 'conflict', 'only an app from a Git repository can have an access token');
+			}
+			if (token.trim().length < 8) return fail(400, 'bad_request', 'that does not look like an access token');
+			app.git_access = access;
+			record('app.git_access.set', app.slug, access.host);
+			return done();
+		})
+	),
+	'DELETE /api/apps/{slug}/git-access': stepUp(
+		withApp((app) => {
+			if (!app.git_access) return notFound();
+			app.git_access = null;
+			record('app.git_access.delete', app.slug);
 			return done();
 		})
 	),

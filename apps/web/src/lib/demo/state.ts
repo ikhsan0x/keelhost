@@ -147,7 +147,7 @@ function finishDeploy(slug: string, t: number): void {
 export const live = (app: App) => app.deployments.find((d) => d.state === 'live') ?? null;
 
 export function view(app: App): Schemas['AppView'] {
-	const { deployments: _deployments, env: _env, database: _database, ...rest } = app;
+	const { deployments: _deployments, env: _env, database: _database, git_access: _access, ...rest } = app;
 	return { ...rest, live: live(app) };
 }
 

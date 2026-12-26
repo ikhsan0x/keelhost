@@ -2,6 +2,7 @@
 	import Paged from '#lib/components/Paged.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import GitAccessFields from '#lib/components/app/GitAccessFields.svelte';
 	import LimitFields from '#lib/components/app/LimitFields.svelte';
 	import SourceFields from '#lib/components/app/SourceFields.svelte';
 	import Modal from '#lib/components/Modal.svelte';
@@ -9,7 +10,7 @@
 	import { api, guarded, when, message, type Schemas } from '#lib/panel.svelte.ts';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Box from '@lucide/svelte/icons/box';
-	import { sourceBody, sourceForm, splitDomains } from '#lib/source.ts';
+	import { sourceBody, sourceForm, splitDomains, tokenBody, tokenForm } from '#lib/source.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { page } from '$app/state';
 
@@ -25,6 +26,8 @@
 	let apps = $state<Schemas['AppView'][]>([]);
 	let slug = $state('');
 	let source = $state(sourceForm());
+	let isPrivate = $state(false);
+	let access = $state(tokenForm());
 	let domains = $state('');
 	let withVolume = $state(false);
 	let volumePath = $state('/data');
@@ -48,6 +51,7 @@
 	function close() {
 		creating = false;
 		error = '';
+		access = tokenForm();
 		if (page.url.searchParams.has('new')) void goto(resolve('/'), { replaceState: true });
 	}
 
@@ -58,13 +62,15 @@
 			...sourceBody(source),
 			domains: splitDomains(domains),
 			limits: customLimits ? limits : null,
-			volume: withVolume ? { path: volumePath, size_mib: volumeMib } : null
+			volume: withVolume ? { path: volumePath, size_mib: volumeMib } : null,
+			git_access: isPrivate && source.kind !== 'oci_image' ? tokenBody(access) : null
 		};
 		busy = true;
 		const { data, error: err } = await guarded(() => api.POST('/api/apps', { body }));
 		busy = false;
 		if (!data) return (error = message(err));
 		creating = false;
+		access = tokenForm();
 		toasts.success(`${data.slug} created. Deploy it to go live.`);
 		await goto(resolve('/apps/[slug]', { slug: data.slug }));
 	}
@@ -120,6 +126,10 @@
 		<form class="stack" onsubmit={create}>
 			<label>Name (lowercase, digits, dashes) <input bind:value={slug} required /></label>
 			<SourceFields bind:form={source} />
+			{#if source.kind !== 'oci_image'}
+				<label><input type="checkbox" bind:checked={isPrivate} /> The repository is private</label>
+				{#if isPrivate}<GitAccessFields bind:form={access} />{/if}
+			{/if}
 			<label>
 				Domains (comma separated) <input bind:value={domains} placeholder="app.example.com" required />
 			</label>
