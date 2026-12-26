@@ -69,8 +69,8 @@ app container ──(no access to /run/keelhost, not mounted)
 | A forged or damaged archive from the bucket writes outside the volume | Names are relative and cannot hold `..`; nothing is written through a link, also not one the archive brings; owners stay in the container's range; no devices, no set-id bits; unpacked beside the old files, which it replaces only when complete | Done + tests, fuzz target (tried with 300,000 random inputs, not yet with libFuzzer) |
 | A backup leaves an app paused | Resumed as soon as the copy is made, after 20 seconds at the latest, also on errors and when the panel goes away; a helper that starts resumes what a crash left | Done + tests (fake; real Docker 29) |
 | Something writes to a volume while it is replaced | Refused while a container of the app runs; until the end the helper starts no container or task of that app and opens none of its files | Done + tests |
-| Half a volume passes for a backup | restic's input is closed only after the helper confirmed the archive, otherwise restic is killed first; an archive without its end is refused at restore | Done + tests (real processes in place of restic) |
-| App files in the bucket are read or changed by others | Encrypted and authenticated by restic like the panel's own data | Same as above; real restic not tried for volumes yet |
+| Half a volume passes for a backup | restic's input is closed only after the helper confirmed the archive, otherwise restic is killed first; an archive without its end is refused at restore | Done + tests (restic 0.16.4 against a local S3 server) |
+| App files in the bucket are read or changed by others | Encrypted and authenticated by restic like the panel's own data | Done + tests (restic 0.16.4 against a local S3 server) |
 | Privilege escalation through the helper's systemd unit | `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` | Unit written, not tested on a host yet |
 
 ## Host SSH (`keel ssh`, ADR-0013)

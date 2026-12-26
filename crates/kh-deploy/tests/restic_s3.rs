@@ -12,7 +12,12 @@
 //! the server, and the bucket (`KH_TEST_S3_BUCKET`, default `keelhost-it`)
 //! must exist. Private addresses are allowed in this test only. Optional:
 //! `KH_TEST_RESTIC` (default `/usr/bin/restic`), `KH_TEST_S3_ACCESS_KEY_ID`
-//! and `KH_TEST_S3_SECRET` (default `testing`, which moto accepts).
+//! and `KH_TEST_S3_SECRET` (default `testing`, which moto accepts). moto
+//! needs `S3_IGNORE_SUBDOMAIN_BUCKETNAME=true`, or it takes the first part of
+//! the host for the bucket.
+//!
+//! `real_restic_brings_the_files_back` in `tests/integration` reads the same
+//! variables and adds the real helper.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::os::unix::fs::DirBuilderExt;

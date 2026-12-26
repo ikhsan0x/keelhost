@@ -169,9 +169,11 @@ every account, setting and secret with the ones from the backup.
 - Real Cloudflare R2, AWS S3 and Backblaze B2 (tested with restic 0.16.4
   against a local S3 server).
 - `keel restore --apply` with `systemd-creds` on a real server and a TPM.
-- The files of apps with real restic and a real bucket, in either
-  direction. Tested so far: reading and replacing a real ext4 volume with
-  Docker and `userns-remap` while its app writes, the helper with the
-  capabilities of its systemd unit, and the restic side with stand-ins.
-- Large volumes: how long a backup of 10 GiB or more takes, and memory use
-  on a server with 1 GB.
+- The files of apps in a bucket on the internet. Tested so far: from the
+  files through the helper, the panel and restic 0.16.4 into a local S3
+  server and back; and, apart from that, a real ext4 volume with Docker and
+  `userns-remap` while its app writes.
+- Large volumes: how long a backup of 10 GiB or more takes. For 512 MiB of
+  new files restic used up to 243 MiB of memory, and 62 MiB when nothing had
+  changed. Not tried on a server with 1 GB.
+- restic 0.14 (Debian 12) with the files of apps.

@@ -1,5 +1,8 @@
 //! App files from a volume into a backup and back (ADR-0023): the panel's
-//! own code against a real helper on its socket. Only the bucket is fake.
+//! own code against a real helper on its socket. Only the bucket is fake,
+//! except in the last test, which needs restic and an S3 server and is
+//! ignored by default. `crates/kh-deploy/tests/restic_s3.rs` says what it
+//! reads from the environment.
 
 // Test-only crate: panicking on unexpected values is the point.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -13,6 +16,7 @@ use std::time::Duration;
 use keelhost_tests::VolumeEnv;
 use kh_core::backup::{BackupTarget, TargetFields};
 use kh_deploy::HelperClient;
+use kh_deploy::backup::restic::{Restic, ResticConfig};
 use kh_deploy::backup::{BackupError, Backups, BoxFuture, Repo, ResticCommand, ResticRunner};
 use kh_deploy::volumes::Piece;
 use kh_protocol::AppName;
@@ -114,30 +118,46 @@ impl ResticRunner for Bucket {
 
 struct Env {
     v: VolumeEnv,
+    /// Not used by the test with real restic.
     bucket: Arc<Bucket>,
     store: Arc<Store>,
     backups: Arc<Backups>,
 }
 
+fn target(endpoint: &str, bucket: &str, prefix: Option<String>, key: &str) -> BackupTarget {
+    BackupTarget::new(TargetFields {
+        endpoint: endpoint.into(),
+        bucket: bucket.into(),
+        prefix,
+        region: None,
+        access_key_id: key.into(),
+    })
+    .unwrap()
+}
+
 async fn env() -> Env {
     let v = VolumeEnv::start();
     let bucket = Arc::new(Bucket::default());
+    let target = target("https://s3.example.com", "kh-backups", None, "AKIAEXAMPLE");
+    env_with(v, bucket.clone(), bucket, target, "s3cr3t").await
+}
+
+async fn env_with(
+    v: VolumeEnv,
+    bucket: Arc<Bucket>,
+    runner: Arc<dyn ResticRunner>,
+    target: BackupTarget,
+    secret: &str,
+) -> Env {
     let store = Arc::new(Store::open_in_memory().unwrap());
     let backups = Backups::new(
         store.clone(),
         Arc::new(MasterKey::generate().unwrap()),
-        bucket.clone(),
+        runner,
         v.root.join("backup-staging"),
         Arc::new(|| 1000),
     );
-    let target = BackupTarget::new(TargetFields {
-        endpoint: "https://s3.example.com".into(),
-        bucket: "kh-backups".into(),
-        prefix: None,
-        region: None,
-        access_key_id: "AKIAEXAMPLE".into(),
-    });
-    let done = backups.configure(target.unwrap(), "s3cr3t", "correct horse battery staple");
+    let done = backups.configure(target, secret, "correct horse battery staple");
     done.await.unwrap();
     let client = HelperClient::new(v.h.helper_socket.clone(), Duration::from_secs(5));
     backups.include_volumes(Arc::new(client));
@@ -299,4 +319,64 @@ async fn half_an_archive_is_not_taken_for_a_whole_one() {
     let (why, _) = e.restore(&id, false).await.unwrap_err();
     assert!(why.contains("the archive is incomplete"), "{why}");
     assert_eq!(text(data.join("b")), "newer");
+}
+
+/// Files on disk, helper, panel, restic, bucket, and all the way back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs restic and an S3 server; see crates/kh-deploy/tests/restic_s3.rs"]
+async fn real_restic_brings_the_files_back() {
+    let var = |name: &str, default: &str| std::env::var(name).unwrap_or(default.into());
+    let v = VolumeEnv::start();
+    let limit = Duration::from_secs(120);
+    let restic = Restic::new(ResticConfig {
+        restic: var("KH_TEST_RESTIC", "/usr/bin/restic").into(),
+        cache_dir: v.root.join("restic-cache"),
+        timeout: limit,
+        long_timeout: limit,
+        volume_timeout: limit,
+        ca_file: std::env::var_os("KH_TEST_S3_CA").map(Into::into),
+        allow_private_endpoint: true,
+    });
+    let target = target(
+        &std::env::var("KH_TEST_S3_ENDPOINT").expect("KH_TEST_S3_ENDPOINT"),
+        &var("KH_TEST_S3_BUCKET", "keelhost-it"),
+        Some(format!("it-files-{}", std::process::id())),
+        &var("KH_TEST_S3_ACCESS_KEY_ID", "testing"),
+    );
+    let secret = var("KH_TEST_S3_SECRET", "testing");
+    let e = env_with(v, Arc::default(), Arc::new(restic), target, &secret).await;
+    let data = e.v.mounted("blog", 1);
+    let photo: Vec<u8> = (0..5_u32 << 20)
+        .flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes())
+        .collect();
+    std::fs::create_dir(data.join("uploads")).unwrap();
+    std::fs::write(data.join("uploads/photo.jpg"), &photo).unwrap();
+    std::fs::hard_link(data.join("uploads/photo.jpg"), data.join("same")).unwrap();
+    symlink("uploads/photo.jpg", data.join("cover")).unwrap();
+    std::fs::write(data.join("app.db"), "rows").unwrap();
+
+    let first = e.back_up().await.remove(0);
+    assert_eq!((first.note, first.consistent), (None, true));
+    let id = first.snapshot_id.unwrap();
+    std::fs::remove_dir_all(data.join("uploads")).unwrap();
+    std::fs::write(data.join("app.db"), "a bad migration").unwrap();
+
+    // The panel's own snapshot has no such file, so restic fails before it
+    // prints anything: not even "delete first" may touch the files.
+    let run = e.store.last_backup_run().unwrap().unwrap();
+    let (_, begun) = e
+        .restore(&run.snapshot_id.unwrap(), true)
+        .await
+        .unwrap_err();
+    assert!(!begun);
+    assert_eq!(text(data.join("app.db")), "a bad migration");
+
+    for delete_first in [false, true] {
+        std::fs::write(data.join("later"), "x").unwrap();
+        e.restore(&id, delete_first).await.unwrap();
+        assert!(std::fs::read(data.join("cover")).unwrap() == photo);
+        assert_eq!(std::fs::metadata(data.join("same")).unwrap().nlink(), 2);
+        assert_eq!(text(data.join("app.db")), "rows");
+        assert!(!data.join("later").exists());
+    }
 }
