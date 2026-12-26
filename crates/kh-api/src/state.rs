@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use kh_deploy::backup::Backups;
 use kh_deploy::source::access::RepoCheck;
-use kh_deploy::{FileAccess, LogReader, TaskStarter};
+use kh_deploy::{FileAccess, LogReader, TaskStarter, WebhookNotifier};
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
 
+use crate::challenges::Challenges;
 use crate::files::Files;
 use crate::uploads::Uploads;
 
@@ -43,6 +44,8 @@ pub struct Inner {
     /// Wakes the job worker when a job is queued.
     pub(crate) jobs: Arc<Notify>,
     pub(crate) config: ApiConfig,
+    /// Passkey requests waiting for the browser's answer.
+    pub(crate) challenges: Challenges,
     /// Off-site backups; `None` when the panel runs without them.
     pub(crate) backups: Option<Arc<Backups>>,
     /// Reads runtime logs through the helper; `None` when there is none.
@@ -95,6 +98,7 @@ impl AppState {
             clock,
             jobs,
             config,
+            challenges: Challenges::default(),
             backups: None,
             logs: None,
             files: None,
@@ -200,5 +204,17 @@ impl AppState {
     ) -> crate::ApiResult<()> {
         self.store.audit(actor, action, target, detail)?;
         Ok(())
+    }
+
+    /// Tells the owner about a change to how the account is protected,
+    /// through the alert webhook if one is set. Runs in the background: a
+    /// slow or broken webhook never holds up or undoes the change.
+    pub(crate) fn tell_owner(&self, message: String) {
+        let notifier = WebhookNotifier {
+            store: self.store.clone(),
+            key: self.key.clone(),
+        };
+        let at = self.now();
+        tokio::spawn(async move { notifier.notice(&message, at).await });
     }
 }

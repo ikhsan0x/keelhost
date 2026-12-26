@@ -19,12 +19,16 @@ use tower::ServiceExt;
 use wiremock::matchers::{bearer_token, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "api/account.rs"]
+mod account;
 #[path = "api/databases.rs"]
 mod databases;
 #[path = "api/files.rs"]
 mod files;
 #[path = "api/git_access.rs"]
 mod git_access;
+#[path = "api/passkeys.rs"]
+mod passkeys;
 #[path = "api/schedules.rs"]
 mod schedules;
 
@@ -40,6 +44,8 @@ struct Harness {
     time: Arc<AtomicI64>,
     jobs: Arc<Notify>,
     cookie: Option<String>,
+    /// Where the browser has the panel open.
+    host: &'static str,
     totp: Option<TotpSecret>,
     volume: Arc<files::FakeVolume>,
     /// Holds the backup staging directory while backups are on.
@@ -136,6 +142,7 @@ impl Harness {
             time,
             jobs,
             cookie: None,
+            host: HOST,
             totp: None,
             volume,
             _staging: staging,
@@ -160,7 +167,7 @@ impl Harness {
         let mut req = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::HOST, HOST);
+            .header(header::HOST, self.host);
         if let Some(o) = origin {
             req = req.header(header::ORIGIN, o);
         }
@@ -187,7 +194,11 @@ impl Harness {
     }
 
     async fn call(&mut self, method: &str, uri: &str, body: Option<Value>) -> Reply {
-        let r = self.send(method, uri, body, Some(ORIGIN)).await;
+        let origin = match self.host {
+            HOST => ORIGIN.to_owned(),
+            other => format!("http://{other}"),
+        };
+        let r = self.send(method, uri, body, Some(&origin)).await;
         if let Some(c) = set_cookie(&r) {
             self.cookie = (!c.is_empty()).then_some(c);
         }
@@ -200,6 +211,27 @@ impl Harness {
         self.advance(30);
         let step = u64::try_from(self.now()).unwrap() / 30;
         format!("{:06}", self.totp.as_ref().unwrap().code_at_step(step))
+    }
+
+    /// Reads the secret of a new authenticator, as scanning the QR code does.
+    fn enroll(&mut self, enrollment: &Value) {
+        let secret = enrollment["secret"].as_str().unwrap();
+        let bytes = data_encoding::BASE32_NOPAD
+            .decode(secret.as_bytes())
+            .unwrap();
+        self.totp = Some(TotpSecret::from_bytes(&bytes));
+    }
+
+    /// Signs in from a new browser with a password and one more field.
+    async fn sign_in(&mut self, password: &str, factor: &str, value: Value) -> Reply {
+        self.cookie = None;
+        let mut body = json!({"username": "kevin", "password": password});
+        body[factor] = value;
+        self.call("POST", "/api/auth/login", Some(body)).await
+    }
+
+    async fn status(&mut self, method: &str, uri: &str, body: Option<Value>) -> StatusCode {
+        self.call(method, uri, body).await.status
     }
 
     /// Runs first-account setup and leaves the harness signed in.
@@ -216,11 +248,7 @@ impl Harness {
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-        let secret = r.body["secret"].as_str().unwrap();
-        let bytes = data_encoding::BASE32_NOPAD
-            .decode(secret.as_bytes())
-            .unwrap();
-        self.totp = Some(TotpSecret::from_bytes(&bytes));
+        self.enroll(&r.body);
         let code = self.code();
         let r = self
             .call(
