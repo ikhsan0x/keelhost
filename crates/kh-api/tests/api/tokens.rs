@@ -211,6 +211,14 @@ async fn a_token_for_one_app_reaches_no_other() {
     h.store
         .enqueue_job(r#"{"kind":"clean_images"}"#, None, at)
         .unwrap();
+    let volumes = ["blog", "shop"].map(|app| kh_metrics::VolumeUsage {
+        app: app.into(),
+        size_bytes: 1 << 30,
+        used_bytes: Some(1 << 20),
+        mounted: true,
+        database: false,
+    });
+    h.metrics.insert_volumes(at, &volumes).unwrap();
     let token = make(&mut h, "one app", &RIGHTS, Some(&["blog"])).await;
 
     let mut listed = 0;
@@ -241,6 +249,8 @@ async fn a_token_for_one_app_reaches_no_other() {
     let r = script(&h, &token, "GET", "/api/overview", None).await;
     assert_eq!(r.body["host"], Value::Null);
     assert_eq!(r.body["open_alerts"].as_array().unwrap().len(), 1);
+    let r = script(&h, &token, "GET", "/api/volumes", None).await;
+    assert_eq!(r.body["volumes"].as_array().unwrap().len(), 1);
     let r = script(&h, &token, "GET", "/api/alerts?limit=1", None).await;
     assert_eq!(r.body[0]["subject"], "blog", "the limit counts afterwards");
     let r = script(&h, &token, "GET", "/api/jobs", None).await;

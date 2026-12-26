@@ -17,7 +17,7 @@ that port. This table does not count on it.
 | A new app with the name of a deleted one | The token's link to an app is deleted with the app | Done + tests |
 | A stolen session makes a token to stay | Needs a second factor from the last five minutes; the owner is told through the alert webhook and the audit log; `keel recover` ends all tokens | Done + tests |
 | Within five minutes of a sign-in or step-up, a stolen session can still make one | As above, and tokens can be revoked without a second factor | Residual risk |
-| A web page uses a token, or the owner's cookie next to one | Requests marked as sent by a page must come from the panel itself; no CORS headers; a request with a token never looks at the cookie | Done + tests |
+| A web page uses a token, or the owner's cookie next to one | A change that a browser marks as sent by a page must come from the panel itself; there are no CORS headers, so no other page can send a token or read an answer; a request with a token never looks at the cookie | Done + tests |
 | Guessing a token | 256 random bits | By design |
 | Reading tokens from a copy of the database | Only SHA-256 hashes are stored | Done + tests |
 | Tokens in logs | Accepted only in a header, never in the address; shown once; `Debug` output hides it; the assistant removes anything that begins like one | Done + tests |

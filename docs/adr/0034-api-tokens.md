@@ -94,9 +94,10 @@ nothing useful, not even a deploy; 3c does not work at night.
   as before.
 - A request with a token is judged by the token only. A cookie next to it adds
   nothing.
-- Requests that a browser marks as sent by a page (`Origin`,
+- Changes that a browser marks as sent by a page (`Origin`,
   `Sec-Fetch-Site`) still have to come from the panel itself. The API sends no
-  CORS headers.
+  CORS headers, so a page of another address can neither send a token nor read
+  an answer.
 - **It always ends**: after 1 to 365 days, chosen when it is made.
 - 60 changes and 240 reads a minute for each token, counted in memory. Wrong
   tokens are not counted: 256 random bits cannot be guessed, and a wrong one

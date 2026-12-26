@@ -100,7 +100,7 @@ Every error is JSON with a fixed `error` and a `message` for people.
 | 403 | `other_app` | The token is for other apps, or its app was deleted and made again |
 | 403 | `needs_all_apps` | This is about the whole server. Use a token for every app |
 | 403 | `not_for_tokens` | Only possible in the browser |
-| 403 | `forbidden` | The request came from a web page. Call the API from a program |
+| 403 | `forbidden` | A web page of another address sent it. Call the API from a program |
 | 429 | `rate_limited` | More than 60 changes or 240 reads in a minute. Wait as long as `Retry-After` says |
 
 ## What a token can never do
