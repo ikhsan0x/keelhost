@@ -9,7 +9,7 @@
 #   arch   cargo xtask lint-arch (Rust crate graph and raw fetch( in apps/web)
 #   web    web UI check, build, generated client and CSP check
 #   browser  signing in and account security in Chrome (tests/e2e/browser)
-#   shell  shellcheck
+#   shell  shellcheck and the installer's managed-paths test
 #   deps   cargo deny and cargo audit
 #   code   anything but documentation (semgrep)
 #
@@ -87,9 +87,12 @@ while IFS= read -r f; do
       ;;
   esac
 
-  # check:csp in the web job reads the allowed style hash from here.
+  # Files that a second job reads as well.
   case $f in
+    # check:csp in the web job reads the allowed style hash from here.
     crates/kh-api/src/security.rs) web=true ;;
+    # managed-paths.test.sh in the shell job runs the installer dry.
+    packaging/installer/*) shell=true ;;
   esac
 
   # What the browser test signs in through.
