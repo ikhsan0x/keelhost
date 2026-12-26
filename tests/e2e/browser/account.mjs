@@ -1,6 +1,7 @@
 // Signing in and account security in a real browser (ADR-0021): setup, a
-// passkey on a virtual device, step-up, a new authenticator, sessions and
-// `keel recover`. run.sh starts the panel and sets the environment:
+// passkey on a virtual device, step-up, a new authenticator, sessions, API
+// tokens (ADR-0034), a plan from an AI app over MCP (ADR-0036) and `keel
+// recover`. run.sh starts the panel and sets the environment:
 //
 //   PANEL_URL    http://localhost:<port>
 //   SETUP_TOKEN  from `keel bootstrap-token`
@@ -10,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import { authenticator } from '../lib/totp.mjs';
 
@@ -81,7 +82,14 @@ async function step(name, run) {
 	console.log(`ok   ${name} (${Date.now() - from} ms)`);
 }
 
+/** Calls the API as a script does: outside the browser, with a token. */
+async function script(token, path, method = 'GET') {
+	const answer = await fetch(new URL(path, PANEL_URL), { method, headers: { Authorization: `Bearer ${token}` } });
+	return { status: answer.status, body: await answer.json() };
+}
+
 let code;
+let apiToken;
 
 await step('first setup with a QR code', async () => {
 	await page.goto('/setup');
@@ -173,8 +181,64 @@ await step('see and end another session', async () => {
 	await other.page.context().close();
 });
 
+await step('make an API token and use it in a script', async () => {
+	execFileSync('sqlite3', [STATE_DB, '.timeout 5000', 'UPDATE sessions SET step_up_at = 0']);
+	const create = () => button('Create token').click();
+	await button('New token').click();
+	await page.getByLabel('Name', { exact: true }).fill('nightly check');
+	await create();
+	await formError();
+	await page.getByRole('checkbox', { name: /^Read / }).check();
+	await page.screenshot({ path: join(SHOTS_DIR, 'new-token.png') });
+	await create();
+	await button('Use a passkey').click();
+	await page.getByRole('heading', { name: 'Copy nightly check' }).waitFor();
+	apiToken = (await page.locator('pre[data-token]').textContent()).trim();
+	assert.match(apiToken, /^keelhost_[a-z2-7]{52}$/);
+	await page.screenshot({ path: join(SHOTS_DIR, 'token.png') });
+	await button('I copied it').click();
+
+	const own = await script(apiToken, '/api/token');
+	assert.deepEqual([own.status, own.body.name, own.body.rights], [200, 'nightly check', ['read']]);
+	assert.equal((await script(apiToken, '/api/apps')).status, 200);
+	assert.equal((await script(apiToken, '/api/account')).body.error, 'not_for_tokens');
+	assert.equal((await script(apiToken, '/api/backups/run', 'POST')).body.error, 'missing_right');
+	await page.reload();
+	await page.getByText(/^last used /).waitFor();
+	assert.ok(!(await page.content()).includes(apiToken));
+	await look('tokens');
+});
+
+await step('an AI app proposes a plan, and the owner dismisses it', async () => {
+	const source = { kind: 'oci_image', image: 'ghcr.io/acme/blog:1' };
+	const app = { slug: 'blog', source, internal_port: 8080, domains: ['blog.example.com'] };
+	const made = await page.request.post('/api/apps', { headers: { Origin: PANEL_URL }, data: app });
+	assert.equal(made.status(), 201, await made.text());
+
+	const env = { ...process.env, KEELHOST_MCP_TOKEN_FILE: join(dirname(STATE_DB), 'mcp', 'token') };
+	const keel = (args, input) =>
+		execFileSync(KEEL, args, { env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
+	keel(['mcp', 'token'], apiToken);
+	const plan = { summary: 'There is <b>newer</b> code', steps: [{ action: 'redeploy', app: 'blog' }] };
+	const params = { name: 'propose_plan', arguments: plan };
+	const { result } = JSON.parse(
+		keel(['mcp'], `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params })}\n`)
+	);
+	assert.equal(result.isError, false, result.content[0].text);
+
+	await page.goto('/assistant');
+	await page.getByRole('heading', { name: 'Proposal · blog' }).waitFor();
+	await page.getByText('over MCP with the API token nightly check').waitFor();
+	await page.getByText('There is <b>newer</b> code').waitFor();
+	await look('proposal');
+	await button('Dismiss').click();
+	await toast('Plan dismissed.');
+	await page.getByText('Dismissed', { exact: true }).waitFor();
+});
+
 await step('keel recover replaces every way in', async () => {
 	const token = execFileSync(KEEL, ['recover'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+	assert.equal((await script(apiToken, '/api/token')).body.error, 'bad_token');
 	await page.goto('/');
 	await page.waitForURL((u) => u.pathname === '/login');
 	await page.getByRole('link', { name: 'Recover the account' }).click();
@@ -189,6 +253,7 @@ await step('keel recover replaces every way in', async () => {
 	await button('I saved them').click();
 	await page.goto('/settings');
 	await page.getByText('You have no passkeys yet.').waitFor();
+	await page.getByText('There are no API tokens.').waitFor();
 	await button('Sign out').click();
 	await page.getByLabel(/Authenticator code/).waitFor();
 	assert.equal(await button('Sign in with a passkey').count(), 0);

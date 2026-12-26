@@ -43,7 +43,7 @@ impl StepRequest {
 
     /// One flat object instead of a union: many models and
     /// OpenAI-compatible servers handle `anyOf` badly.
-    pub(crate) fn schema() -> Value {
+    pub fn schema() -> Value {
         json!({
             "type": "object",
             "properties": {

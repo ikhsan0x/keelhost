@@ -8,13 +8,13 @@ use kh_store::app_edit::AppSettings;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::{
     AppView, Limits, SourceBody, container_port, load, slug, template_of, validate_domains, view,
 };
 use crate::error::ErrorBody;
 use crate::git_access::drop_unused;
 use crate::jobs::{JobView, enqueue};
-use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
 
 /// Replaces an app's settings as a whole.
@@ -47,7 +47,7 @@ pub(crate) struct DomainsBody {
         (status = 409, body = ErrorBody, description = "An app does not change to or from a template")))]
 pub(crate) async fn update_app(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<UpdateApp>,
 ) -> ApiResult<Json<AppView>> {
@@ -74,7 +74,7 @@ pub(crate) async fn update_app(
         return Err(ApiError::NotFound);
     }
     state.audit(
-        &auth.username,
+        auth.actor(),
         "app.update",
         &row.slug,
         &format!(
@@ -82,7 +82,7 @@ pub(crate) async fn update_app(
             limits.memory_mib, limits.cpu_millis, limits.pids
         ),
     )?;
-    drop_unused(&state, &auth, &row.slug, &source)?;
+    drop_unused(&state, auth.actor(), &row.slug, &source)?;
     Ok(Json(view(&state, load(&state, &raw)?)?))
 }
 
@@ -96,7 +96,7 @@ pub(crate) async fn update_app(
         (status = 409, body = ErrorBody, description = "Another app has one of the domains")))]
 pub(crate) async fn put_domains(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<DomainsBody>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
@@ -111,14 +111,14 @@ pub(crate) async fn put_domains(
         return Err(ApiError::NotFound);
     }
     state.audit(
-        &auth.username,
+        auth.actor(),
         "app.domains.set",
         &row.slug,
         &domains.join(", "),
     )?;
     // Always queued: a deploy that is running now may have read the old
     // list, and this job runs after it.
-    let job = enqueue(&state, &auth, &JobKind::ApplyRoute { app })?;
+    let job = enqueue(&state, auth.actor(), &JobKind::ApplyRoute { app })?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -131,7 +131,7 @@ pub(crate) async fn put_domains(
         (status = 409, body = ErrorBody, description = "This deployment was never live, or is live now")))]
 pub(crate) async fn roll_back(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path((raw, id)): Path<(String, i64)>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     auth.require(RiskLevel::Medium, state.now())?;
@@ -148,6 +148,6 @@ pub(crate) async fn roll_back(
     }
     let to = DeploymentId(u64::try_from(id).map_err(|_| ApiError::NotFound)?);
     let app = slug(&row.slug)?;
-    let job = enqueue(&state, &auth, &JobKind::Rollback { app, to })?;
+    let job = enqueue(&state, auth.actor(), &JobKind::Rollback { app, to })?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }

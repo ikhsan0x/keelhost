@@ -201,14 +201,19 @@ pub struct Installed {
     pub moved_aside: Vec<PathBuf>,
     /// Where the database dumps of the snapshot are now, if it had any.
     pub dumps: Option<PathBuf>,
+    /// How many API tokens the snapshot held. They do not come back.
+    pub tokens_ended: usize,
 }
 
 /// Replaces `state_dir/state.db` with the verified copy. The current
 /// database and its WAL files are renamed, not deleted. The new file gets
-/// the state directory's owner and mode 0600.
+/// the state directory's owner and mode 0600. API tokens are left out: one
+/// that was revoked after the backup would work again.
 pub fn install(verified: &Verified, state_dir: &Path, now: i64) -> Result<Installed, BackupError> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let owner = std::fs::metadata(state_dir).map_err(io)?;
+    // Closing the database also writes its log back into the one file.
+    let tokens_ended = Store::open(&verified.dir.join(STATE_FILE))?.delete_api_tokens()?;
     let mut moved_aside = Vec::new();
     for name in [STATE_FILE, "state.db-wal", "state.db-shm"] {
         let current = state_dir.join(name);
@@ -236,7 +241,11 @@ pub fn install(verified: &Verified, state_dir: &Path, now: i64) -> Result<Instal
         &verified.dir,
         &state_dir.join(format!("restored-databases-{now}")),
     )?;
-    Ok(Installed { moved_aside, dumps })
+    Ok(Installed {
+        moved_aside,
+        dumps,
+        tokens_ended,
+    })
 }
 
 /// Copies the snapshot's database dumps to `dest`, which only root can

@@ -5,19 +5,22 @@
 
 	let { run, onchange }: { run: Schemas['AssistantRunView']; onchange: () => Promise<void> } = $props();
 	const LEVELS: Record<string, string> = { critical: 'Critical', warning: 'Warning', info: 'Note' };
-	const about = $derived(run.app ?? 'the whole server');
+	const about = $derived(run.app ?? (run.proposed_by ? 'several apps' : 'the whole server'));
 	const loose = $derived(run.plans.filter((p) => p.finding == null));
 	const healthy = $derived(
-		run.state !== 'running' && !run.findings.length && !run.unexplained.length && !(run.error && !run.question)
+		run.state !== 'running' && !run.proposed_by && !run.findings.length && !run.unexplained.length && !(run.error && !run.question)
 	);
 </script>
 
 <section class="card" aria-busy={run.state === 'running'}>
 	<div class="row">
-		<h2>{run.question ? 'Question' : 'Check'} · {about}</h2>
+		<h2>{run.proposed_by ? 'Proposal' : run.question ? 'Question' : 'Check'} · {about}</h2>
 		<span class="muted">{when(run.created_at)}</span>
 	</div>
 	{#if run.question}<p class="whitespace-pre-wrap">{run.question}</p>{/if}
+	{#if run.proposed_by}
+		<p>From an AI app, over MCP with the API token <strong>{run.proposed_by}</strong>.</p>
+	{/if}
 
 	{#if run.state === 'running'}
 		<p class="muted" role="status">

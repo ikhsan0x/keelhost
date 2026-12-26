@@ -11,6 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["get_account"];
         put?: never;
         post?: never;
@@ -28,11 +29,15 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Switches to the new authenticator and ends every other session. */
+        /**
+         * Switches to the new authenticator and ends every other session.
+         * @description API tokens cannot use this.
+         */
         put: operations["confirm_authenticator"];
         /**
          * Makes a secret for a new authenticator. The current one keeps working
          *     until the new one is confirmed with a code.
+         * @description API tokens cannot use this.
          */
         post: operations["begin_authenticator"];
         delete?: never;
@@ -50,6 +55,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["add_passkey"];
         delete?: never;
         options?: never;
@@ -66,7 +72,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Starts adding a passkey. The answer goes to `/api/account/passkeys`. */
+        /**
+         * Starts adding a passkey. The answer goes to `/api/account/passkeys`.
+         * @description API tokens cannot use this.
+         */
         post: operations["begin_adding"];
         delete?: never;
         options?: never;
@@ -84,6 +93,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_passkey"];
         options?: never;
         head?: never;
@@ -98,7 +108,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Also ends every other session. */
+        /**
+         * Also ends every other session.
+         * @description API tokens cannot use this.
+         */
         put: operations["change_password"];
         post?: never;
         delete?: never;
@@ -116,6 +129,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["replace_recovery_codes"];
         delete?: never;
         options?: never;
@@ -133,7 +147,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Ends every session but the one that asks. */
+        /**
+         * Ends every session but the one that asks.
+         * @description API tokens cannot use this.
+         */
         delete: operations["end_other_sessions"];
         options?: never;
         head?: never;
@@ -153,6 +170,7 @@ export interface paths {
         /**
          * Ending sessions needs no fresh second factor: it only takes access
          *     away, and it is what the owner does first when something looks wrong.
+         * @description API tokens cannot use this.
          */
         delete: operations["end_session"];
         options?: never;
@@ -167,6 +185,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read`. One that is limited to some apps gets only what belongs to them. */
         get: operations["list_alerts"];
         put?: never;
         post?: never;
@@ -183,8 +202,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read`. One that is limited to some apps gets only what belongs to them. */
         get: operations["list_apps"];
         put?: never;
+        /** @description API tokens need the right `configure` on every app. */
         post: operations["create_app"];
         delete?: never;
         options?: never;
@@ -199,9 +220,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on this app. */
         get: operations["get_app"];
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["update_app"];
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_app"];
         options?: never;
         head?: never;
@@ -216,6 +240,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["put_auto_deploy"];
         post?: never;
         delete?: never;
@@ -232,8 +257,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["put_cache"];
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_cache"];
         options?: never;
         head?: never;
@@ -248,8 +275,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["put_database"];
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_database"];
         options?: never;
         head?: never;
@@ -263,8 +292,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `data` on this app. */
         get: operations["download_dump"];
         put?: never;
+        /** @description API tokens need the right `data` on this app. */
         post: operations["make_dump"];
         delete?: never;
         options?: never;
@@ -281,6 +312,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `configure` on this app. */
         post: operations["grow_database"];
         delete?: never;
         options?: never;
@@ -297,6 +329,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `deploy` on this app. */
         post: operations["deploy_app"];
         delete?: never;
         options?: never;
@@ -311,6 +344,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `logs` on this app. */
         get: operations["build_log"];
         put?: never;
         post?: never;
@@ -329,6 +363,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `deploy` on this app. */
         post: operations["roll_back"];
         delete?: never;
         options?: never;
@@ -344,6 +379,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on every app. */
         put: operations["put_domains"];
         post?: never;
         delete?: never;
@@ -360,8 +396,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["put_env"];
         post?: never;
+        /** @description API tokens need the right `configure` on this app. */
         delete: operations["delete_env"];
         options?: never;
         head?: never;
@@ -375,9 +413,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `data` on this app. */
         get: operations["list_files"];
         put?: never;
         post?: never;
+        /** @description API tokens need the right `data` on this app. */
         delete: operations["remove_file"];
         options?: never;
         head?: never;
@@ -391,7 +431,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `data` on this app. */
         get: operations["download_file"];
+        /** @description API tokens need the right `data` on this app. */
         put: operations["upload_file"];
         post?: never;
         delete?: never;
@@ -409,6 +451,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `data` on this app. */
         post: operations["make_folder"];
         delete?: never;
         options?: never;
@@ -425,6 +468,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `data` on this app. */
         post: operations["rename_file"];
         delete?: never;
         options?: never;
@@ -439,7 +483,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `data` on this app. */
         get: operations["read_text"];
+        /** @description API tokens need the right `data` on this app. */
         put: operations["save_text"];
         post?: never;
         delete?: never;
@@ -456,8 +502,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["put_git_access"];
         post?: never;
+        /** @description API tokens need the right `configure` on this app. */
         delete: operations["delete_git_access"];
         options?: never;
         head?: never;
@@ -471,6 +519,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `logs` on this app. */
         get: operations["runtime_logs"];
         put?: never;
         post?: never;
@@ -489,6 +538,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `operate` on this app. */
         post: operations["restart_app"];
         delete?: never;
         options?: never;
@@ -503,8 +553,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on this app. */
         get: operations["list_schedules"];
         put?: never;
+        /** @description API tokens need the right `configure` on this app. */
         post: operations["create_schedule"];
         delete?: never;
         options?: never;
@@ -520,8 +572,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["update_schedule"];
         post?: never;
+        /** @description API tokens need the right `configure` on this app. */
         delete: operations["delete_schedule"];
         options?: never;
         head?: never;
@@ -537,6 +591,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `operate` on this app. */
         post: operations["run_schedule"];
         delete?: never;
         options?: never;
@@ -551,6 +606,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on this app. */
         get: operations["list_runs"];
         put?: never;
         post?: never;
@@ -567,6 +623,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `logs` on this app. */
         get: operations["get_run"];
         put?: never;
         post?: never;
@@ -585,6 +642,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `operate` on this app. */
         post: operations["start_app"];
         delete?: never;
         options?: never;
@@ -601,6 +659,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `operate` on this app. */
         post: operations["stop_app"];
         delete?: never;
         options?: never;
@@ -616,8 +675,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["put_volume"];
         post?: never;
+        /** @description API tokens need the right `configure` on this app. */
         delete: operations["detach_volume"];
         options?: never;
         head?: never;
@@ -633,6 +694,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `configure` on this app. */
         post: operations["grow_volume"];
         delete?: never;
         options?: never;
@@ -649,6 +711,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["restore_volume"];
         delete?: never;
         options?: never;
@@ -664,6 +727,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens need the right `configure` on this app. */
         put: operations["put_web_protection"];
         post?: never;
         delete?: never;
@@ -679,6 +743,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["get_assistant"];
         put?: never;
         post?: never;
@@ -696,6 +761,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_enabled"];
         post?: never;
         delete?: never;
@@ -713,6 +779,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["approve_plan"];
         delete?: never;
         options?: never;
@@ -729,6 +796,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["dismiss_plan"];
         delete?: never;
         options?: never;
@@ -744,8 +812,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_provider"];
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_provider"];
         options?: never;
         head?: never;
@@ -761,6 +831,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["test_provider"];
         delete?: never;
         options?: never;
@@ -775,8 +846,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["list_assistant_runs"];
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["start_assistant_run"];
         delete?: never;
         options?: never;
@@ -791,6 +864,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["get_assistant_run"];
         put?: never;
         post?: never;
@@ -807,6 +881,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["audit_log"];
         put?: never;
         post?: never;
@@ -823,6 +898,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["verify_audit"];
         put?: never;
         post?: never;
@@ -878,6 +954,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -892,6 +969,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["whoami"];
         put?: never;
         post?: never;
@@ -910,6 +988,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["step_up"];
         delete?: never;
         options?: never;
@@ -926,7 +1005,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Starts a step-up with a passkey. The answer goes to `/api/auth/step-up`. */
+        /**
+         * Starts a step-up with a passkey. The answer goes to `/api/auth/step-up`.
+         * @description API tokens cannot use this.
+         */
         post: operations["begin_step_up"];
         delete?: never;
         options?: never;
@@ -941,6 +1023,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on every app. */
         get: operations["backup_overview"];
         put?: never;
         post?: never;
@@ -959,6 +1042,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `operate` on every app. */
         post: operations["run_backup"];
         delete?: never;
         options?: never;
@@ -974,6 +1058,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_backup_schedule"];
         post?: never;
         delete?: never;
@@ -989,6 +1074,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on every app. */
         get: operations["list_snapshots"];
         put?: never;
         post?: never;
@@ -1006,8 +1092,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_backup_target"];
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_backup_target"];
         options?: never;
         head?: never;
@@ -1021,6 +1109,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on every app. */
         get: operations["list_volume_snapshots"];
         put?: never;
         post?: never;
@@ -1037,7 +1126,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["get_firewall"];
+        /** @description API tokens cannot use this. */
         put: operations["put_firewall"];
         post?: never;
         delete?: never;
@@ -1058,6 +1149,7 @@ export interface paths {
         /**
          * No step-up: the change it keeps already had one, and a confirmation
          *     that waits for a code may come too late.
+         * @description API tokens cannot use this.
          */
         post: operations["confirm_firewall"];
         delete?: never;
@@ -1075,6 +1167,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["revert_firewall"];
         delete?: never;
         options?: never;
@@ -1089,7 +1182,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens cannot use this. */
         get: operations["get_ssh_guard"];
+        /** @description API tokens cannot use this. */
         put: operations["put_ssh_guard"];
         post?: never;
         delete?: never;
@@ -1107,6 +1202,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["unblock_ssh"];
         delete?: never;
         options?: never;
@@ -1137,6 +1233,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on every app. */
         get: operations["list_images"];
         put?: never;
         post?: never;
@@ -1155,6 +1252,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["clean_images"];
         delete?: never;
         options?: never;
@@ -1170,6 +1268,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_image_settings"];
         post?: never;
         delete?: never;
@@ -1185,6 +1284,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read`. One that is limited to some apps gets only what belongs to them. */
         get: operations["list_jobs"];
         put?: never;
         post?: never;
@@ -1201,6 +1301,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Every API token can use this. One that is limited to some apps gets only what belongs to them. */
         get: operations["get_job"];
         put?: never;
         post?: never;
@@ -1217,6 +1318,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on this app. */
         get: operations["app_metrics"];
         put?: never;
         post?: never;
@@ -1233,7 +1335,29 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on every app. */
         get: operations["host_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The description of this API that you are reading, as this version of
+         *     the panel answers it.
+         * @description Every API token can use this. One that is limited to some apps gets only what belongs to them.
+         */
+        get: operations["openapi_document"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1249,6 +1373,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read`. One that is limited to some apps gets only what belongs to them. */
         get: operations["overview"];
         put?: never;
         post?: never;
@@ -1302,6 +1427,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read` on every app. */
         get: operations["get_settings"];
         put?: never;
         post?: never;
@@ -1319,6 +1445,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_addresses"];
         post?: never;
         delete?: never;
@@ -1335,8 +1462,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_webhook"];
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_webhook"];
         options?: never;
         head?: never;
@@ -1352,6 +1481,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens cannot use this. */
         post: operations["test_webhook"];
         delete?: never;
         options?: never;
@@ -1367,8 +1497,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** @description API tokens cannot use this. */
         put: operations["put_cloudflare"];
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_cloudflare"];
         options?: never;
         head?: never;
@@ -1432,8 +1564,72 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description API tokens need the right `configure` on every app. */
         post: operations["create_wordpress"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the token that asks may do, so a script can check before it starts.
+         * @description Every API token can use this. One that is limited to some apps gets only what belongs to them.
+         */
+        get: operations["get_own_token"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description API tokens cannot use this. */
+        get: operations["list_tokens"];
+        put?: never;
+        /** @description API tokens cannot use this. */
+        post: operations["create_token"];
+        /**
+         * Ends every token at once, for when one may have leaked.
+         * @description API tokens cannot use this.
+         */
+        delete: operations["revoke_tokens"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Like ending a session, this needs no fresh second factor: it only takes
+         *     access away. Work the token already started is finished.
+         * @description API tokens cannot use this.
+         */
+        delete: operations["revoke_token"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1446,6 +1642,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description API tokens need the right `read`. One that is limited to some apps gets only what belongs to them. */
         get: operations["list_volumes"];
         put?: never;
         post?: never;
@@ -1465,6 +1662,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** @description API tokens cannot use this. */
         delete: operations["delete_volume"];
         options?: never;
         head?: never;
@@ -1504,6 +1702,28 @@ export interface components {
              *     incoming webhooks work as is).
              */
             url: string;
+        };
+        /**
+         * @description What a token may do.
+         * @enum {string}
+         */
+        ApiRight: "read" | "logs" | "deploy" | "operate" | "configure" | "data";
+        ApiTokenView: {
+            /** @description Null for every app. Empty when each app it was for has been deleted. */
+            apps?: string[] | null;
+            /** Format: int64 */
+            created_at: number;
+            expired: boolean;
+            /** Format: int64 */
+            expires_at: number;
+            id: string;
+            /**
+             * Format: int64
+             * @description To the minute.
+             */
+            last_used_at?: number | null;
+            name: string;
+            rights: components["schemas"]["ApiRight"][];
         };
         AppDetail: components["schemas"]["AppView"] & {
             cache?: components["schemas"]["CacheView"] | null;
@@ -1597,6 +1817,11 @@ export interface components {
             id: number;
             model?: string | null;
             plans: components["schemas"]["PlanView"][];
+            /**
+             * @description Name of the API token whose AI proposed this plan over MCP. Absent
+             *     for what was asked here in the panel.
+             */
+            proposed_by?: string | null;
             /** @description Absent for a check without the AI. */
             question?: string | null;
             /** @description running, done or failed. */
@@ -1713,6 +1938,22 @@ export interface components {
             slug: string;
             source: components["schemas"]["SourceBody"];
             volume?: components["schemas"]["VolumeBody"] | null;
+        };
+        CreateToken: {
+            /** @description Names of the apps it is for; null for every app, also later ones. */
+            apps?: string[] | null;
+            /**
+             * Format: int32
+             * @description Days until it stops working (1 to 365).
+             */
+            expires_in_days: number;
+            /**
+             * @description What it is for, such as `github-actions`: 1 to 40 letters, digits,
+             *     spaces, dots, dashes and underscores. The audit log shows it.
+             */
+            name: string;
+            /** @description At least one. */
+            rights: components["schemas"]["ApiRight"][];
         };
         CreateWordpress: {
             admin_email: string;
@@ -2537,6 +2778,14 @@ export interface components {
             text: string;
             /** @description Send it back when saving, so newer changes are not overwritten. */
             version: string;
+        };
+        TokenCreated: {
+            info: components["schemas"]["ApiTokenView"];
+            /** @description The token itself. Shown once: only its hash is stored. */
+            token: string;
+        };
+        TokensRevoked: {
+            revoked: number;
         };
         TotpEnrollment: {
             /** @description `otpauth://` URI for authenticator apps, shown as a QR code. */
@@ -6757,6 +7006,34 @@ export interface operations {
             };
         };
     };
+    openapi_document: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OpenAPI 3.1 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     overview: {
         parameters: {
             query?: never;
@@ -7225,6 +7502,168 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_own_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenView"];
+                };
+            };
+            /** @description Asked from a browser session */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first, expired ones too */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenView"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateToken"];
+            };
+        };
+        responses: {
+            /** @description The token is shown only in this answer */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The name is taken, or there are 50 tokens */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokensRevoked"];
+                };
+            };
+        };
+    };
+    revoke_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Token id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It stops working at once */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

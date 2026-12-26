@@ -1024,6 +1024,7 @@ dependencies = [
  "hex",
  "kh-core",
  "kh-deploy",
+ "kh-mcp",
  "kh-secrets",
  "kh-store",
  "reqwest",
@@ -1116,6 +1117,7 @@ dependencies = [
  "kh-cloudflare",
  "kh-core",
  "kh-deploy",
+ "kh-mcp",
  "kh-metrics",
  "kh-policy",
  "kh-protocol",
@@ -1196,9 +1198,11 @@ dependencies = [
 name = "kh-mcp"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
+ "kh-ai",
  "kh-core",
- "kh-policy",
- "thiserror",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

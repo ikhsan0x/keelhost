@@ -1,4 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
+use std::sync::mpsc::RecvTimeoutError;
 
 use super::super::{VolumeKind, sync_path};
 use super::*;
@@ -217,18 +218,21 @@ fn a_volume_that_stays_mounted_is_not_deleted() {
     let f = Fake::new();
     let image = f.image("blog", MIB);
     f.mounted("blog", 1, image.to_str().unwrap(), MIB, MIB);
-    let mut config = f.config.clone();
-    config.mount_timeout = std::time::Duration::from_millis(200);
-    let volumes = Volumes::new(config);
     let app = AppName::parse("blog").unwrap();
     let id = VolumeId::new(&app, VolumeKind::App);
-    assert!(volumes.destroy(&id).is_err(), "the service is not there");
+    let mut config = f.config.clone();
+    config.mount_timeout = std::time::Duration::from_millis(200);
+    let impatient = Volumes::new(config);
+    assert!(impatient.destroy(&id).is_err(), "the service is not there");
     assert!(image.exists());
-    // It answers, but the volume is still in the mount table.
+    // It answers, but the volume is still in the mount table. It goes on
+    // until it is told to stop, however slow this machine is.
+    let volumes = Volumes::new(f.config.clone());
     let dir = f.config.dir.clone();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let service = std::thread::spawn(move || {
-        while std::fs::read_to_string(sync_path(&dir)).is_err() {}
-        for _ in 0..40 {
+        let pause = std::time::Duration::from_millis(5);
+        while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
             let token = requested(&dir);
             Report {
                 token,
@@ -236,12 +240,12 @@ fn a_volume_that_stays_mounted_is_not_deleted() {
             }
             .write(&dir)
             .unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     });
     let refused = volumes.destroy(&id).unwrap_err();
     assert!(refused.to_string().contains("still mounted"), "{refused}");
     assert!(image.exists());
+    drop(stop);
     service.join().unwrap();
 
     // Not mounted: nothing to wait for.

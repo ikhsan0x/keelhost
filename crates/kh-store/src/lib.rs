@@ -8,6 +8,7 @@
 
 pub mod account;
 pub mod alerts;
+pub mod api_tokens;
 pub mod app_edit;
 pub mod apps;
 pub mod assistant;
@@ -124,6 +125,14 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0017_image_cleanup",
         include_str!("../../../migrations/state/0017_image_cleanup.sql"),
+    ),
+    (
+        "0018_api_tokens",
+        include_str!("../../../migrations/state/0018_api_tokens.sql"),
+    ),
+    (
+        "0021_mcp_proposals",
+        include_str!("../../../migrations/state/0021_mcp_proposals.sql"),
     ),
 ];
 

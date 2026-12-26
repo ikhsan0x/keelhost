@@ -47,6 +47,9 @@ apps keep running, but the panel no longer knows them. The newer database
 stays in `/var/lib/keelhost` as `state.db.before-rollback-<time>`. If the
 structure did not change, nothing is lost.
 
+API tokens come back as they were too, also ones you revoked after the update:
+look at **Settings → API access** and revoke them again.
+
 Going back to a version from before the [host firewall](firewall.md) turns
 the firewall off, because that version could not change its rules. They are
 kept, and come back with the next update.

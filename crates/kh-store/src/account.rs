@@ -160,13 +160,15 @@ impl Store {
     }
 
     /// Stores a `keel recover` token in place of any earlier one, and ends
-    /// every session: whoever needs a reset may not be the only one signed
-    /// in. The old password and codes work until the reset is finished.
+    /// every session and API token: whoever needs a reset may not be the
+    /// only one with access. The old password and codes work until the reset
+    /// is finished.
     pub fn create_recovery_token(&self, token_hash: &str, expires_at: i64) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM bootstrap_tokens WHERE purpose = 'recover'", [])?;
         tx.execute("DELETE FROM sessions", [])?;
+        tx.execute("DELETE FROM api_tokens", [])?;
         tx.execute(
             "INSERT INTO bootstrap_tokens (token_hash, expires_at, purpose)
              VALUES (?1, ?2, 'recover')",
@@ -177,7 +179,7 @@ impl Store {
 
     /// Finishes a reset: consumes the token, replaces the password, the
     /// authenticator and the recovery codes, and removes every passkey,
-    /// session and login lock.
+    /// session, API token and login lock.
     pub fn reset_account(&self, user_id: i64, new: &AccountReset<'_>, now: i64) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -205,6 +207,7 @@ impl Store {
         insert_recovery_codes(&tx, user_id, new.recovery_hashes)?;
         tx.execute("DELETE FROM passkeys WHERE user_id = ?1", [user_id])?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user_id])?;
+        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [user_id])?;
         tx.execute("DELETE FROM login_throttle", [])?;
         Ok(tx.commit()?)
     }
@@ -213,6 +216,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_tokens::NewApiToken;
     use crate::auth::{Factor, NewSession, Throttle};
     use crate::passkeys::NewPasskey;
 
@@ -319,10 +323,22 @@ mod tests {
             locked_until: 999,
         };
         s.set_throttle("user:owner", locked, 20).unwrap();
+        let script = |name: &'static str| NewApiToken {
+            token_hash: name,
+            user_id: id,
+            name,
+            rights: &["read"],
+            apps: None,
+            expires_at: 10_000,
+        };
+        s.create_api_token(&script("before"), 20).unwrap();
 
         s.create_recovery_token("t0", 100).unwrap();
         s.create_recovery_token("t1", 100).unwrap();
         assert!(s.session("a").unwrap().is_none(), "signed out at once");
+        assert!(s.api_token("before").unwrap().is_none(), "ended at once");
+        // Whoever still knows the old password can make one meanwhile.
+        s.create_api_token(&script("during"), 20).unwrap();
         assert!(s.recovery_token("t0", 30).unwrap().is_none(), "replaced");
         assert!(s.bootstrap_token("t1", 30).unwrap().is_none(), "other use");
         assert!(
@@ -340,6 +356,7 @@ mod tests {
         assert_eq!(s.recovery_codes_left(id).unwrap(), 2);
         assert!(!s.use_recovery_code(id, "r1", 41).unwrap());
         assert!(s.passkeys(id).unwrap().is_empty());
+        assert!(s.api_token("during").unwrap().is_none());
         assert_eq!(s.throttle("user:owner").unwrap().failures, 0);
         assert!(
             s.reset_account(id, &reset("t1", &codes), 41).is_err(),

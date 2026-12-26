@@ -2,6 +2,7 @@
 //! This is the only crate allowed to depend on HTTP server crates
 //! (`cargo xtask lint-arch` enforces it).
 
+mod access;
 mod account;
 mod app_edit;
 mod apps;
@@ -12,11 +13,13 @@ mod challenges;
 mod credentials;
 mod databases;
 mod disk;
+mod docs;
 mod error;
 mod files;
 mod firewall;
 mod git_access;
 mod jobs;
+mod mcp;
 mod monitoring;
 mod passkeys;
 mod runtime;
@@ -29,6 +32,7 @@ mod ssh_guard;
 mod state;
 mod templates;
 mod throttle;
+mod tokens;
 mod uploads;
 mod web_protection;
 
@@ -64,10 +68,11 @@ async fn healthz() -> Json<Health> {
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Keelhost panel API", description = "Session-cookie API used by the Keelhost web UI."),
+    info(title = "Keelhost panel API", description = "What the Keelhost web UI uses, and scripts with an API token."),
     tags(
         (name = "auth", description = "Setup, login, step-up and recovery"),
         (name = "account", description = "Passkeys, authenticator, password and sessions"),
+        (name = "tokens", description = "API tokens for scripts"),
         (name = "apps", description = "Apps, deploys and environment"),
         (name = "files", description = "Files in an app's volume"),
         (name = "databases", description = "The database and Redis of an app"),
@@ -86,6 +91,7 @@ struct ApiDoc;
 fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(healthz))
+        .routes(routes!(docs::openapi_document))
         .merge(sign_in())
         .merge(account())
         .routes(routes!(apps::list_apps, apps::create_app))
@@ -201,6 +207,13 @@ fn account() -> OpenApiRouter<AppState> {
         .routes(routes!(passkeys::delete_passkey))
         .routes(routes!(account::end_other_sessions))
         .routes(routes!(account::end_session))
+        .routes(routes!(
+            tokens::list_tokens,
+            tokens::create_token,
+            tokens::revoke_tokens
+        ))
+        .routes(routes!(tokens::revoke_token))
+        .routes(routes!(tokens::get_own_token))
 }
 
 /// File contents need other body limits than the usual 2 MiB: uploads are
@@ -221,7 +234,9 @@ fn file_bodies() -> OpenApiRouter<AppState> {
 
 /// The OpenAPI document, for `cargo xtask openapi` and the web client.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().split_for_parts().1
+    let mut doc = api().split_for_parts().1;
+    docs::add_access(&mut doc);
+    doc
 }
 
 /// The panel's router: the API, security middleware and, when configured,
@@ -235,7 +250,11 @@ pub fn router(state: AppState) -> Router {
     let csp = security::content_security_policy(shell.as_deref());
     let csp = HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static("default-src 'none'"));
     let (api, _) = api().split_for_parts();
-    let mut app = api.route("/api/{*rest}", any(security::api_not_found));
+    // Not in the OpenAPI document: MCP describes itself.
+    let mcp = mcp::endpoint(api.clone().with_state(state.clone()));
+    let mut app = api
+        .route(mcp::PATH, mcp)
+        .route("/api/{*rest}", any(security::api_not_found));
     if let Some(dir) = state.config.web_dir.clone() {
         let spa = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("200.html")));
         app = app.fallback_service(spa);

@@ -41,6 +41,8 @@ both at `localhost` and at a host name, add one at each.
 1. Remove its passkey.
 2. **Sign out the others** under "Where you are signed in".
 3. Change the password if the device may have stored it.
+4. If the device held an API token, revoke it under **API access**. Changing
+   the password does not end tokens ([api.md](api.md)).
 
 ## Locked out: `keel recover`
 
@@ -48,15 +50,16 @@ For a forgotten password, or when the authenticator, passkeys and recovery
 codes are all gone. You need SSH access to the server.
 
 1. On the server: `sudo -u keelhost keel recover`. This signs out every
-   session and prints a token that works once, for 30 minutes. Running it
-   again replaces the token.
+   session, ends every API token, and prints a token that works once, for
+   30 minutes. Running it again replaces the token.
 2. Open `http://localhost:8470/recover` through the tunnel and paste it.
 3. Choose a new password, scan the QR code and enter a code.
 4. Save the new recovery codes.
 
 The old password, authenticator, recovery codes and passkeys stop working when
 you finish step 3, not before. If you think someone else is signing in as you,
-finish it right away. Apps keep running throughout.
+finish it right away. Apps keep running throughout; scripts that used an API
+token need a new one.
 
 ## Messages about your account
 
