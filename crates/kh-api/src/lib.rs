@@ -5,6 +5,7 @@
 mod account;
 mod app_edit;
 mod apps;
+mod assistant;
 mod auth;
 mod backups;
 mod challenges;
@@ -75,6 +76,7 @@ async fn healthz() -> Json<Health> {
         (name = "monitoring", description = "Metrics, alerts and the audit log"),
         (name = "firewall", description = "The server's own inbound firewall"),
         (name = "backups", description = "Off-site backups with restic"),
+        (name = "assistant", description = "Checks, questions to the AI and the plans they propose"),
         (name = "system")
     )
 )]
@@ -157,6 +159,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::list_snapshots))
         .routes(routes!(backups::list_volume_snapshots))
         .routes(routes!(backups::restore_volume))
+        .merge(assistant::routes())
         .routes(routes!(firewall::get_firewall, firewall::put_firewall))
         .routes(routes!(firewall::confirm_firewall))
         .routes(routes!(firewall::revert_firewall))

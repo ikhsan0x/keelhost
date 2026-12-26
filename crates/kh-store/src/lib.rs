@@ -10,6 +10,7 @@ pub mod account;
 pub mod alerts;
 pub mod app_edit;
 pub mod apps;
+pub mod assistant;
 pub mod audit;
 pub mod auth;
 pub mod auto_deploy;
@@ -106,6 +107,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0012_backup_volumes",
         include_str!("../../../migrations/state/0012_backup_volumes.sql"),
+    ),
+    (
+        "0013_assistant",
+        include_str!("../../../migrations/state/0013_assistant.sql"),
     ),
     (
         "0014_web_protection",

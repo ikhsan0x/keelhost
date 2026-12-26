@@ -110,6 +110,8 @@ each panel page and the build logs.
   `ip6tables` rule is checked.
 - Backups and restore without the `E2E_S3_*` secrets, and so restic 0.14 on
   Debian 12.
+- Questions to the AI: needs a provider and its key. Only the assistant's own
+  checks run.
 - Private Git repositories: needs a repository and its token.
 - The host firewall over IPv6 from outside, and turning it on from the panel.
   The firewall checks above were added on 2026-12-26 and have not run yet.

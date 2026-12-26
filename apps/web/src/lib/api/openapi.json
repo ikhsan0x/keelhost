@@ -3242,6 +3242,423 @@
         }
       }
     },
+    "/api/assistant": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "get_assistant",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/enabled": {
+      "put": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "put_enabled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnabledBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Turning it on needs a step-up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/plans/{id}/approve": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "approve_plan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Plan id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovePlan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Its steps run one after the other",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not waiting any more, too old, or it no longer fits the server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/plans/{id}/dismiss": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "dismiss_plan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Plan id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not waiting any more",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/provider": {
+      "put": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "put_provider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; the key is stored encrypted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "delete_provider",
+        "responses": {
+          "204": {
+            "description": "Settings and key deleted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/provider/test": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "test_provider",
+        "responses": {
+          "200": {
+            "description": "The provider answered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderTest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The AI is off or not set up, or the daily limit is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider's error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/runs": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "list_assistant_runs",
+        "responses": {
+          "200": {
+            "description": "The last 20, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssistantRunView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "start_assistant_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Started; ask for its result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantRunView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another run is under way, or the AI is off or not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/runs/{id}": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "get_assistant_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Run id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantRunView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [
@@ -5424,6 +5841,133 @@
         },
         "additionalProperties": false
       },
+      "ApprovePlan": {
+        "type": "object",
+        "required": [
+          "plan_hash"
+        ],
+        "properties": {
+          "plan_hash": {
+            "type": "string",
+            "description": "`plan_hash` of the plan as it was shown."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AssistantRunView": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "findings",
+          "unexplained",
+          "plans",
+          "created_at"
+        ],
+        "properties": {
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text written by the AI. Never render it as HTML or Markdown."
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingView"
+            },
+            "description": "What Keelhost's own checks found, most severe first."
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanView"
+            }
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent for a check without the AI."
+          },
+          "state": {
+            "type": "string",
+            "description": "running, done or failed."
+          },
+          "unexplained": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Open alerts the checks have no explanation for."
+          }
+        }
+      },
+      "AssistantView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "tokens_today"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False after `keel ai off` or the switch here. Checks still work."
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderView",
+                "description": "Absent until the owner has set one up."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokens_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Since 00:00 UTC.",
+            "minimum": 0
+          }
+        }
+      },
       "AuditEventView": {
         "type": "object",
         "required": [
@@ -5878,6 +6422,18 @@
           }
         }
       },
+      "EnabledBody": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "EnvValueBody": {
         "type": "object",
         "required": [
@@ -5974,6 +6530,44 @@
             "format": "int32",
             "description": "`offset` of the next page, if there is one.",
             "minimum": 0
+          }
+        }
+      },
+      "FindingView": {
+        "type": "object",
+        "required": [
+          "runbook",
+          "severity",
+          "title",
+          "detail",
+          "advice"
+        ],
+        "properties": {
+          "advice": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "runbook": {
+            "type": "string",
+            "description": "Name of the runbook, e.g. `out_of_memory`."
+          },
+          "severity": {
+            "type": "string",
+            "description": "critical, warning or info."
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -6847,12 +7441,159 @@
         },
         "additionalProperties": false
       },
+      "PlanView": {
+        "type": "object",
+        "required": [
+          "id",
+          "origin",
+          "summary",
+          "steps",
+          "risk",
+          "plan_hash",
+          "state",
+          "steps_done"
+        ],
+        "properties": {
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finding": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Position of the finding this belongs to, for a runbook's plan.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "origin": {
+            "type": "string",
+            "description": "runbook or ai."
+          },
+          "plan_hash": {
+            "type": "string",
+            "description": "Send it back to approve exactly this plan."
+          },
+          "risk": {
+            "type": "string",
+            "description": "low, medium or high."
+          },
+          "state": {
+            "type": "string",
+            "description": "proposed, running, succeeded, failed, dismissed or expired."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What will happen, in order, in Keelhost's own words."
+          },
+          "steps_done": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many steps are done.",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "string",
+            "description": "Written by whoever proposed it. What counts is `steps`."
+          }
+        }
+      },
       "PortTransport": {
         "type": "string",
         "enum": [
           "tcp",
           "udp"
         ]
+      },
+      "ProviderBody": {
+        "type": "object",
+        "required": [
+          "base_url",
+          "model",
+          "share_logs",
+          "daily_tokens"
+        ],
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Never returned. Leave it out to keep the one stored for this host."
+          },
+          "base_url": {
+            "type": "string",
+            "description": "Address of an OpenAI-compatible API, with its version, e.g.\n`https://api.example.com/v1`. Must be public and use HTTPS."
+          },
+          "daily_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens per day (UTC), 10000 to 100000000.",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string"
+          },
+          "share_logs": {
+            "type": "boolean",
+            "description": "Lets the AI read app and build logs. Secrets Keelhost knows are\nremoved first, but logs can hold other private data."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProviderTest": {
+        "type": "object",
+        "required": [
+          "uses_tools"
+        ],
+        "properties": {
+          "uses_tools": {
+            "type": "boolean",
+            "description": "The model used the tool it was given. Without that it can only\nanswer from what Keelhost's own checks found."
+          }
+        }
+      },
+      "ProviderView": {
+        "type": "object",
+        "required": [
+          "base_url",
+          "model",
+          "share_logs",
+          "daily_tokens"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string"
+          },
+          "daily_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string"
+          },
+          "share_logs": {
+            "type": "boolean",
+            "description": "App and build log lines may be sent to the provider."
+          }
+        }
       },
       "RecoverBegin": {
         "type": "object",
@@ -7464,6 +8205,26 @@
         },
         "additionalProperties": false
       },
+      "StartRun": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Look at this app only."
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A question for the AI, at most 2000 characters. Without one, only\nKeelhost's own checks run and nothing leaves the server."
+          }
+        },
+        "additionalProperties": false
+      },
       "StepUp": {
         "type": "object",
         "properties": {
@@ -8054,6 +8815,10 @@
     {
       "name": "backups",
       "description": "Off-site backups with restic"
+    },
+    {
+      "name": "assistant",
+      "description": "Checks, questions to the AI and the plans they propose"
     },
     {
       "name": "system"

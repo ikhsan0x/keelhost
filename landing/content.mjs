@@ -85,7 +85,7 @@ export default {
     stats: [
       { value: 1, suffix: " GB", label: "of RAM is enough for the panel and your apps" },
       { value: 3, label: "open ports: SSH, HTTP and HTTPS" },
-      { value: 11, label: "pages in the web panel, on desktop and mobile" },
+      { value: 14, label: "pages in the web panel, on desktop and mobile" },
       { value: 0, label: "panel ports open to the internet" },
     ],
     sections: [
@@ -99,7 +99,7 @@ export default {
           { icon: "lock", title: "Automatic HTTPS", text: "Caddy serves every app. With a Cloudflare API token, deploys also create the DNS records for each domain." },
           { icon: "database", title: "Databases and volumes", text: "A PostgreSQL server per app with dumps, and one persistent directory per app with a fixed size limit and a file manager." },
           { icon: "archive", title: "Backups that restore", text: "Daily restic backups to Cloudflare R2, AWS S3, Backblaze B2, Wasabi or MinIO, and <code>keel restore</code> onto a new server." },
-          { icon: "chart", title: "Monitoring and alerts", text: "Host and container charts, alerts for a full disk, high memory, an app that is down or a failed backup, and a webhook for Slack or Discord." },
+          { icon: "chart", title: "Monitoring and alerts", text: "Host and container charts, alerts for a full disk, high memory, an app that is down or a failed backup, and a webhook for Slack or Discord. An assistant finds known causes and proposes fixes you approve." },
           { icon: "clock", title: "Scheduled tasks", text: "Run an app's command on a cron schedule, in its own container with a time limit, with history and an alert on failure." },
           { icon: "shield", title: "Security first", text: "Authenticator-app login, a fresh second factor for risky actions, a hash-chained audit log and secrets sealed with <code>systemd-creds</code>." },
           { icon: "key", title: "Key-only SSH, safely", text: "Switch to SSH keys only with an automatic rollback if you lock yourself out, plus automatic security updates." },
@@ -207,7 +207,7 @@ export default {
     stats: [
       { value: 1, suffix: " GB", label: "RAM cukup untuk panel dan aplikasimu" },
       { value: 3, label: "port terbuka: SSH, HTTP dan HTTPS" },
-      { value: 11, label: "halaman di panel web, untuk desktop dan ponsel" },
+      { value: 14, label: "halaman di panel web, untuk desktop dan ponsel" },
       { value: 0, label: "port panel yang terbuka ke internet" },
     ],
     sections: [
@@ -221,7 +221,7 @@ export default {
           { icon: "lock", title: "HTTPS otomatis", text: "Caddy menyajikan setiap aplikasi. Dengan API token Cloudflare, deploy juga membuat record DNS untuk setiap domain." },
           { icon: "database", title: "Database dan volume", text: "Server PostgreSQL per aplikasi dengan dump, dan satu direktori persisten per aplikasi dengan batas ukuran tetap dan file manager." },
           { icon: "archive", title: "Backup yang bisa di-restore", text: "Backup restic harian ke Cloudflare R2, AWS S3, Backblaze B2, Wasabi atau MinIO, dan <code>keel restore</code> ke server baru." },
-          { icon: "chart", title: "Monitoring dan alert", text: "Grafik host dan container, alert untuk disk penuh, memori tinggi, aplikasi yang mati atau backup yang gagal, dan webhook untuk Slack atau Discord." },
+          { icon: "chart", title: "Monitoring dan alert", text: "Grafik host dan container, alert untuk disk penuh, memori tinggi, aplikasi yang mati atau backup yang gagal, dan webhook untuk Slack atau Discord. Asisten mencari penyebab yang dikenal dan mengusulkan perbaikan yang kamu setujui dulu." },
           { icon: "clock", title: "Tugas terjadwal", text: "Jalankan perintah aplikasi dengan jadwal cron, di container sendiri dengan batas waktu, lengkap dengan riwayat dan alert saat gagal." },
           { icon: "shield", title: "Keamanan nomor satu", text: "Login dengan aplikasi authenticator, faktor kedua yang baru untuk aksi berisiko, audit log berantai hash dan secret yang disegel dengan <code>systemd-creds</code>." },
           { icon: "key", title: "SSH hanya kunci, dengan aman", text: "Beralih ke login SSH hanya dengan kunci, dengan rollback otomatis kalau kamu terkunci, plus update keamanan otomatis." },

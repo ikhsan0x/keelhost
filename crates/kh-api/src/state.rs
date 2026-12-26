@@ -23,6 +23,9 @@ pub struct ApiConfig {
     pub web_dir: Option<PathBuf>,
     /// Cloudflare API base; a mock server in tests.
     pub cloudflare_api: String,
+    /// For tests only: the AI provider may be a mock server on this
+    /// machine, and app domains are not looked up in DNS.
+    pub offline: bool,
 }
 
 impl Default for ApiConfig {
@@ -30,6 +33,7 @@ impl Default for ApiConfig {
         Self {
             web_dir: None,
             cloudflare_api: kh_cloudflare::API_BASE.to_owned(),
+            offline: false,
         }
     }
 }
@@ -60,6 +64,8 @@ pub struct Inner {
     pub(crate) repos: Option<Arc<dyn RepoCheck>>,
     /// The host firewall; `None` when there is no helper.
     pub(crate) firewall: Option<Arc<dyn FirewallAccess>>,
+    /// Wakes the plan runner when a plan is approved.
+    pub(crate) plan_approved: Arc<Notify>,
 }
 
 #[derive(Clone)]
@@ -110,6 +116,7 @@ impl AppState {
             tasks: None,
             repos: None,
             firewall: None,
+            plan_approved: Arc::new(Notify::new()),
         }))
     }
 
@@ -184,6 +191,24 @@ impl AppState {
             }
             Err(shared) => {
                 tracing::error!("repos were added after the state was shared; they stay off");
+                Self(shared)
+            }
+        }
+    }
+
+    /// Shares the signal that wakes the plan runner. Call right after
+    /// [`AppState::new`].
+    #[must_use]
+    pub fn with_plan_signal(self, approved: Arc<Notify>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.plan_approved = approved;
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!(
+                    "the plan signal was added after the state was shared; plans start late"
+                );
                 Self(shared)
             }
         }
