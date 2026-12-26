@@ -10,6 +10,7 @@ import { diskRoutes } from '#lib/demo/disk.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
 import { firewallRoutes } from '#lib/demo/firewall.ts';
 import { scheduleRoutes } from '#lib/demo/schedules.ts';
+import { tokenRoutes } from '#lib/demo/tokens.ts';
 import { MIB, now } from '#lib/demo/data.ts';
 import { appPoint, appSeries, hostNow, hostSeries } from '#lib/demo/metrics.ts';
 import {
@@ -89,6 +90,7 @@ export const routes: Record<string, Handler> = {
 	...fileRoutes,
 	...firewallRoutes,
 	...scheduleRoutes,
+	...tokenRoutes,
 	'GET /api/jobs': () => ok(state.jobs.slice(0, 50)),
 	'GET /api/jobs/{id}': ({ params }) => {
 		const job = state.jobs.find((j) => String(j.id) === params.id);
