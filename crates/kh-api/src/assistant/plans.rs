@@ -21,7 +21,7 @@ use crate::{ApiError, ApiResult, AppState};
 /// Fewer than `Plan` allows: more than this is not a fix but a project.
 const MAX_STEPS: usize = 5;
 /// A proposal rests on what the server looked like then.
-const GOOD_FOR_SECS: i64 = 60 * 60;
+pub(super) const GOOD_FOR_SECS: i64 = 60 * 60;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct PlanView {
@@ -116,13 +116,14 @@ pub(super) fn resolve(state: &AppState, steps: &[StepRequest]) -> Result<Vec<Pla
         .collect()
 }
 
+pub(super) fn no_such_app(slug: &str) -> ApiError {
+    ApiError::bad(format!("there is no app named {slug}"))
+}
+
 fn resolve_one(state: &AppState, step: &StepRequest, later: &[StepRequest]) -> ApiResult<PlanStep> {
     let app = step.app().clone();
     let slug = app.as_str();
-    let row = state
-        .store
-        .app(slug)?
-        .ok_or_else(|| ApiError::bad(format!("there is no app named {slug}")))?;
+    let row = state.store.app(slug)?.ok_or_else(|| no_such_app(slug))?;
     if row.stopped {
         return Err(ApiError::bad(format!(
             "the owner stopped {slug}; only they can start it, on its page"

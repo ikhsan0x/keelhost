@@ -6,6 +6,7 @@
 
 mod collect;
 mod plans;
+mod proposals;
 mod provider;
 mod toolbox;
 
@@ -20,7 +21,9 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+pub(crate) use self::collect::scrubber;
 use self::plans::PlanView;
+pub(crate) use self::proposals::{plan_of_token, propose_over_mcp};
 use self::provider::{ProviderSettings, ProviderView};
 use self::toolbox::ServerTools;
 use crate::apps::load;
@@ -111,6 +114,9 @@ pub(crate) struct AssistantRunView {
     pub(crate) error: Option<String>,
     pub(crate) model: Option<String>,
     pub(crate) plans: Vec<PlanView>,
+    /// Name of the API token whose AI proposed this plan over MCP. Absent
+    /// for what was asked here in the panel.
+    pub(crate) proposed_by: Option<String>,
     pub(crate) created_at: i64,
     pub(crate) finished_at: Option<i64>,
 }
@@ -152,6 +158,7 @@ fn run_view(state: &AppState, row: RunRow) -> ApiResult<AssistantRunView> {
         error: row.error,
         model: row.model,
         plans,
+        proposed_by: row.token.map(|(_, name)| name),
         created_at: row.created_at,
         finished_at: row.finished_at,
     })
@@ -298,7 +305,7 @@ async fn answer(
     let model = provider::connect(state, settings)
         .await
         .map_err(|e| internal(&e))?;
-    let scrubber = collect::scrubber(state).map_err(|e| internal(&e))?;
+    let scrubber = scrubber(state).map_err(|e| internal(&e))?;
     let tools = ServerTools::new(state.clone(), settings.daily_tokens);
     let question = Question {
         text,

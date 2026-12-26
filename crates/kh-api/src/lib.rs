@@ -19,6 +19,7 @@ mod files;
 mod firewall;
 mod git_access;
 mod jobs;
+mod mcp;
 mod monitoring;
 mod passkeys;
 mod runtime;
@@ -249,7 +250,11 @@ pub fn router(state: AppState) -> Router {
     let csp = security::content_security_policy(shell.as_deref());
     let csp = HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static("default-src 'none'"));
     let (api, _) = api().split_for_parts();
-    let mut app = api.route("/api/{*rest}", any(security::api_not_found));
+    // Not in the OpenAPI document: MCP describes itself.
+    let mcp = mcp::endpoint(api.clone().with_state(state.clone()));
+    let mut app = api
+        .route(mcp::PATH, mcp)
+        .route("/api/{*rest}", any(security::api_not_found));
     if let Some(dir) = state.config.web_dir.clone() {
         let spa = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("200.html")));
         app = app.fallback_service(spa);

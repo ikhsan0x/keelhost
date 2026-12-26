@@ -15,6 +15,7 @@ kh-ai.workspace = true
 kh-cloudflare.workspace = true
 kh-core.workspace = true
 kh-deploy.workspace = true
+kh-mcp.workspace = true
 kh-metrics.workspace = true
 kh-policy.workspace = true
 kh-protocol.workspace = true
@@ -25,6 +26,7 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "sync", "time"] }
+tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
@@ -36,7 +38,6 @@ aws-lc-rs.workspace = true
 http-body-util.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "macros", "rt-multi-thread"] }
-tower.workspace = true
 wiremock.workspace = true
 
 [lints]

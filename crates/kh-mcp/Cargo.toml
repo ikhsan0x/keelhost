@@ -1,6 +1,6 @@
 [package]
 name = "kh-mcp"
-description = "MCP server exposing Keelhost tools with scoped tokens (P1)."
+description = "MCP protocol and tool definitions. No I/O: kh-api answers the calls."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+data-encoding.workspace = true
+kh-ai.workspace = true
 kh-core.workspace = true
-kh-policy.workspace = true
-thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

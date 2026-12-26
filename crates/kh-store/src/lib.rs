@@ -130,6 +130,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         "0018_api_tokens",
         include_str!("../../../migrations/state/0018_api_tokens.sql"),
     ),
+    (
+        "0021_mcp_proposals",
+        include_str!("../../../migrations/state/0021_mcp_proposals.sql"),
+    ),
 ];
 
 /// Versioned migrations for `metrics.db`, applied in order.
