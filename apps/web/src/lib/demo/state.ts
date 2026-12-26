@@ -161,7 +161,7 @@ export function stepUp(handler: Handler): Handler {
 	return (c) =>
 		(state.me?.step_up_until ?? 0) > now()
 			? handler(c)
-			: fail(403, 'step_up_required', 'confirm with your authenticator code first');
+			: fail(403, 'step_up_required', 'confirm it is you with a passkey or authenticator code first');
 }
 
 export function withApp(handler: (app: App, c: Context) => Response): Handler {

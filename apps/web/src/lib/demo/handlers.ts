@@ -1,19 +1,18 @@
 // In-memory stand-in for the panel API, used only by the static demo build
 // (ADR-0014). `bun run check:demo` fails if an API path has no handler here.
 import type { Schemas } from '#lib/panel.svelte.ts';
+import { accountRoutes } from '#lib/demo/account.ts';
 import { appRoutes } from '#lib/demo/apps.ts';
 import { backupVolumeRoutes, restoring } from '#lib/demo/backups.ts';
 import { databaseRoutes } from '#lib/demo/databases.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
 import { scheduleRoutes } from '#lib/demo/schedules.ts';
-import { hex, MIB, now } from '#lib/demo/data.ts';
+import { MIB, now } from '#lib/demo/data.ts';
 import { appPoint, appSeries, hostNow, hostSeries } from '#lib/demo/metrics.ts';
 import {
 	advance, broken, done, fail, live, notFound, ok, record, state, stepUp, withApp,
 	type App, type Context, type Handler
 } from '#lib/demo/state.ts';
-
-const STEP_UP_SECS = 300;
 
 function health(app: App): Schemas['AppHealth'] {
 	if (!live(app)) return { slug: app.slug, stopped: false };
@@ -32,12 +31,6 @@ function health(app: App): Schemas['AppHealth'] {
 		restart_count: isDown ? 4 : 0,
 		latency_ms: isDown ? null : point.latency_ms
 	};
-}
-
-function signIn(username: string): Schemas['Me'] {
-	state.me = { username, step_up_until: null, recovery_codes_left: 8 };
-	record('auth.login', username);
-	return state.me;
 }
 
 function auditPage({ query }: Context): Response {
@@ -65,29 +58,7 @@ function runBackup(): Response {
 export const routes: Record<string, Handler> = {
 	'GET /api/healthz': () => ok({ status: 'ok', version: 'demo' } satisfies Schemas['Health']),
 
-	'GET /api/setup': () => ok({ needed: false } satisfies Schemas['SetupStatus']),
-	'POST /api/setup/begin': ({ body }) =>
-		ok({
-			secret: 'DEMO DEMO DEMO DEMO',
-			otpauth_uri: `otpauth://totp/Keelhost:${encodeURIComponent((body as Schemas['SetupBegin']).username)}?secret=DEMO`
-		} satisfies Schemas['TotpEnrollment']),
-	'POST /api/setup/complete': ({ body }) => {
-		const { username } = signIn((body as Schemas['SetupComplete']).username);
-		const recovery_codes = Array.from({ length: 8 }, (_, i) => hex(i + 50, 16).replace(/(.{4})(?=.)/g, '$1-'));
-		return ok({ username, recovery_codes } satisfies Schemas['SetupDone']);
-	},
-
-	'GET /api/auth/me': () => (state.me ? ok(state.me) : fail(401, 'unauthenticated', 'sign in first')),
-	'POST /api/auth/login': ({ body }) => ok(signIn((body as Schemas['Login']).username)),
-	'POST /api/auth/logout': () => {
-		state.me = null;
-		return done();
-	},
-	'POST /api/auth/step-up': () => {
-		if (!state.me) return fail(401, 'unauthenticated', 'sign in first');
-		state.me = { ...state.me, step_up_until: now() + STEP_UP_SECS };
-		return ok(state.me);
-	},
+	...accountRoutes,
 
 	'GET /api/overview': () =>
 		ok({

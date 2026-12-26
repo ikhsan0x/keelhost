@@ -69,15 +69,16 @@ Working now (alpha):
 - **Monitoring**: host and container charts, alerts (disk full, memory or
   CPU high, app down, restart loop, out of memory, volume almost full,
   database down, backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
-- **Security**: password plus authenticator-app login with recovery codes,
-  a fresh second factor for risky actions, a hash-chained audit log, secrets
-  sealed with a master key kept in `systemd-creds`, a firewall that keeps
-  containers away from the host and cloud metadata, key-only SSH with
-  automatic rollback, and automatic security updates.
+- **Security**: login with a password plus an authenticator app or a passkey,
+  recovery codes, `keel recover` for a lost account, a fresh second factor for
+  risky actions, a hash-chained audit log, secrets sealed with a master key
+  kept in `systemd-creds`, a firewall that keeps containers away from the
+  host and cloud metadata, key-only SSH with automatic rollback, and
+  automatic security updates.
 
 Planned, not built yet: the AI operations layer and MCP server (AI may only
-propose plans that you approve), `keel recover`, `keel lockdown` and
-`keel ai off`, remote nodes, and signed release builds. Architecture
+propose plans that you approve), `keel lockdown` and `keel ai off`, remote
+nodes, and signed release builds. Architecture
 decisions are in [docs/adr/](docs/adr/README.md).
 
 ## How it works
@@ -187,11 +188,19 @@ Then go to <http://localhost:8470>:
 
 1. Paste the setup token and choose a username. If the token expired, get a
    new one on the server with `sudo -u keelhost keel bootstrap-token`.
-2. Add the secret the page shows to your authenticator app (any TOTP app).
+2. Scan the QR code with your authenticator app (any TOTP app), or type the
+   key the page shows.
 3. Choose a password of at least 12 characters, enter the code from the app,
    and press **Create account**.
 4. Save the recovery codes somewhere safe. They are shown only once, and each
    one signs you in once if you lose your phone.
+
+After that, add a passkey (a fingerprint, a face, a phone or a security key)
+under **Settings → Account security**. Then signing in takes your password and
+one touch, with no code to type. Open the panel as `localhost`, not
+`127.0.0.1`: passkeys need a host name. If you lose everything,
+`sudo -u keelhost keel recover` on the server gets you back in; see the
+[account runbook](docs/runbooks/account.md).
 
 ### 4. Server addresses and Cloudflare
 
@@ -343,6 +352,7 @@ Run on the server over SSH. `keel help` prints the same list.
 | Command | What it does |
 | --- | --- |
 | `keel bootstrap-token` | One-time token for first-account setup, valid 30 minutes. Run as `sudo -u keelhost`. |
+| `keel recover` | One-time token to set a new password and authenticator when you are locked out, valid 30 minutes. Signs out every session. Run as `sudo -u keelhost`. |
 | `keel gen-master-key` | Print a new random master key (the installer uses it). |
 | `keel snapshots` | List the off-site backups (root). |
 | `keel restore [SNAPSHOT\|latest] [--apply]` | Download a backup and check it; with `--apply`, replace `state.db` and the master key (root, panel stopped). |
@@ -351,8 +361,8 @@ Run on the server over SSH. `keel help` prints the same list.
 | `keel ssh confirm` | Keep the hardened settings. Run it from a new SSH login (root). |
 | `keel ssh rollback` | Remove the Keelhost SSH settings (root). |
 
-`keel recover`, `keel lockdown` and `keel ai off` appear in `keel help` but
-are not implemented yet.
+`keel lockdown` and `keel ai off` appear in `keel help` but are not
+implemented yet.
 
 `snapshots` and `restore` read the repository from `KEELHOST_BACKUP_ENDPOINT`,
 `KEELHOST_BACKUP_BUCKET`, `KEELHOST_BACKUP_PREFIX`, `KEELHOST_BACKUP_REGION`,
@@ -396,7 +406,8 @@ CI (`.github/workflows/`):
 - `ci`, on every pull request and on `main`: `cargo fmt`, clippy and
   `cargo test` (`rust`), `cargo xtask lint-arch` (`arch`), shellcheck on
   every `*.sh` (`shell`), and the web UI check and build (`web`; the
-  generated API client must match `openapi.json`).
+  generated API client must match `openapi.json`), and signing in with a
+  virtual passkey device in Chrome (`browser`, `tests/e2e/browser/run.sh`).
 - `security`, on every pull request, on `main` and nightly: `cargo deny`,
   `cargo audit` and semgrep.
 - `fuzz`, nightly: fuzzing of the helper's request and response parsers.
@@ -407,9 +418,9 @@ reads, as mapped in `scripts/ci/changed-areas.sh`:
 | Changed | Jobs that run |
 | --- | --- |
 | Only documentation (`*.md`, `docs/`, `LICENSE`) | none |
-| Rust crates, `bins/`, `xtask/`, `migrations/`, Rust config | `rust`, `arch`, semgrep |
+| Rust crates, `bins/`, `xtask/`, `migrations/`, Rust config | `rust`, `arch`, semgrep; also `browser` for what signs the owner in |
 | `Cargo.toml` / `Cargo.lock` | the above, plus `cargo deny` and `cargo audit` |
-| `apps/web/`, `package.json`, `bun.lock` | `web` (and `arch` for `apps/web/src/`), semgrep |
+| `apps/web/`, `package.json`, `bun.lock` | `web`, `browser` (and `arch` for `apps/web/src/`), semgrep |
 | `*.sh` | `shell`, semgrep |
 | `tests/` (outside `tests/e2e/`), `packaging/` | `rust`, semgrep |
 | A workflow, `scripts/ci/`, or a path the script does not know | everything |

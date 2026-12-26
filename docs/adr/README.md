@@ -25,6 +25,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0018](0018-schedules-and-auto-deploy.md) | Scheduled tasks and automatic deploys | proposed |
 | [0019](0019-databases.md) | A PostgreSQL database per app | proposed |
 | [0020](0020-private-repositories.md) | Access to private Git repositories | proposed |
+| [0021](0021-passkeys-and-account-recovery.md) | Passkeys, managing two-factor, and account recovery | proposed |
 | [0023](0023-volume-backups.md) | App volumes in backups | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the

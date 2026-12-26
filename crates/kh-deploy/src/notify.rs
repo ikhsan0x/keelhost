@@ -85,6 +85,17 @@ pub fn payload(signal: &Signal, at: i64) -> serde_json::Value {
     })
 }
 
+/// The JSON body for something that needs no action if the owner did it
+/// themselves, such as a changed password.
+pub fn notice(message: &str, at: i64) -> serde_json::Value {
+    let text = format!("[Keelhost] ACCOUNT: {message} If this was not you, run `keel recover`.");
+    json!({
+        "text": text,
+        "content": text,
+        "notice": { "message": message, "at": at }
+    })
+}
+
 /// POSTs `body` to `raw_url` with the SSRF guard described above.
 pub async fn post_webhook(raw_url: &str, body: &serde_json::Value) -> Result<(), WebhookError> {
     let url = parse_webhook_url(raw_url)?;
@@ -168,5 +179,8 @@ mod tests {
         let p = payload(&s, 5);
         assert_eq!(p["text"], "[Keelhost] ALERT: Disk is 91% full");
         assert_eq!(p["alert"]["kind"], "disk_full");
+        let n = notice("The password was changed.", 5);
+        assert_eq!(n["text"], n["content"]);
+        assert!(n["text"].as_str().unwrap().contains("password was changed"));
     }
 }

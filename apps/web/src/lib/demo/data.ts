@@ -19,6 +19,7 @@ export type DemoSchedule = Omit<Schemas['TaskScheduleView'], 'last_run'> & {
 /** What the demo server keeps in memory; a page reload starts over. */
 export type DemoState = {
 	me: Schemas['Me'] | null;
+	account: Omit<Schemas['AccountView'], 'username' | 'recovery_codes_left'>;
 	apps: App[];
 	jobs: Schemas['JobView'][];
 	alerts: Schemas['AlertView'][];
@@ -279,6 +280,27 @@ export function volumeRuns(run: number, failed = false): Schemas['VolumeRunView'
 	];
 }
 
+function account(t: number): DemoState['account'] {
+	const passkey = { host: 'localhost', works_here: true, synced: false };
+	const session = (id: number, browser: string, age: number): Schemas['SessionView'] => ({
+		id: hex(id, 16),
+		browser,
+		signed_in_with: id === 71 ? 'authenticator' : 'passkey',
+		created_at: t - age,
+		last_seen: t - age / 10,
+		current: id === 71
+	});
+	return {
+		password_changed_at: t - 62 * DAY,
+		authenticator_changed_at: t - 62 * DAY,
+		passkeys: [
+			{ ...passkey, id: 1, name: 'Work laptop', created_at: t - 20 * DAY, last_used_at: t - 5 * HOUR },
+			{ ...passkey, id: 2, name: 'Security key', created_at: t - 19 * DAY, last_used_at: null }
+		],
+		sessions: [session(71, 'Firefox on Linux', 1500), session(72, 'Chrome on Android', 5 * HOUR)]
+	};
+}
+
 function backups(t: number): DemoState['backups'] {
 	const runs = [7, 31, 55, 79, 103].map((hours, i) => {
 		const started_at = t - hours * HOUR;
@@ -323,7 +345,14 @@ export function initialState(): DemoState {
 		updated_at: t - ago + 60
 	});
 	return {
-		me: { username: 'admin', step_up_until: null, recovery_codes_left: 8 },
+		me: {
+			username: 'admin',
+			step_up_until: null,
+			recovery_codes_left: 8,
+			signed_in_with: 'authenticator',
+			passkey_works_here: true
+		},
+		account: account(t),
 		apps: apps(t),
 		jobs: [
 			job(112, 'deploy', 'blog', 2 * HOUR),

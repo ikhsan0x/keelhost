@@ -35,8 +35,9 @@ end of this file.
    http://localhost:8470.
 5. Paste the setup token the installer printed (or run
    `sudo -u keelhost keel bootstrap-token` for a new one), choose a username,
-   scan the secret into an authenticator app, choose a password, and save
-   the recovery codes.
+   scan the QR code with an authenticator app, choose a password, and save
+   the recovery codes. Later, add a passkey under Settings
+   (`docs/runbooks/account.md`).
 6. Settings: enter the server's public IPv4 (and IPv6 if it has one) and the
    Cloudflare token.
 7. Apps: create an app with a public image (for example
