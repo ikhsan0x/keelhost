@@ -22,6 +22,8 @@ The blueprint lists both options with their costs. Option 1 keeps a single
 isolation model (containers) and adds no new helper operations; option 2 adds
 helper surface (Linux users, FPM pools, quotas).
 
+ADR-0026 works option 1 out for WordPress.
+
 ## Decision
 
 (Filled in when the status becomes `accepted`.)

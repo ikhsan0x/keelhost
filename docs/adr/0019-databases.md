@@ -20,7 +20,8 @@ it through Caddy and cannot be reached by another app's network anyway.
 
 ## Recommendation
 
-Option 2, PostgreSQL 18 first. MariaDB can follow the same pattern.
+Option 2, PostgreSQL 18 first. MariaDB can follow the same pattern (it does,
+in ADR-0027).
 
 - **Hardening.** The official Alpine image runs with everything an app
   container has: no capabilities, read-only root, `no-new-privileges`,

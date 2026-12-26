@@ -190,3 +190,15 @@ A v8 peer gets `unsupported_version`. See ADR-0019 for the design.
 `volume.ensure` takes a `kind` (`app` or `database`), and `volume.list`
 reports it. Dumps have a lock of their own, so a long one does not hold up
 other operations.
+
+## Update: protocol v14 (MariaDB and Redis)
+
+An older peer gets `unsupported_version`. See ADR-0027 for the design.
+WordPress (ADR-0026) needs no operation of its own.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `database.run` | now also `engine` (`postgres` or `mariadb`); `image` must be the official one of that engine, pinned | As before, with the user, folder, options and health check of that engine. `database.status` and `database.dump` read the engine from the container. |
+| `cache.run` | `app`, `image` (the official `redis`, pinned), `password` (32 to 64 hex digits), `memory_mib` (32 to 16384) | Stops and removes the app's Redis if there is one, creates `kh-cache-<app>` with the hardening of an app container, on the app's network as `redis`, with no volume and no ports, checks it as Docker created it and starts it. |
+| `cache.status` | `app` | Reads the state and whether Redis answers; if not, also its last 5 log lines, redacted. |
+| `cache.remove` | `app` | Stops and removes the container. |
