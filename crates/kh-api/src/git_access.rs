@@ -10,9 +10,9 @@ use kh_deploy::source::access::{self, AccessError, RepoAccess};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::load;
 use crate::error::ErrorBody;
-use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
 
 #[derive(Deserialize, ToSchema)]
@@ -87,7 +87,7 @@ pub(crate) async fn try_token(
 
 pub(crate) fn save_token(
     state: &AppState,
-    auth: &Authed,
+    actor: &str,
     slug: &str,
     url: &GitUrl,
     access: &RepoAccess,
@@ -98,21 +98,21 @@ pub(crate) fn save_token(
             e => ApiError::Internal(e.to_string()),
         },
     )?;
-    state.audit(&auth.username, "app.git_access.set", slug, &shown_host(url))
+    state.audit(actor, "app.git_access.set", slug, &shown_host(url))
 }
 
 /// Drops tokens the app has no more use for: it was pointed at another
 /// host, or no longer comes from Git.
 pub(crate) fn drop_unused(
     state: &AppState,
-    auth: &Authed,
+    actor: &str,
     slug: &str,
     source: &Source,
 ) -> ApiResult<()> {
     let url = source.repository().map(|(url, _)| url);
     if access::keep_only(&state.store, slug, url.as_ref())? {
         let why = "the app no longer uses that host";
-        state.audit(&auth.username, "app.git_access.delete", slug, why)?;
+        state.audit(actor, "app.git_access.delete", slug, why)?;
     }
     Ok(())
 }
@@ -133,7 +133,7 @@ fn stored_source(slug: &str, json: &str) -> ApiResult<Source> {
         (status = 502, body = ErrorBody, description = "The Git host did not answer")))]
 pub(crate) async fn put_git_access(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<GitAccessBody>,
 ) -> ApiResult<StatusCode> {
@@ -147,7 +147,7 @@ pub(crate) async fn put_git_access(
             "the app's source changed while the token was checked; try again".into(),
         ));
     }
-    save_token(&state, &auth, &row.slug, &url, &access)?;
+    save_token(&state, auth.actor(), &row.slug, &url, &access)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -158,7 +158,7 @@ pub(crate) async fn put_git_access(
         (status = 404, body = ErrorBody, description = "No such app, or no token saved")))]
 pub(crate) async fn delete_git_access(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<StatusCode> {
     auth.require(RiskLevel::Medium, state.now())?;
@@ -166,6 +166,6 @@ pub(crate) async fn delete_git_access(
     if !access::keep_only(&state.store, &row.slug, None)? {
         return Err(ApiError::NotFound);
     }
-    state.audit(&auth.username, "app.git_access.delete", &row.slug, "")?;
+    state.audit(auth.actor(), "app.git_access.delete", &row.slug, "")?;
     Ok(StatusCode::NO_CONTENT)
 }

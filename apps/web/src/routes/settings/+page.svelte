@@ -1,6 +1,8 @@
 <script lang="ts">
 	import AccountSecurity from '#lib/components/account/AccountSecurity.svelte';
+	import PublicAddress from '#lib/components/PublicAddress.svelte';
 	import Provider from '#lib/components/assistant/Provider.svelte';
+	import Tokens from '#lib/components/tokens/Tokens.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { api, message, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
@@ -163,3 +165,7 @@
 
 <h2 class="text-lg mt-4" id="security">Account security</h2>
 <AccountSecurity />
+
+<h2 class="text-lg mt-4" id="api">API access</h2>
+<Tokens />
+<PublicAddress />

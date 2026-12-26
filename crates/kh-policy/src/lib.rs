@@ -1,6 +1,8 @@
 //! Policy: what each risk level requires, and approvals that are bound to
 //! the exact plan, user, resources and expiry they were given for.
 
+pub mod token;
+
 use kh_core::{Plan, ResourceRef, RiskLevel};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

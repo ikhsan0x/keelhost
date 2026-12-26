@@ -14,6 +14,7 @@ use kh_protocol::{DatabaseEngine, EnsureVolume, ReadDump, RunCache, RunDatabase}
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::{latest_volumes, load, slug, template_of};
 use crate::error::ErrorBody;
 use crate::files::download;
@@ -172,7 +173,7 @@ pub(crate) fn check_size(state: &AppState, slug: &str, size_mib: u32) -> ApiResu
         (status = 409, body = ErrorBody, description = "The size differs from that of the existing data, or the app has a database of the other engine")))]
 pub(crate) async fn put_database(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<DatabaseBody>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
@@ -200,7 +201,7 @@ pub(crate) async fn put_database(
 /// Saves a checked database and queues the job that makes it.
 pub(crate) fn apply(
     state: &AppState,
-    auth: &Authed,
+    auth: &Caller,
     app: &str,
     body: &DatabaseBody,
 ) -> ApiResult<JobView> {
@@ -214,12 +215,16 @@ pub(crate) fn apply(
         ..
     } = body;
     state.audit(
-        &auth.username,
+        auth.actor(),
         "database.apply",
         app,
         &format!("{engine}, {size_mib} MiB, memory {memory_mib} MiB"),
     )?;
-    enqueue(state, auth, &JobKind::ApplyDatabase { app: slug(app)? })
+    enqueue(
+        state,
+        auth.actor(),
+        &JobKind::ApplyDatabase { app: slug(app)? },
+    )
 }
 
 /// The app's slug, if it has a database.
@@ -244,7 +249,7 @@ pub(crate) async fn delete_database(
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     auth.require(RiskLevel::High, state.now())?;
     let app = with_database(&state, &raw)?;
-    let job = enqueue(&state, &auth, &JobKind::RemoveDatabase { app })?;
+    let job = enqueue(&state, &auth.username, &JobKind::RemoveDatabase { app })?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -256,12 +261,12 @@ pub(crate) async fn delete_database(
         (status = 409, body = ErrorBody, description = "The app has no database")))]
 pub(crate) async fn make_dump(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     auth.require(RiskLevel::Medium, state.now())?;
     let app = with_database(&state, &raw)?;
-    let job = enqueue(&state, &auth, &JobKind::DumpDatabase { app })?;
+    let job = enqueue(&state, auth.actor(), &JobKind::DumpDatabase { app })?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -274,7 +279,7 @@ pub(crate) async fn make_dump(
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn download_dump(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<Response> {
     let slug = with_database(&state, &raw)?;
@@ -297,7 +302,7 @@ pub(crate) async fn download_dump(
     };
     let name = format!("{}.{}", slug.as_str(), engine.dump_extension());
     download(access, &name, op, || {
-        state.audit(&auth.username, "database.dump.read", slug.as_str(), "")
+        state.audit(auth.actor(), "database.dump.read", slug.as_str(), "")
     })
     .await
 }
@@ -339,7 +344,7 @@ pub(crate) fn cache_view(state: &AppState, slug: &str) -> ApiResult<Option<Cache
         (status = 404, body = ErrorBody)))]
 pub(crate) async fn put_cache(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<CacheBody>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
@@ -350,9 +355,9 @@ pub(crate) async fn put_cache(
         .store
         .put_cache(&app.slug, body.memory_mib, state.now())?;
     let detail = format!("memory {} MiB", body.memory_mib);
-    state.audit(&auth.username, "cache.apply", &app.slug, &detail)?;
+    state.audit(auth.actor(), "cache.apply", &app.slug, &detail)?;
     let app = slug(&app.slug)?;
-    let job = enqueue(&state, &auth, &JobKind::ApplyCache { app })?;
+    let job = enqueue(&state, auth.actor(), &JobKind::ApplyCache { app })?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -373,6 +378,6 @@ pub(crate) async fn delete_cache(
         return Err(ApiError::Conflict("the app has no Redis".into()));
     }
     let app = slug(&app.slug)?;
-    let job = enqueue(&state, &auth, &JobKind::RemoveCache { app })?;
+    let job = enqueue(&state, &auth.username, &JobKind::RemoveCache { app })?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }

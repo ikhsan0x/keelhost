@@ -266,3 +266,14 @@ WordPress (ADR-0026) needs no operation of its own.
 | `cache.run` | `app`, `image` (the official `redis`, pinned), `password` (32 to 64 hex digits), `memory_mib` (32 to 16384) | Stops and removes the app's Redis if there is one, creates `kh-cache-<app>` with the hardening of an app container, on the app's network as `redis`, with no volume and no ports, checks it as Docker created it and starts it. |
 | `cache.status` | `app` | Reads the state and whether Redis answers; if not, also its last 5 log lines, redacted. |
 | `cache.remove` | `app` | Stops and removes the container. |
+
+## Update: protocol v18 (public address)
+
+An older peer gets `unsupported_version`. See ADR-0035 for the design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `caddy.set_public_api` | `host` (one name, no wildcard, or `null`) | Creates or replaces the route `kh-public-api`, which passes three kinds of HTTPS requests to `127.0.0.1:8471` and answers 404 to the rest; `null` removes it. Refuses (`conflict`) a name that an app's route has. |
+
+The paths, methods and port are constants in the helper. The firewall never
+opens port 8471, as with 8470.

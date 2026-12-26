@@ -2,6 +2,7 @@
 //! This is the only crate allowed to depend on HTTP server crates
 //! (`cargo xtask lint-arch` enforces it).
 
+mod access;
 mod account;
 mod app_edit;
 mod apps;
@@ -12,6 +13,7 @@ mod challenges;
 mod credentials;
 mod databases;
 mod disk;
+mod docs;
 mod error;
 mod files;
 mod firewall;
@@ -19,6 +21,8 @@ mod git_access;
 mod jobs;
 mod monitoring;
 mod passkeys;
+mod public_api;
+mod push;
 mod runtime;
 mod schedules;
 mod security;
@@ -29,6 +33,7 @@ mod ssh_guard;
 mod state;
 mod templates;
 mod throttle;
+mod tokens;
 mod uploads;
 mod web_protection;
 
@@ -45,6 +50,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use error::{ApiError, ApiResult, ErrorBody};
+pub use public_api::{PUBLIC_PORT, public_router, serve_public};
 pub use session::{COOKIE_NAME, IDLE_SECS, STEP_UP_SECS};
 pub use state::{ApiConfig, AppState, Clock, Inner};
 
@@ -64,10 +70,11 @@ async fn healthz() -> Json<Health> {
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Keelhost panel API", description = "Session-cookie API used by the Keelhost web UI."),
+    info(title = "Keelhost panel API", description = "What the Keelhost web UI uses, and scripts with an API token."),
     tags(
         (name = "auth", description = "Setup, login, step-up and recovery"),
         (name = "account", description = "Passkeys, authenticator, password and sessions"),
+        (name = "tokens", description = "API tokens for scripts"),
         (name = "apps", description = "Apps, deploys and environment"),
         (name = "files", description = "Files in an app's volume"),
         (name = "databases", description = "The database and Redis of an app"),
@@ -86,6 +93,7 @@ struct ApiDoc;
 fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(healthz))
+        .routes(routes!(docs::openapi_document))
         .merge(sign_in())
         .merge(account())
         .routes(routes!(apps::list_apps, apps::create_app))
@@ -108,6 +116,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(templates::create_wordpress))
         .routes(routes!(disk::grow_database))
         .routes(routes!(schedules::put_auto_deploy))
+        .routes(routes!(
+            push::create_push_webhook,
+            push::delete_push_webhook
+        ))
         .routes(routes!(
             schedules::list_schedules,
             schedules::create_schedule
@@ -143,6 +155,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(
             settings::put_cloudflare,
             settings::delete_cloudflare
+        ))
+        .routes(routes!(
+            public_api::put_public_api,
+            public_api::delete_public_api
         ))
         .routes(routes!(monitoring::put_webhook, monitoring::delete_webhook))
         .routes(routes!(monitoring::test_webhook))
@@ -201,6 +217,13 @@ fn account() -> OpenApiRouter<AppState> {
         .routes(routes!(passkeys::delete_passkey))
         .routes(routes!(account::end_other_sessions))
         .routes(routes!(account::end_session))
+        .routes(routes!(
+            tokens::list_tokens,
+            tokens::create_token,
+            tokens::revoke_tokens
+        ))
+        .routes(routes!(tokens::revoke_token))
+        .routes(routes!(tokens::get_own_token))
 }
 
 /// File contents need other body limits than the usual 2 MiB: uploads are
@@ -221,7 +244,9 @@ fn file_bodies() -> OpenApiRouter<AppState> {
 
 /// The OpenAPI document, for `cargo xtask openapi` and the web client.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().split_for_parts().1
+    let mut doc = api().split_for_parts().1;
+    docs::add_access(&mut doc);
+    doc
 }
 
 /// The panel's router: the API, security middleware and, when configured,
@@ -252,7 +277,15 @@ pub async fn serve(
     state: AppState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(state))
+    serve_router(listener, router(state), shutdown).await
+}
+
+async fn serve_router(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    axum::serve(listener, router)
         .with_graceful_shutdown(shutdown)
         .await
 }

@@ -10,6 +10,7 @@ use kh_deploy::{CLOUDFLARE_NAME, CLOUDFLARE_SCOPE, settings as keys};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::error::ErrorBody;
 use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
@@ -30,6 +31,9 @@ pub(crate) struct Settings {
     pub(crate) cloudflare_configured: bool,
     /// True when an alert webhook is stored. The URL is never returned.
     pub(crate) alerts_webhook_configured: bool,
+    /// The name under which the internet reaches webhooks and deploys with
+    /// an API token. Null while that is closed.
+    pub(crate) public_api_host: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -43,7 +47,7 @@ pub(crate) struct CloudflareToken {
     responses((status = 200, body = Settings), (status = 401, body = ErrorBody)))]
 pub(crate) async fn get_settings(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
 ) -> ApiResult<Json<Settings>> {
     Ok(Json(Settings {
         addresses: ServerAddresses {
@@ -58,6 +62,7 @@ pub(crate) async fn get_settings(
             .store
             .secret(kh_deploy::WEBHOOK_SCOPE, kh_deploy::WEBHOOK_NAME)?
             .is_some(),
+        public_api_host: state.store.setting(keys::PUBLIC_API_HOST)?,
     }))
 }
 

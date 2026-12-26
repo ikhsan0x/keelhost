@@ -11,10 +11,11 @@ use kh_store::schedules::{RunRow, ScheduleRow, ScheduleSettings};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::{AppView, load, view};
 use crate::error::ErrorBody;
+use crate::push::{PushWebhookView, webhook_view};
 use crate::runtime::LogLineView;
-use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
 
 const MAX_SCHEDULES: usize = 20;
@@ -187,7 +188,7 @@ fn find(state: &AppState, raw: &str, id: i64) -> ApiResult<ScheduleRow> {
     responses((status = 200, body = Vec<TaskScheduleView>), (status = 404, body = ErrorBody)))]
 pub(crate) async fn list_schedules(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<Json<Vec<TaskScheduleView>>> {
     let app = load(&state, &raw)?;
@@ -206,7 +207,7 @@ pub(crate) async fn list_schedules(
         (status = 409, body = ErrorBody, description = "The name is taken, or the app has 20 schedules")))]
 pub(crate) async fn create_schedule(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<TaskScheduleBody>,
 ) -> ApiResult<(StatusCode, Json<TaskScheduleView>)> {
@@ -221,12 +222,7 @@ pub(crate) async fn create_schedule(
     let id = state
         .store
         .create_schedule(&app.slug, &new.settings(), state.now())?;
-    state.audit(
-        &auth.username,
-        "schedule.create",
-        &app.slug,
-        &new.describe(),
-    )?;
+    state.audit(auth.actor(), "schedule.create", &app.slug, &new.describe())?;
     let row = find(&state, &raw, id)?;
     Ok((StatusCode::CREATED, Json(schedule_view(&state, row)?)))
 }
@@ -242,7 +238,7 @@ pub(crate) async fn create_schedule(
         (status = 409, body = ErrorBody, description = "The name is taken")))]
 pub(crate) async fn update_schedule(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path((raw, id)): Path<(String, i64)>,
     Json(body): Json<TaskScheduleBody>,
 ) -> ApiResult<Json<TaskScheduleView>> {
@@ -256,7 +252,7 @@ pub(crate) async fn update_schedule(
         return Err(ApiError::NotFound);
     }
     state.audit(
-        &auth.username,
+        auth.actor(),
         "schedule.update",
         &old.app_slug,
         &new.describe(),
@@ -273,12 +269,12 @@ pub(crate) async fn update_schedule(
         (status = 404, body = ErrorBody)))]
 pub(crate) async fn delete_schedule(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path((raw, id)): Path<(String, i64)>,
 ) -> ApiResult<StatusCode> {
     auth.require(RiskLevel::Medium, state.now())?;
     let old = find(&state, &raw, id)?;
-    state.audit(&auth.username, "schedule.delete", &old.app_slug, &old.name)?;
+    state.audit(auth.actor(), "schedule.delete", &old.app_slug, &old.name)?;
     state.store.delete_schedule(id)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -292,7 +288,7 @@ pub(crate) async fn delete_schedule(
         (status = 409, body = ErrorBody, description = "Nothing is deployed, or it is running already")))]
 pub(crate) async fn run_schedule(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path((raw, id)): Path<(String, i64)>,
 ) -> ApiResult<(StatusCode, Json<TaskRunView>)> {
     auth.require(RiskLevel::Medium, state.now())?;
@@ -301,7 +297,7 @@ pub(crate) async fn run_schedule(
         .tasks
         .as_ref()
         .ok_or_else(|| ApiError::Upstream("tasks are not available".into()))?;
-    state.audit(&auth.username, "schedule.run", &row.app_slug, &row.name)?;
+    state.audit(auth.actor(), "schedule.run", &row.app_slug, &row.name)?;
     let run = tasks.start_now(id).map_err(|e| match e {
         TaskError::NotFound => ApiError::NotFound,
         TaskError::NothingLive | TaskError::AlreadyRunning => ApiError::Conflict(e.to_string()),
@@ -318,7 +314,7 @@ pub(crate) async fn run_schedule(
         (status = 404, body = ErrorBody)))]
 pub(crate) async fn list_runs(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path((raw, id)): Path<(String, i64)>,
 ) -> ApiResult<Json<Vec<TaskRunView>>> {
     find(&state, &raw, id)?;
@@ -333,7 +329,7 @@ pub(crate) async fn list_runs(
     responses((status = 200, body = TaskRunOutput), (status = 404, body = ErrorBody)))]
 pub(crate) async fn get_run(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path((raw, id, run)): Path<(String, i64, i64)>,
 ) -> ApiResult<Json<TaskRunOutput>> {
     find(&state, &raw, id)?;
@@ -376,6 +372,8 @@ pub(crate) struct AutoDeployView {
     pub(crate) checked_at: Option<i64>,
     /// Why the last look for new commits failed.
     pub(crate) error: Option<String>,
+    /// What the Git host calls after a push, if it was set up.
+    pub(crate) webhook: Option<PushWebhookView>,
 }
 
 /// `None` for an app that does not come from Git.
@@ -392,19 +390,20 @@ pub(crate) fn auto_deploy_view(
         enabled: row.enabled,
         checked_at: row.checked_at,
         error: row.error,
+        webhook: webhook_view(state, slug)?,
     }))
 }
 
 #[utoipa::path(put, path = "/api/apps/{slug}/auto-deploy", tag = "apps",
     params(("slug" = String, Path, description = "App slug")),
     request_body = AutoDeployBody,
-    responses((status = 200, body = AppView, description = "While on, the branch is looked at every 5 minutes"),
+    responses((status = 200, body = AppView, description = "While on, the branch is looked at every 5 minutes, and when the webhook reports a push"),
         (status = 403, body = ErrorBody, description = "Step-up required"),
         (status = 404, body = ErrorBody),
         (status = 409, body = ErrorBody, description = "The app does not come from Git")))]
 pub(crate) async fn put_auto_deploy(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<AutoDeployBody>,
 ) -> ApiResult<Json<AppView>> {
@@ -418,6 +417,6 @@ pub(crate) async fn put_auto_deploy(
     }
     state.store.set_auto_deploy(&app.slug, body.enabled)?;
     let detail = if body.enabled { "on" } else { "off" };
-    state.audit(&auth.username, "app.auto_deploy.set", &app.slug, detail)?;
+    state.audit(auth.actor(), "app.auto_deploy.set", &app.slug, detail)?;
     Ok(Json(view(&state, load(&state, &raw)?)?))
 }

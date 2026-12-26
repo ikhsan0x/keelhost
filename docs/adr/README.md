@@ -36,6 +36,8 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0029](0029-web-protection.md) | Protecting apps before a request reaches them | proposed |
 | [0030](0030-larger-volumes-and-deleting-them.md) | Making volumes larger, and deleting them | proposed |
 | [0031](0031-image-cleanup.md) | Removing old images | proposed |
+| [0034](0034-api-tokens.md) | API tokens with limited rights | proposed |
+| [0035](0035-deploy-on-push.md) | Deploying on a push, through one public address | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.

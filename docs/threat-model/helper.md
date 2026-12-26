@@ -21,6 +21,7 @@ app container ──(no access to /run/keelhost, not mounted)
 | Compromised panel sends malicious arguments (0.0.0.0, metadata IP, path, shell) | Validated types in `kh-protocol`; no free-form address/path/command fields; helper invariants; dial target derived by the helper | Done + tests |
 | Compromised panel hijacks another app's domain | Host conflict check against all routes before apply | Done + tests |
 | Compromised panel overwrites routes not owned by Keelhost | Route id derived by the helper with the `kh-route-` prefix | Done + tests |
+| Compromised panel publishes itself through `caddy.set_public_api` | The only argument is a host name; methods, paths and port are constants; a name of an app is refused; app routes cannot lead to 8470 or 8471 ([public address](public-api.md)) | Done + tests |
 | Malformed/huge message crashes the helper or causes OOM | 64 KiB frame limit checked before allocation, `deny_unknown_fields`, `forbid(unsafe_code)`, proptest + 2 fuzz targets | Done; fuzzing not run for long yet |
 | Slow peer blocks the helper | 5 s I/O timeout, max. 32 requests per connection | Done |
 | Caddy admin API reached from a container/another process | Admin only on a 0600 Unix socket | Tested on Caddy 2.11.9: other users rejected |

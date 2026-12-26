@@ -50,7 +50,7 @@ export function enqueue(kind: string, app: string | null): Schemas['JobView'] {
 }
 
 const isControl = (job: Schemas['JobView']) => ['stop', 'start', 'restart'].includes(job.kind);
-const isShort = (job: Schemas['JobView']) => /_(database|cache|volume|images)$/.test(job.kind);
+const isShort = (job: Schemas['JobView']) => /_(database|cache|volume|images|public_api)$/.test(job.kind);
 const isDeploy = (job: Schemas['JobView']) => job.kind === 'deploy' || job.kind === 'rollback';
 
 /** Moves background work forward by the clock; runs before every answer. */

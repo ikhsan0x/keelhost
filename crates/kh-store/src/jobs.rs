@@ -106,6 +106,18 @@ impl Store {
         Ok(self.conn().query_row(&sql, [id], job).optional()?)
     }
 
+    /// The oldest job of exactly this kind that has not been tried yet.
+    pub fn waiting_job(&self, kind_json: &str) -> Result<Option<JobRow>> {
+        let sql = format!(
+            "SELECT {COLS} FROM jobs WHERE state = ?1 AND attempts = 0 AND kind_json = ?2
+             ORDER BY id LIMIT 1"
+        );
+        Ok(self
+            .conn()
+            .query_row(&sql, (state::QUEUED, kind_json), job)
+            .optional()?)
+    }
+
     /// Newest first, optionally for one app.
     pub fn recent_jobs(&self, app: Option<&str>, limit: u32) -> Result<Vec<JobRow>> {
         let conn = self.conn();
@@ -121,6 +133,19 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_job_that_never_ran_is_waiting() {
+        let s = Store::open_in_memory().unwrap();
+        assert!(s.waiting_job("a").unwrap().is_none());
+        s.enqueue_job("b", Some("blog"), 1).unwrap();
+        let id = s.enqueue_job("a", Some("blog"), 1).unwrap();
+        s.enqueue_job("a", Some("blog"), 1).unwrap();
+        assert_eq!(s.waiting_job("a").unwrap().unwrap().id, id);
+        let ran = s.claim_job(1).unwrap().unwrap();
+        s.retry_job(ran.id, 60, "later", 1).unwrap();
+        assert!(s.waiting_job("b").unwrap().is_none(), "it waits to retry");
+    }
 
     #[test]
     fn claim_is_exclusive_per_app_and_survives_restart() {

@@ -610,6 +610,20 @@ async fn a_backup_restores_onto_a_new_server() {
     // Make a backup on the "old server".
     let old = configured(FakeRestic::ok()).await;
     old.store.set_setting("public_ipv4", "203.0.113.7").unwrap();
+    old.store.create_bootstrap_token("bt", 100).unwrap();
+    let user_id = old
+        .store
+        .create_first_user("bt", "owner", "h", b"s", &[], 10)
+        .unwrap();
+    let token = kh_store::api_tokens::NewApiToken {
+        token_hash: "t",
+        user_id,
+        name: "ci",
+        rights: &["read"],
+        apps: None,
+        expires_at: i64::MAX,
+    };
+    old.store.create_api_token(&token, 20).unwrap();
     old.backups.run_now(BackupTrigger::Manual).await.unwrap();
     let uploaded = old.restic.uploaded.path().join("panel");
 
@@ -637,6 +651,10 @@ async fn a_backup_restores_onto_a_new_server() {
         restored.setting("public_ipv4").unwrap().as_deref(),
         Some("203.0.113.7")
     );
+    // It may have been revoked since the backup was made.
+    assert_eq!(done.tokens_ended, 1);
+    assert!(restored.api_token("t").unwrap().is_none());
+    assert!(restored.owner().unwrap().is_some());
     let mode = std::fs::metadata(state_dir.path().join(STATE_FILE))
         .unwrap()
         .permissions()

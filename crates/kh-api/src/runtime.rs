@@ -9,10 +9,10 @@ use kh_protocol::{ErrorCode, LogStream, ReadLogs};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::access::Caller;
 use crate::apps::{load, slug};
 use crate::error::ErrorBody;
 use crate::jobs::{JobView, enqueue};
-use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
 
 const DEFAULT_LINES: u16 = 200;
@@ -56,7 +56,7 @@ fn no_live() -> ApiError {
         (status = 502, body = ErrorBody, description = "The helper or Docker did not answer")))]
 pub(crate) async fn runtime_logs(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path(raw): Path<String>,
     Query(q): Query<LogQuery>,
 ) -> ApiResult<Json<RuntimeLogs>> {
@@ -100,7 +100,7 @@ pub(crate) async fn runtime_logs(
 /// Queues a job that acts on the live container.
 fn control(
     state: &AppState,
-    auth: &Authed,
+    auth: &Caller,
     raw: &str,
     kind: impl FnOnce(AppSlug) -> JobKind,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
@@ -110,7 +110,7 @@ fn control(
         .store
         .live_deployment(&row.slug)?
         .ok_or_else(no_live)?;
-    let job = enqueue(state, auth, &kind(slug(&row.slug)?))?;
+    let job = enqueue(state, auth.actor(), &kind(slug(&row.slug)?))?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -122,7 +122,7 @@ fn control(
         (status = 409, body = ErrorBody, description = "Nothing is deployed")))]
 pub(crate) async fn stop_app(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     control(&state, &auth, &raw, |app| JobKind::Stop { app })
@@ -136,7 +136,7 @@ pub(crate) async fn stop_app(
         (status = 409, body = ErrorBody, description = "Nothing is deployed")))]
 pub(crate) async fn start_app(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     control(&state, &auth, &raw, |app| JobKind::Start { app })
@@ -150,7 +150,7 @@ pub(crate) async fn start_app(
         (status = 409, body = ErrorBody, description = "Nothing is deployed")))]
 pub(crate) async fn restart_app(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     control(&state, &auth, &raw, |app| JobKind::Restart { app })

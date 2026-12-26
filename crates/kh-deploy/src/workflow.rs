@@ -27,15 +27,20 @@ use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames, template};
 mod database;
 mod disk;
 mod lifecycle;
+mod public_api;
 mod restore;
 mod rollback;
 
+pub use public_api::settle_public_api;
 pub(crate) use rollback::recorded_image;
 
 /// Setting keys the workflow reads.
 pub mod settings {
     pub const PUBLIC_IPV4: &str = "server.public_ipv4";
     pub const PUBLIC_IPV6: &str = "server.public_ipv6";
+    /// The name under which the internet reaches webhooks and deploys with a
+    /// token (ADR-0035). Not set while that is closed.
+    pub const PUBLIC_API_HOST: &str = "public_api.host";
 }
 
 /// Scope under which an app's environment variables are sealed.
@@ -678,6 +683,7 @@ impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
             } => self.grow_volume(app, *database, *size_mib).await,
             JobKind::DestroyVolume { app, database } => self.destroy_volume(app, *database).await,
             JobKind::CleanImages => self.clean_images().await,
+            JobKind::ApplyPublicApi => self.apply_public_api().await,
             JobKind::Backup { .. } => Err(Failure::permanent(
                 "this job kind is not supported in this version",
             )),

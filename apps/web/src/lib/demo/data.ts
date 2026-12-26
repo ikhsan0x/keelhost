@@ -46,6 +46,7 @@ export const initialFirewall = (): DemoFirewall => ({
 export type DemoState = {
 	me: Schemas['Me'] | null;
 	account: Omit<Schemas['AccountView'], 'username' | 'recovery_codes_left'>;
+	tokens: Schemas['ApiTokenView'][];
 	apps: App[];
 	jobs: Schemas['JobView'][];
 	alerts: Schemas['AlertView'][];
@@ -205,7 +206,17 @@ function apps(t: number): App[] {
 			limits: { cpu_millis: 1000, memory_mib: 1024, pids: 256 },
 			volume: { path: '/data', size_mib: 5120, used_bytes: 1.9 * GIB, mounted: true },
 			stopped: false,
-			auto_deploy: { enabled: true, checked_at: t - 130, error: null },
+			auto_deploy: {
+				enabled: true,
+				checked_at: t - 130,
+				error: null,
+				webhook: {
+					url: `https://hooks.example.com/hooks/${hex(48, 32)}`,
+					created_at: t - 4 * DAY,
+					last_ok_at: t - 2 * HOUR,
+					last_refused_at: null
+				}
+			},
 			database: {
 				engine: 'postgres',
 				size_mib: 2048,
@@ -265,7 +276,7 @@ function audit(t: number): Schemas['AuditEventView'][] {
 	const recent: [number, string, string, string, string][] = [
 		[600, 'system', 'alert.open', 'shop-api', 'app_down: no answer on port 4000'],
 		[1500, 'admin', 'auth.login', 'admin', ''],
-		[2 * HOUR, 'admin', 'job.enqueue', 'blog', '{"kind":"deploy","app":"blog"}'],
+		[2 * HOUR, `token:github-actions (${hex(82, 16)})`, 'job.enqueue', 'blog', '{"kind":"deploy","app":"blog"}'],
 		[2 * HOUR, 'admin', 'app.deploy', 'blog', ''],
 		[3 * HOUR, 'admin', 'app.env.set', 'blog', 'SMTP_HOST'],
 		[7 * HOUR, 'system', 'backup.succeeded', 'backups', hex(901, 8)],
@@ -332,6 +343,20 @@ function account(t: number): DemoState['account'] {
 	};
 }
 
+function tokens(t: number): Schemas['ApiTokenView'][] {
+	const token = (seed: number, name: string, age: number, days: number) => ({
+		id: hex(seed, 16),
+		name,
+		created_at: t - age * DAY,
+		expires_at: t + (days - age) * DAY,
+		expired: days <= age
+	});
+	return [
+		{ ...token(82, 'github-actions', 12, 90), rights: ['deploy'], apps: ['blog'], last_used_at: t - 2 * HOUR },
+		{ ...token(81, 'uptime dashboard', 21, 30), rights: ['read', 'logs'], apps: null, last_used_at: t - 60 }
+	];
+}
+
 function backups(t: number): DemoState['backups'] {
 	const runs = [7, 31, 55, 79, 103].map((hours, i) => {
 		const started_at = t - hours * HOUR;
@@ -384,6 +409,7 @@ export function initialState(): DemoState {
 			passkey_works_here: true
 		},
 		account: account(t),
+		tokens: tokens(t),
 		apps: apps(t),
 		jobs: [
 			job(112, 'deploy', 'blog', 2 * HOUR),
@@ -405,7 +431,8 @@ export function initialState(): DemoState {
 			public_ipv4: '203.0.113.10',
 			public_ipv6: '2001:db8::10',
 			cloudflare_configured: true,
-			alerts_webhook_configured: true
+			alerts_webhook_configured: true,
+			public_api_host: 'hooks.example.com'
 		},
 		backups: backups(t),
 		firewall: initialFirewall(),

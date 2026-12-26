@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use kh_deploy::auto_deploy::Pushes;
 use kh_deploy::backup::Backups;
 use kh_deploy::source::access::RepoCheck;
 use kh_deploy::{FileAccess, FirewallAccess, ImageCount, LogReader, TaskStarter, WebhookNotifier};
@@ -10,6 +11,7 @@ use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
 
+use crate::access::RateLimit;
 use crate::challenges::Challenges;
 use crate::files::Files;
 use crate::uploads::Uploads;
@@ -23,6 +25,9 @@ pub struct ApiConfig {
     pub web_dir: Option<PathBuf>,
     /// Cloudflare API base; a mock server in tests.
     pub cloudflare_api: String,
+    /// Whether the second listener runs (ADR-0035). Without it the public
+    /// address stays closed.
+    pub public_api: bool,
     /// For tests only: the AI provider may be a mock server on this
     /// machine, and app domains are not looked up in DNS.
     pub offline: bool,
@@ -33,6 +38,7 @@ impl Default for ApiConfig {
         Self {
             web_dir: None,
             cloudflare_api: kh_cloudflare::API_BASE.to_owned(),
+            public_api: true,
             offline: false,
         }
     }
@@ -48,6 +54,8 @@ pub struct Inner {
     /// Wakes the job worker when a job is queued.
     pub(crate) jobs: Arc<Notify>,
     pub(crate) config: ApiConfig,
+    /// Requests of each API token in the current minute.
+    pub(crate) rate: RateLimit,
     /// Passkey requests waiting for the browser's answer.
     pub(crate) challenges: Challenges,
     /// Off-site backups; `None` when the panel runs without them.
@@ -66,6 +74,8 @@ pub struct Inner {
     pub(crate) firewall: Option<Arc<dyn FirewallAccess>>,
     /// Wakes the plan runner when a plan is approved.
     pub(crate) plan_approved: Arc<Notify>,
+    /// Pushes that Git hosts reported, for the automatic deploys.
+    pub(crate) pushes: Arc<Pushes>,
 }
 
 #[derive(Clone)]
@@ -108,6 +118,7 @@ impl AppState {
             clock,
             jobs,
             config,
+            rate: RateLimit::default(),
             challenges: Challenges::default(),
             backups: None,
             logs: None,
@@ -117,6 +128,7 @@ impl AppState {
             repos: None,
             firewall: None,
             plan_approved: Arc::new(Notify::new()),
+            pushes: Arc::new(Pushes::default()),
         }))
     }
 
@@ -208,6 +220,24 @@ impl AppState {
             Err(shared) => {
                 tracing::error!(
                     "the plan signal was added after the state was shared; plans start late"
+                );
+                Self(shared)
+            }
+        }
+    }
+
+    /// Shares the pushes that the automatic deploys look at. Call right
+    /// after [`AppState::new`].
+    #[must_use]
+    pub fn with_pushes(self, pushes: Arc<Pushes>) -> Self {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut inner) => {
+                inner.pushes = pushes;
+                Self(Arc::new(inner))
+            }
+            Err(shared) => {
+                tracing::error!(
+                    "pushes were added after the state was shared; webhooks do nothing"
                 );
                 Self(shared)
             }

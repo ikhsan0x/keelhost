@@ -10,6 +10,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use kh_api::{ApiConfig, AppState, COOKIE_NAME};
+use kh_deploy::auto_deploy::Pushes;
 use kh_deploy::backup::{BackupError, Backups, BoxFuture, Repo, ResticCommand, ResticRunner};
 use kh_deploy::volumes::Piece;
 use kh_secrets::{MasterKey, Token, TotpSecret};
@@ -39,10 +40,14 @@ mod firewall;
 mod git_access;
 #[path = "api/passkeys.rs"]
 mod passkeys;
+#[path = "api/push.rs"]
+mod push;
 #[path = "api/schedules.rs"]
 mod schedules;
 #[path = "api/templates.rs"]
 mod templates;
+#[path = "api/tokens.rs"]
+mod tokens;
 
 const HOST: &str = "panel.example.com";
 const ORIGIN: &str = "https://panel.example.com";
@@ -51,6 +56,9 @@ const PASSWORD: &str = "correct horse battery staple";
 
 struct Harness {
     app: Router,
+    /// What is behind the public address.
+    public: Router,
+    pushes: Arc<Pushes>,
     store: Arc<Store>,
     key: Arc<MasterKey>,
     metrics: Arc<MetricsDb>,
@@ -119,6 +127,7 @@ impl Harness {
         let config = ApiConfig {
             web_dir: None,
             cloudflare_api: cloudflare_api.to_owned(),
+            public_api: true,
             offline: true,
         };
         let metrics = Arc::new(MetricsDb::open_in_memory().unwrap());
@@ -154,7 +163,11 @@ impl Harness {
             service = Some(backups);
             staging = Some(dir);
         }
+        let pushes = Arc::new(Pushes::default());
+        state = state.with_pushes(pushes.clone());
         Self {
+            public: kh_api::public_router(state.clone()),
+            pushes,
             app: kh_api::router(state),
             store,
             key,
@@ -663,6 +676,10 @@ async fn openapi_lists_every_route() {
         "/api/firewall/revert",
         "/api/firewall/ssh",
         "/api/firewall/ssh/unblock",
+        "/api/tokens",
+        "/api/tokens/{id}",
+        "/api/token",
+        "/api/openapi.json",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }

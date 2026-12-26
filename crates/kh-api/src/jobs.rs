@@ -7,9 +7,12 @@ use kh_store::jobs::JobRow;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::error::ErrorBody;
-use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
+
+/// How many jobs the list holds.
+const LISTED: u32 = 50;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct JobView {
@@ -44,17 +47,19 @@ impl From<JobRow> for JobView {
     }
 }
 
+/// The job of this kind that waits for its first try, if there is one.
+pub(crate) fn waiting(state: &AppState, kind: &JobKind) -> ApiResult<Option<JobView>> {
+    let json = serde_json::to_string(kind).map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(state.store.waiting_job(&json)?.map(Into::into))
+}
+
 /// Queues a job, records it and wakes the worker.
-pub(crate) fn enqueue(state: &AppState, auth: &Authed, kind: &JobKind) -> ApiResult<JobView> {
+/// `actor` goes to the audit log.
+pub(crate) fn enqueue(state: &AppState, actor: &str, kind: &JobKind) -> ApiResult<JobView> {
     let json = serde_json::to_string(kind).map_err(|e| ApiError::Internal(e.to_string()))?;
     let app = kind.app().map(kh_core::AppSlug::as_str);
     let id = state.store.enqueue_job(&json, app, state.now())?;
-    state.audit(
-        &auth.username,
-        "job.enqueue",
-        app.unwrap_or_default(),
-        &json,
-    )?;
+    state.audit(actor, "job.enqueue", app.unwrap_or_default(), &json)?;
     state.jobs.notify_one();
     let row = state.store.job(id)?.ok_or(ApiError::NotFound)?;
     Ok(row.into())
@@ -65,10 +70,14 @@ pub(crate) fn enqueue(state: &AppState, auth: &Authed, kind: &JobKind) -> ApiRes
     responses((status = 200, body = JobView), (status = 404, body = ErrorBody)))]
 pub(crate) async fn get_job(
     State(state): State<AppState>,
-    _auth: Authed,
+    auth: Caller,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<JobView>> {
-    let job = state.store.job(id)?.ok_or(ApiError::NotFound)?;
+    let job = state
+        .store
+        .job(id)?
+        .filter(|j| auth.sees(j.app_slug.as_deref()))
+        .ok_or(ApiError::NotFound)?;
     Ok(Json(job.into()))
 }
 
@@ -76,8 +85,19 @@ pub(crate) async fn get_job(
     responses((status = 200, body = Vec<JobView>)))]
 pub(crate) async fn list_jobs(
     State(state): State<AppState>,
-    _auth: Authed,
+    auth: Caller,
 ) -> ApiResult<Json<Vec<JobView>>> {
-    let jobs = state.store.recent_jobs(None, 50)?;
+    let jobs = match auth.only_apps() {
+        None => state.store.recent_jobs(None, LISTED)?,
+        Some(apps) => {
+            let mut jobs = Vec::new();
+            for app in apps {
+                jobs.extend(state.store.recent_jobs(Some(app), LISTED)?);
+            }
+            jobs.sort_by_key(|j| std::cmp::Reverse(j.id));
+            jobs.truncate(LISTED as usize);
+            jobs
+        }
+    };
     Ok(Json(jobs.into_iter().map(Into::into).collect()))
 }

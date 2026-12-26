@@ -203,7 +203,7 @@ async fn auto_deploy_is_a_switch_for_git_apps() {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     assert_eq!(
         r.body["auto_deploy"],
-        json!({"enabled": true, "checked_at": null, "error": null})
+        json!({"enabled": true, "checked_at": null, "error": null, "webhook": null})
     );
     assert_eq!(h.store.auto_deploy_apps().unwrap(), ["blog"]);
 }

@@ -2,8 +2,9 @@
 //! and a human message. Internal details are logged, never returned.
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use kh_policy::token::TokenDenied;
 use kh_secrets::SecretError;
 use kh_store::StoreError;
 use serde::Serialize;
@@ -20,6 +21,12 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("too many attempts; try again in {0} seconds")]
     Locked(i64),
+    #[error("this API token is unknown, was revoked or has expired")]
+    BadToken,
+    #[error("{0}")]
+    Token(#[from] TokenDenied),
+    #[error("too many requests with this token; try again in {0} seconds")]
+    TooManyRequests(i64),
     #[error("{0}")]
     Forbidden(&'static str),
     #[error("{0}")]
@@ -30,6 +37,8 @@ pub enum ApiError {
     Conflict(String),
     #[error("{0}")]
     Upstream(String),
+    #[error("too many requests at once; try again shortly")]
+    Busy,
     #[error("internal error")]
     Internal(String),
 }
@@ -49,11 +58,23 @@ impl ApiError {
             ApiError::StepUpRequired => (StatusCode::FORBIDDEN, "step_up_required"),
             ApiError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             ApiError::Locked(_) => (StatusCode::TOO_MANY_REQUESTS, "locked"),
+            ApiError::BadToken => (StatusCode::UNAUTHORIZED, "bad_token"),
+            ApiError::Token(denied) => {
+                let code = match denied {
+                    TokenDenied::MissingRight(_) => "missing_right",
+                    TokenDenied::OtherApp => "other_app",
+                    TokenDenied::NeedsAllApps => "needs_all_apps",
+                    TokenDenied::NotForTokens => "not_for_tokens",
+                };
+                (StatusCode::FORBIDDEN, code)
+            }
+            ApiError::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             ApiError::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream"),
+            ApiError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }
@@ -73,7 +94,12 @@ impl IntoResponse for ApiError {
             error,
             message: self.to_string(),
         };
-        (status, Json(body)).into_response()
+        let mut resp = (status, Json(body)).into_response();
+        if let ApiError::TooManyRequests(secs) | ApiError::Locked(secs) = self {
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(secs));
+        }
+        resp
     }
 }
 
