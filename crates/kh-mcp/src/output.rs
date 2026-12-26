@@ -204,6 +204,8 @@ mod tests {
         let v = json!({"apps": [{"error": "login hun\u{200b}ter2 refused"}]});
         let text = write(Shape::Json, v, &mask);
         assert!(text.starts_with(REMARK) && text.contains("login [secret] refused"));
+        let text = write_error("login hun\u{200b}ter2 refused", &mask);
+        assert_eq!(text, "login [secret] refused");
     }
 
     #[test]

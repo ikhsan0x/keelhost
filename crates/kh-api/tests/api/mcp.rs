@@ -101,6 +101,9 @@ async fn a_token_is_offered_only_what_it_may_use() {
     // These rights open nothing here: an AI must not pick what code runs.
     let other = make(&mut h, "other", &["configure", "data"], None).await;
     assert_eq!(tools(&h, &other).await, ["get_access", "get_job"]);
+    let plan = args_for(kh_mcp::find("propose_plan").unwrap(), "blog");
+    let e = call(&h, &other, "propose_plan", plan).await;
+    assert!(e.unwrap_err().contains("does not have the right"));
     assert!(h.store.recent_jobs(None, 5).unwrap().is_empty());
 }
 
@@ -215,6 +218,15 @@ async fn secrets_and_planted_text_do_not_get_through() {
         (target.as_str(), detail.as_str()),
         ("blog", "get_build_log")
     );
+
+    // Nor does one that a model repeats get stored in a plan.
+    go_live(&h, "blog");
+    let args = json!({"summary": format!("The password {CANARY} is wrong"),
+        "steps": [{"action": "restart", "app": "blog"}]});
+    call(&h, &token, "propose_plan", args).await.unwrap();
+    let runs = h.call("GET", "/api/assistant/runs", None).await.body;
+    let summary = &runs[0]["plans"][0]["summary"];
+    assert_eq!(summary, "The password [secret] is wrong");
 
     // One secret that cannot be opened: nothing is answered at all.
     h.store
