@@ -77,8 +77,10 @@ each panel page and the build logs.
    Audit log, Backups, Settings) without console or server errors. Then
    three deploys: an image with a 64 MiB volume, a Git repository with a
    Dockerfile, and a static site from Git. Each must reach `live`; the
-   containers must run and the volume must be mounted. The audit log hash
-   chain must verify.
+   containers must run and the volume must be mounted. Then the volume grows
+   to 128 MiB while its app runs, old images are removed without touching a
+   live app, and the volume of a fourth app is deleted after that app. The
+   audit log hash chain must verify.
 8. HTTPS: each app has a name under `<ip-with-dashes>.sslip.io`, which
    points at the server, so Caddy can get a real Let's Encrypt certificate
    over HTTP-01 without Cloudflare. Let's Encrypt limits how many

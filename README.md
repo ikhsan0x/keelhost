@@ -58,8 +58,10 @@ Working now (alpha):
   container with a time limit, with history, output and an alert on failure.
 - **HTTPS** through Caddy. With a Cloudflare API token, deploys also create
   the DNS records for each domain.
-- **Volumes**: one persistent directory per app, with a fixed size limit,
-  and a file manager for what is in it.
+- **Volumes**: one persistent directory per app, with a fixed size limit
+  that you can raise while the app runs, and a file manager for what is in it.
+- **Old images** go by themselves after a deploy. The last 5 versions of each
+  app stay for a rollback; you can change that number.
 - **Databases**: a PostgreSQL server per app, reachable by that app only,
   with dumps.
 - **Backups** of the panel's database, master key, app database dumps and the
@@ -236,8 +238,8 @@ On the **Apps** page, fill in **New app**:
    to make one on GitHub, GitLab, Bitbucket and Forgejo.
 3. One or more domains, for example `app.example.com`.
 4. Optional: **Keep data in a volume**, with the path inside the container
-   (for example `/data`) and the size in MiB. The size cannot be changed
-   later from the panel.
+   (for example `/data`) and the size in MiB. You can make it larger
+   later, not smaller.
 
 Press **Create**, open the app, and press **Deploy**. The deploy creates the
 DNS records (with a Cloudflare token), pulls or builds the image, starts the
@@ -253,7 +255,8 @@ environment variables are hidden in the app's output, but secrets the app
 prints in another form are not.
 The **Settings** tab changes the source, port, limits and domains. New domains
 apply right away, the rest on the next deploy. **Roll back** in Deployments
-runs an earlier version again.
+runs an earlier version again. The **Storage** page lists all volumes and
+images, and deletes what you no longer need.
 When a deploy fails, see [docs/runbooks/git-builds.md](docs/runbooks/git-builds.md)
 for builds and [docs/runbooks/volumes.md](docs/runbooks/volumes.md) for
 volumes.
@@ -372,7 +375,7 @@ implemented yet.
 ## Documentation
 
 - [docs/runbooks/](docs/runbooks/README.md): install, monitoring and alerts,
-  Git builds, backups and restore, volumes, SSH, and the Caddy and port-scan
+  Git builds, backups and restore, volumes and images, SSH, and the Caddy and port-scan
   spikes. Each one says what has and has not been tested.
 - [docs/adr/](docs/adr/README.md): architecture decisions. Most are still
   `proposed`.

@@ -205,3 +205,17 @@ in chunks: a big-endian `u32` length of at most 64 KiB and that many bytes. A
 length of zero ends the data. A connection that ends anywhere else means
 that the data is not complete. The helper closes the connection after the
 second answer, and serves one transfer at a time.
+
+## Update: protocol v15 (disk space)
+
+An older peer gets `unsupported_version`. See ADR-0030 and ADR-0031 for the
+design.
+
+| Operation | Arguments | What the helper does |
+|---|---|---|
+| `volume.grow` | `app`, `kind`, `size_mib` | Takes the additional space, enlarges the image and has `keelhost-volumes.service` enlarge the mounted filesystem. Never makes one smaller. Answers `volume_ready` with the size. |
+| `volume.destroy` | `app`, `kind` | Refuses (`conflict`) while any container mounts the volume. Has it unmounted, then deletes the image and everything in it. Answers `volume_destroyed`. |
+| `docker.clean_images` | `keep` (up to 500 digests), `drop` (up to 50 pinned images), `dry_run` | Removes images that Keelhost built and `keep` does not hold, the pulled ones in `drop`, and those without a name. Never one that a container uses. Answers `images_cleaned` with how many went and what is left. |
+
+`volume.ensure` accepts a volume that is larger than asked for and answers
+with its real size.

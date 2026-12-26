@@ -64,8 +64,8 @@ Option 2, PostgreSQL 18 first. MariaDB can follow the same pattern.
   container, which holds nothing but that app's data and is confined alike.
 - A compromised panel can read every database through a dump. It holds the
   passwords already.
-- A full volume stops PostgreSQL until there is room. The size cannot change
-  yet, so choose it with room to grow.
+- A full volume stops PostgreSQL until there is room. The volume can be made
+  larger while the database runs (ADR-0030), but never smaller.
 - Making a dump needs free disk space for it; the helper stops before the
   server's reserve is touched.
 - Loading a dump is done by hand (see the databases runbook).

@@ -10,7 +10,7 @@ Operations and spikes:
 - [monitoring.md](monitoring.md): what the panel samples, alert rules, the alert webhook and the audit log.
 - [git-builds.md](git-builds.md): apps built from Git, build failures and build logs.
 - [backups.md](backups.md): off-site backups to S3/R2 and restoring on a new server.
-- [volumes.md](volumes.md): app volumes, their size limit, growing and removing them by hand.
+- [volumes.md](volumes.md): app volumes: their size limit, making them larger, deleting them; and old images.
 - [ssh.md](ssh.md): key-only SSH with `keel ssh`, the connection rate limit, and getting back in after a lockout.
 - [e2e-vultr.md](e2e-vultr.md): the manual real-server test on a throwaway Vultr VPS, what it costs and what it checks.
 
