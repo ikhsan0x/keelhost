@@ -17,15 +17,19 @@
 
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kh_core::backup::{BackupTarget, TargetFields};
+use kh_deploy::HelperError;
 use kh_deploy::backup::restic::{Restic, ResticConfig};
-use kh_deploy::backup::{BackupError, Backups, Repo, RepositoryState, restore};
+use kh_deploy::backup::{BackupError, Backups, BoxFuture, Repo, RepositoryState, restore};
+use kh_deploy::volumes::{Exported, ImportError, Imported, Piece, VolumeTransfer, Volumes};
+use kh_protocol::{AppName, LeftOut, VolumeInfo, VolumeKind};
 use kh_secrets::MasterKey;
 use kh_store::Store;
 use kh_store::backups::BackupTrigger;
+use tokio::sync::mpsc::{Receiver, Sender};
 use zeroize::Zeroizing;
 
 const PASSWORD: &str = "integration test repository password";
@@ -141,4 +145,126 @@ async fn backup_then_restore_on_a_new_server() {
         Some("203.0.113.10")
     );
     assert!(restored.setting("backup.target").unwrap().is_some());
+}
+
+/// Two volumes without a helper: `blog` holds 5 MB, `half` breaks off.
+struct TwoVolumes {
+    blog: Vec<u8>,
+    back: Mutex<Vec<u8>>,
+}
+
+fn app(name: &str) -> AppName {
+    AppName::parse(name).unwrap()
+}
+
+impl VolumeTransfer for TwoVolumes {
+    fn volumes(&self) -> BoxFuture<'_, Result<Volumes, HelperError>> {
+        let list = ["blog", "half"]
+            .map(|name| VolumeInfo {
+                app: app(name),
+                kind: VolumeKind::App,
+                mounted: true,
+                size_bytes: 64 << 20,
+                used_bytes: Some(5 << 20),
+                avail_bytes: None,
+            })
+            .to_vec();
+        Box::pin(async move {
+            Ok(Volumes {
+                list,
+                truncated: false,
+            })
+        })
+    }
+
+    fn export<'a>(
+        &'a self,
+        app: &'a AppName,
+        out: Sender<Piece>,
+    ) -> BoxFuture<'a, Result<Exported, HelperError>> {
+        Box::pin(async move {
+            for piece in self.blog.chunks(64 << 10) {
+                out.send(Piece::Data(piece.to_vec())).await.unwrap();
+            }
+            if app.as_str() == "half" {
+                return Err(HelperError::Unavailable("the helper is gone".into()));
+            }
+            out.send(Piece::End).await.unwrap();
+            Ok(Exported {
+                files: 1,
+                bytes: self.blog.len() as u64,
+                consistent: true,
+                left_out: LeftOut::default(),
+            })
+        })
+    }
+
+    fn import<'a>(
+        &'a self,
+        _: &'a AppName,
+        _: bool,
+        mut input: Receiver<Piece>,
+    ) -> BoxFuture<'a, Result<Imported, ImportError>> {
+        Box::pin(async move {
+            let mut back = Vec::new();
+            while let Some(Piece::Data(data)) = input.recv().await {
+                back.extend(data);
+            }
+            let bytes = back.len() as u64;
+            *self.back.lock().unwrap() = back;
+            Ok(Imported { files: 1, bytes })
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs restic and an S3 server; see the module docs"]
+async fn volumes_go_to_the_bucket_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("state.db")).unwrap());
+    let backups = Backups::new(
+        store.clone(),
+        Arc::new(MasterKey::generate().unwrap()),
+        Arc::new(restic(dir.path().join("restic-cache"))),
+        dir.path().join("backup-staging"),
+        Arc::new(kh_store::now),
+    );
+    let prefix = format!("it-volumes-{}", std::process::id());
+    let secret = env("KH_TEST_S3_SECRET", "testing");
+    backups
+        .configure(target(&prefix), &secret, PASSWORD)
+        .await
+        .unwrap();
+    // Not a repeating pattern, so that restic cannot store it once.
+    let blog: Vec<u8> = (0..5_u32 << 18)
+        .flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes())
+        .collect();
+    let volumes = Arc::new(TwoVolumes {
+        blog: blog.clone(),
+        back: Mutex::default(),
+    });
+    backups.include_volumes(volumes.clone());
+
+    // The one that broke off must not leave a snapshot, and must not cost
+    // the other one or the panel's own.
+    for _ in 0..2 {
+        backups.run_now(BackupTrigger::Manual).await.unwrap();
+        let run = store.last_backup_run().unwrap().unwrap();
+        assert_eq!(run.state, "succeeded", "{:?}", run.error);
+    }
+    // Retention counted them apart. How many of one day stay depends on
+    // restic's version.
+    assert!(!backups.snapshots().await.unwrap().is_empty());
+    let saved = backups.volume_snapshots().await.unwrap();
+    assert!(!saved.is_empty());
+    assert!(saved.iter().all(|s| s.volume_app() == Some(app("blog"))));
+
+    let restore = backups.begin_restore().unwrap();
+    restore.check(&app("blog"), &saved[0].id).await.unwrap();
+    assert!(restore.check(&app("half"), &saved[0].id).await.is_err());
+    restore
+        .run(&app("blog"), &saved[0].id, false)
+        .await
+        .unwrap();
+    assert!(*volumes.back.lock().unwrap() == blog, "the bytes differ");
 }
