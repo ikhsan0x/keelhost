@@ -10,8 +10,11 @@
 //! separate unit mounts (protocol v5, ADR-0012), and stopping, starting and
 //! reading the logs of an app container (protocol v6, ADR-0016), and
 //! the files inside an app's volume (protocol v7, ADR-0017), and one-shot
-//! task containers for schedules (protocol v8, ADR-0018).
+//! task containers for schedules (protocol v8, ADR-0018), and databases
+//! (protocol v9, ADR-0019), and whole volumes for backups (protocol v10,
+//! ADR-0020).
 
+pub mod archive;
 pub mod caddy;
 pub mod config;
 pub mod container;
@@ -24,8 +27,11 @@ pub mod http1;
 pub mod invariants;
 pub mod lifecycle;
 pub mod logs;
+pub mod pause;
 pub mod peer;
+pub mod restore;
 pub mod server;
+pub mod tar;
 pub mod task;
 pub mod volume;
 

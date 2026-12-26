@@ -7,6 +7,7 @@
 //! mount. The last name is then used relative to its open parent, with
 //! calls that never follow a symlink.
 
+use std::ffi::CStr;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::os::fd::{AsFd, OwnedFd};
@@ -91,14 +92,14 @@ impl From<std::io::Error> for FileError {
 
 type Outcome<T> = Result<T, FileError>;
 
-fn confined() -> ResolveFlags {
+pub(crate) fn confined() -> ResolveFlags {
     ResolveFlags::BENEATH
         | ResolveFlags::NO_SYMLINKS
         | ResolveFlags::NO_MAGICLINKS
         | ResolveFlags::NO_XDEV
 }
 
-fn open_dir(base: impl AsFd, path: &str) -> Outcome<OwnedFd> {
+pub(crate) fn open_dir(base: impl AsFd, path: &str) -> Outcome<OwnedFd> {
     let path = if path.is_empty() { "." } else { path };
     Ok(rustix::fs::openat2(
         base,
@@ -184,6 +185,11 @@ impl VolumeFiles {
             ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
         )?;
         Ok(Self { root })
+    }
+
+    /// The volume's `data/` directory.
+    pub fn root(&self) -> &OwnedFd {
+        &self.root
     }
 
     /// Opens the directory that holds `path` and returns it with the name.
@@ -369,7 +375,11 @@ impl VolumeFiles {
         }
         if recursive {
             let until = Instant::now() + REMOVE_BUDGET;
-            empty_dir(&open_dir(&dir, name)?, MAX_REMOVE_DEPTH, until)?;
+            let mut deeper = |_: &OwnedFd, _: &CStr| {
+                refused("the directory is nested too deeply; remove inner ones first")
+            };
+            let dir = open_dir(&dir, name)?;
+            empty_dir(&dir, MAX_REMOVE_DEPTH, until, &mut deeper)?;
         }
         Ok(rustix::fs::unlinkat(&dir, name, AtFlags::REMOVEDIR)?)
     }
@@ -390,15 +400,44 @@ fn check_target(dir: impl AsFd, name: &str, write: &WriteMode) -> Outcome<Option
     }
 }
 
+/// Removes everything in an open directory, however long it takes and
+/// however deep it is nested. For a directory no container uses.
+pub(crate) fn clear_dir(dir: &OwnedFd) -> Result<(), FileError> {
+    let mut moved = 0u64;
+    // What is nested too deeply is moved up to `dir`, where `empty_dir`
+    // looks again before it is done.
+    let mut deeper = |parent: &OwnedFd, name: &CStr| loop {
+        moved += 1;
+        let up = format!(".keelhost-deep-{moved}");
+        match rustix::fs::renameat_with(parent, name, dir, &up, RenameFlags::NOREPLACE) {
+            Err(Errno::EXIST) => {}
+            other => return Ok(other?),
+        }
+    };
+    let far = Instant::now() + Duration::from_secs(24 * 3600);
+    empty_dir(dir, MAX_REMOVE_DEPTH, far, &mut deeper)
+}
+
+fn is_dot(name: &CStr) -> bool {
+    matches!(name.to_bytes(), b"." | b"..")
+}
+
 /// Removes everything in an open directory, never leaving it: each
 /// subdirectory is opened relative to its parent without following links.
-fn empty_dir(dir: &OwnedFd, depth: usize, until: Instant) -> Outcome<()> {
+/// `deeper` gets a subdirectory that is nested too deeply, and must get rid
+/// of it or fail.
+fn empty_dir(
+    dir: &OwnedFd,
+    depth: usize,
+    until: Instant,
+    deeper: &mut dyn FnMut(&OwnedFd, &CStr) -> Outcome<()>,
+) -> Outcome<()> {
     loop {
         let mut batch = Vec::with_capacity(REMOVE_BATCH);
         for entry in Dir::read_from(dir)? {
             let entry = entry?;
             let name = entry.file_name();
-            if name.to_bytes() != b"." && name.to_bytes() != b".." {
+            if !is_dot(name) {
                 batch.push(name.to_owned());
             }
             if batch.len() == REMOVE_BATCH {
@@ -418,7 +457,8 @@ fn empty_dir(dir: &OwnedFd, depth: usize, until: Instant) -> Outcome<()> {
                 Err(e) => return Err(e.into()),
             }
             if depth == 0 {
-                return refused("the directory is nested too deeply; remove inner ones first");
+                deeper(dir, &name)?;
+                continue;
             }
             let sub = rustix::fs::openat2(
                 dir,
@@ -427,7 +467,7 @@ fn empty_dir(dir: &OwnedFd, depth: usize, until: Instant) -> Outcome<()> {
                 Mode::empty(),
                 confined(),
             )?;
-            empty_dir(&sub, depth - 1, until)?;
+            empty_dir(&sub, depth - 1, until, deeper)?;
             match rustix::fs::unlinkat(dir, &name, AtFlags::REMOVEDIR) {
                 Ok(()) | Err(Errno::NOENT) => {}
                 Err(e) => return Err(e.into()),

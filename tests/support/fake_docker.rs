@@ -4,7 +4,7 @@
 //! helper's read-back verification sees what it asked for, unless a test
 //! sets `tamper` to simulate a daemon that ignored part of the request.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -51,6 +51,12 @@ pub struct DockerState {
     /// What an exec writes to standard output, and its exit code. The
     /// stream breaks off in the middle if the code is `None`.
     pub exec: (Vec<u8>, Option<i64>),
+    /// Containers that are paused. They still count as running.
+    pub paused: BTreeSet<String>,
+    /// The daemon refuses to pause this container.
+    pub pause_fails: Option<String>,
+    /// How many times it fails to resume a container before it works.
+    pub unpause_fails: u32,
     /// How long a build takes.
     pub build_delay: Option<std::time::Duration>,
 }
@@ -193,7 +199,11 @@ impl FakeDocker {
                         json!({
                             "Names": [format!("/{name}")],
                             "Labels": create["Labels"].clone(),
-                            "State": if *running { "running" } else { "created" },
+                            "State": match running {
+                                true if st.paused.contains(name) => "paused",
+                                true => "running",
+                                false => "created",
+                            },
                         })
                     })
                     .collect();
@@ -210,12 +220,16 @@ impl FakeDocker {
                 let task_exit = st.task_exit;
                 let health = st.health;
                 let exited = st.exited.get(name).copied();
+                let paused = st.paused.contains(name);
+                if m == "POST" && matches!(action, "pause" | "unpause") {
+                    return pause(&mut st, name, action == "pause");
+                }
                 let log = st.logs.get(name).cloned().unwrap_or_default();
                 let Some(entry) = st.containers.get_mut(name) else {
                     return (404, msg("No such container"));
                 };
                 match (m, action) {
-                    ("GET", "json") => (200, inspect(entry, tamper, exited, health)),
+                    ("GET", "json") => (200, inspect(entry, tamper, exited, health, paused)),
                     ("POST", "exec") => (201, json!({"Id": FAKE_EXEC_ID}).to_string()),
                     ("GET", "stats") => (200, fake_stats(&entry.0).to_string()),
                     ("GET", "logs") => {
@@ -312,6 +326,7 @@ fn inspect(
     tamper: Option<(String, Value)>,
     exited: Option<i32>,
     health: Option<&str>,
+    paused: bool,
 ) -> String {
     let (create, running) = entry;
     let mut host_config = create["HostConfig"].clone();
@@ -328,7 +343,9 @@ fn inspect(
         "Config": { "Labels": create["Labels"].clone(), "Image": create["Image"].clone(), "Env": create["Env"].clone() },
         "HostConfig": host_config,
         "State": {
+            "Paused": paused,
             "Status": match (running, exited) {
+                (true, _) if paused => "paused",
                 (true, _) => "running",
                 (false, Some(_)) => "exited",
                 (false, None) => "created",
@@ -341,6 +358,31 @@ fn inspect(
         "RestartCount": 0
     })
     .to_string()
+}
+
+fn pause(st: &mut DockerState, name: &str, on: bool) -> (u16, String) {
+    match st.containers.get(name) {
+        None => return (404, msg("No such container")),
+        Some((_, false)) => return (409, msg("Container is not running")),
+        Some(_) => {}
+    }
+    if on && st.pause_fails.as_deref() == Some(name) {
+        return (500, msg("cannot pause"));
+    }
+    if !on && st.unpause_fails > 0 {
+        st.unpause_fails -= 1;
+        return (500, msg("cannot resume"));
+    }
+    let changed = if on {
+        st.paused.insert(name.to_owned())
+    } else {
+        st.paused.remove(name)
+    };
+    if changed {
+        (204, String::new())
+    } else {
+        (409, msg("Container is already in that state"))
+    }
 }
 
 /// Stats derived from the create body, so tests can predict them.

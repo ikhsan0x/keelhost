@@ -138,5 +138,6 @@ fn main() -> anyhow::Result<()> {
         server.config().allowed_uids
     );
     server.sweep_tasks();
+    server.resume_paused();
     server.serve(&listener).context("accept loop failed")
 }
