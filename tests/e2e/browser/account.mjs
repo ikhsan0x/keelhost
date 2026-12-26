@@ -210,8 +210,9 @@ await step('make an API token and use it in a script', async () => {
 });
 
 await step('an AI app proposes a plan, and the owner dismisses it', async () => {
-	const app = { slug: 'blog', source: { kind: 'oci_image', image: 'ghcr.io/acme/blog:1' }, internal_port: 8080 };
-	const made = await page.request.post('/api/apps', { headers: { Origin: PANEL_URL }, data: { ...app, domains: [] } });
+	const source = { kind: 'oci_image', image: 'ghcr.io/acme/blog:1' };
+	const app = { slug: 'blog', source, internal_port: 8080, domains: ['blog.example.com'] };
+	const made = await page.request.post('/api/apps', { headers: { Origin: PANEL_URL }, data: app });
 	assert.equal(made.status(), 201, await made.text());
 
 	const env = { ...process.env, KEELHOST_MCP_TOKEN_FILE: join(dirname(STATE_DB), 'mcp', 'token') };
