@@ -27,6 +27,8 @@ mod account;
 mod backup_volumes;
 #[path = "api/databases.rs"]
 mod databases;
+#[path = "api/disk.rs"]
+mod disk;
 #[path = "api/files.rs"]
 mod files;
 #[path = "api/git_access.rs"]
@@ -123,6 +125,7 @@ impl Harness {
             config,
         );
         state = state.with_logs(Arc::new(LogHelper));
+        state = state.with_images(Arc::new(disk::FixedImages));
         state = state.with_tasks(schedules::tasks(&store, &key, &clock));
         state = state.with_repos(Arc::new(git_access::FakeHost::default()));
         let volume = files::FakeVolume::new();
@@ -628,6 +631,12 @@ async fn openapi_lists_every_route() {
         "/api/apps/{slug}/schedules/{id}/runs",
         "/api/apps/{slug}/schedules/{id}/runs/{run}",
         "/api/volumes",
+        "/api/volumes/{app}/{of}",
+        "/api/apps/{slug}/volume/grow",
+        "/api/apps/{slug}/database/grow",
+        "/api/images",
+        "/api/images/settings",
+        "/api/images/clean",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }
