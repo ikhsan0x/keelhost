@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 
 use crate::databases::{DatabaseView, database_view};
 use crate::error::ErrorBody;
+use crate::git_access::{GitAccessBody, GitAccessView, git_access_view, save_token, try_token};
 use crate::jobs::{JobView, enqueue};
 use crate::schedules::{AutoDeployView, auto_deploy_view};
 use crate::session::Authed;
@@ -110,7 +111,7 @@ pub(crate) struct VolumeView {
 pub(crate) enum SourceBody {
     /// A pre-built image, e.g. `ghcr.io/acme/web:1.4` or pinned by `@sha256:...`.
     OciImage { image: String },
-    /// A public Git repository (https) built from its Dockerfile.
+    /// A Git repository (https) built from its Dockerfile.
     GitDockerfile {
         url: String,
         branch: String,
@@ -118,7 +119,7 @@ pub(crate) enum SourceBody {
         #[serde(default = "default_dockerfile")]
         dockerfile: String,
     },
-    /// A public Git repository whose files are served as a static site.
+    /// A Git repository whose files are served as a static site.
     StaticSite { url: String, branch: String },
 }
 
@@ -209,6 +210,9 @@ pub(crate) struct CreateApp {
     pub(crate) limits: Option<Limits>,
     #[serde(default)]
     pub(crate) volume: Option<VolumeBody>,
+    /// For a private repository. Needs a recent second factor.
+    #[serde(default)]
+    pub(crate) git_access: Option<GitAccessBody>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -267,6 +271,8 @@ pub(crate) struct AppDetail {
     pub(crate) deployments: Vec<DeploymentView>,
     /// Names only; values are write-only.
     pub(crate) env: Vec<String>,
+    /// The saved access token for the app's repository, if there is one.
+    pub(crate) git_access: Option<GitAccessView>,
     /// The app's PostgreSQL database, if it has one.
     pub(crate) database: Option<DatabaseView>,
     /// Recent jobs for this app, newest first.
@@ -384,13 +390,21 @@ pub(crate) async fn list_apps(
 }
 
 #[utoipa::path(post, path = "/api/apps", tag = "apps", request_body = CreateApp,
-    responses((status = 201, body = AppView), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)))]
+    responses((status = 201, body = AppView), (status = 400, body = ErrorBody),
+        (status = 403, body = ErrorBody, description = "Step-up required for a private repository"),
+        (status = 409, body = ErrorBody),
+        (status = 502, body = ErrorBody, description = "The Git host did not answer")))]
 pub(crate) async fn create_app(
     State(state): State<AppState>,
     auth: Authed,
     Json(req): Json<CreateApp>,
 ) -> ApiResult<(StatusCode, Json<AppView>)> {
-    auth.require(RiskLevel::Low, state.now())?;
+    // Storing a secret asks for the same as an environment variable does.
+    let risk = match &req.git_access {
+        Some(_) => RiskLevel::Medium,
+        None => RiskLevel::Low,
+    };
+    auth.require(risk, state.now())?;
     let s = slug(&req.slug)?;
     kh_deploy::app_name(&s).map_err(|e| ApiError::bad(e.to_string()))?;
     let described = req.source.describe();
@@ -402,6 +416,10 @@ pub(crate) async fn create_app(
     if let Some(v) = &volume {
         check_leftover(&state, s.as_str(), v)?;
     }
+    let token = match &req.git_access {
+        Some(body) => Some(try_token(&state, &source, body).await?),
+        None => None,
+    };
     let source_json =
         serde_json::to_string(&source).map_err(|e| ApiError::Internal(e.to_string()))?;
     let new = NewApp {
@@ -414,6 +432,9 @@ pub(crate) async fn create_app(
     };
     state.store.create_app(&new, state.now())?;
     state.audit(&auth.username, "app.create", s.as_str(), &described)?;
+    if let Some((url, access)) = &token {
+        save_token(&state, &auth, s.as_str(), url, access)?;
+    }
     let row = state.store.app(s.as_str())?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(view(&state, row)?)))
 }
@@ -447,10 +468,15 @@ pub(crate) async fn get_app(
         .map(JobView::from)
         .collect();
     let database = database_view(&state, &slug)?;
+    let git_access = match serde_json::from_str(&row.source_json) {
+        Ok(source) => git_access_view(&state, &slug, &source)?,
+        Err(_) => None,
+    };
     Ok(Json(AppDetail {
         app: view(&state, row)?,
         deployments,
         env,
+        git_access,
         database,
         jobs,
     }))

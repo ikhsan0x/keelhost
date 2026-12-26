@@ -5,17 +5,24 @@ use std::sync::Mutex;
 use kh_store::apps::{AppLimits, NewApp};
 
 use super::*;
-use crate::source::{FetchError, FetchRequest, Fetched};
+use crate::source::{FetchError, FetchRequest, Fetched, RepoAccess};
 
-/// Answers with the commit it holds, or fails without one.
-struct Branch(Mutex<Option<&'static str>>);
+/// Answers with the commit it holds, or fails without one, and counts the
+/// questions that came with a token.
+struct Branch(Mutex<Option<&'static str>>, Mutex<usize>);
 
 impl Fetcher for Arc<Branch> {
     async fn fetch(&self, _: FetchRequest) -> Result<Fetched, FetchError> {
         unreachable!("only the deploy itself clones")
     }
 
-    async fn latest_commit(&self, url: &GitUrl, branch: &str) -> Result<String, FetchError> {
+    async fn latest_commit(
+        &self,
+        url: &GitUrl,
+        branch: &str,
+        access: Option<&RepoAccess>,
+    ) -> Result<String, FetchError> {
+        *self.1.lock().unwrap() += usize::from(access.is_some());
         assert_eq!(
             (url.as_str(), branch),
             ("https://git.example.com/blog", "main")
@@ -48,9 +55,10 @@ fn setup(source_json: &str) -> Setup {
     };
     store.create_app(&app, 1).unwrap();
     store.set_auto_deploy("blog", true).unwrap();
-    let branch = Arc::new(Branch(Mutex::new(Some("aaa"))));
+    let branch = Arc::new(Branch(Mutex::new(Some("aaa")), Mutex::new(0)));
     let auto = AutoDeploy {
         store: store.clone(),
+        key: Arc::new(MasterKey::generate().unwrap()),
         fetcher: branch.clone(),
         jobs: Arc::new(Notify::new()),
         clock: Arc::new(|| 100),
@@ -142,4 +150,27 @@ async fn a_failed_look_is_reported_and_tried_again() {
     *s.branch.0.lock().unwrap() = Some("aaa");
     assert_eq!(s.check().await, Checked::Queued);
     assert_eq!(s.store.auto_deploy("blog").unwrap().error, None);
+}
+
+#[tokio::test]
+async fn a_private_repository_is_asked_with_its_token() {
+    let s = setup(GIT);
+    let (url, _) = git_source(GIT).unwrap();
+    let token = RepoAccess::parse(&url, None, "a-good-token").unwrap();
+    access::save(&s.store, &s.auto.key, "blog", &url, &token, 1).unwrap();
+    assert_eq!(s.check().await, Checked::Queued);
+    assert_eq!(*s.branch.1.lock().unwrap(), 1);
+    s.work("aaa", true);
+
+    // A token this server's key cannot open is trouble the owner sees, and
+    // the host is not asked without it.
+    s.store
+        .put_secret("git:blog", "git.example.com:443", &[1; 80], 2)
+        .unwrap();
+    assert_eq!(s.check().await, Checked::Failed);
+    let error = s.store.auto_deploy("blog").unwrap().error.unwrap();
+    assert!(
+        error.contains("access token could not be opened"),
+        "{error}"
+    );
 }

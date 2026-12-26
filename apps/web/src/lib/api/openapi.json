@@ -127,7 +127,27 @@
               }
             }
           },
+          "403": {
+            "description": "Step-up required for a private repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The Git host did not answer",
             "content": {
               "application/json": {
                 "schema": {
@@ -1597,6 +1617,129 @@
             }
           },
           "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{slug}/git-access": {
+      "put": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "put_git_access",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitAccessBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The host accepted the token; stored encrypted"
+          },
+          "400": {
+            "description": "The host refused the token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app does not come from Git, or its source changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The Git host did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "apps"
+        ],
+        "operationId": "delete_git_access",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such app, or no token saved",
             "content": {
               "application/json": {
                 "schema": {
@@ -3517,6 +3660,17 @@
                 },
                 "description": "Names only; values are write-only."
               },
+              "git_access": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/GitAccessView",
+                    "description": "The saved access token for the app's repository, if there is one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "jobs": {
                 "type": "array",
                 "items": {
@@ -3904,6 +4058,17 @@
               "type": "string"
             }
           },
+          "git_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitAccessBody",
+                "description": "For a private repository. Needs a recent second factor."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "internal_port": {
             "type": [
               "integer",
@@ -4215,6 +4380,43 @@
             "format": "int32",
             "description": "`offset` of the next page, if there is one.",
             "minimum": 0
+          }
+        }
+      },
+      "GitAccessBody": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "An access token that may read the repository. It is tried before it\nis saved, and never returned."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for hosts that check it, such as GitLab with a deploy token."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitAccessView": {
+        "type": "object",
+        "required": [
+          "host",
+          "saved_at"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The only host the token is sent to."
+          },
+          "saved_at": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -4862,7 +5064,7 @@
           },
           {
             "type": "object",
-            "description": "A public Git repository (https) built from its Dockerfile.",
+            "description": "A Git repository (https) built from its Dockerfile.",
             "required": [
               "url",
               "branch",
@@ -4889,7 +5091,7 @@
           },
           {
             "type": "object",
-            "description": "A public Git repository whose files are served as a static site.",
+            "description": "A Git repository whose files are served as a static site.",
             "required": [
               "url",
               "branch",

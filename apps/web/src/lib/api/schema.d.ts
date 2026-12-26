@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/git-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_git_access"];
+        post?: never;
+        delete: operations["delete_git_access"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{slug}/logs": {
         parameters: {
             query?: never;
@@ -865,6 +881,7 @@ export interface components {
             deployments: components["schemas"]["DeploymentView"][];
             /** @description Names only; values are write-only. */
             env: string[];
+            git_access?: components["schemas"]["GitAccessView"] | null;
             /** @description Recent jobs for this app, newest first. */
             jobs: components["schemas"]["JobView"][];
         };
@@ -974,6 +991,7 @@ export interface components {
         };
         CreateApp: {
             domains: string[];
+            git_access?: components["schemas"]["GitAccessBody"] | null;
             /**
              * Format: int32
              * @description Port the app listens on inside its container. Static sites always
@@ -1091,6 +1109,21 @@ export interface components {
              * @description `offset` of the next page, if there is one.
              */
             next?: number | null;
+        };
+        GitAccessBody: {
+            /**
+             * @description An access token that may read the repository. It is tried before it
+             *     is saved, and never returned.
+             */
+            token: string;
+            /** @description Only for hosts that check it, such as GitLab with a deploy token. */
+            username?: string | null;
+        };
+        GitAccessView: {
+            /** @description The only host the token is sent to. */
+            host: string;
+            /** Format: int64 */
+            saved_at: number;
         };
         Health: {
             status: string;
@@ -1572,7 +1605,25 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Step-up required for a private repository */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The Git host did not answer */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2707,6 +2758,113 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_git_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitAccessBody"];
+            };
+        };
+        responses: {
+            /** @description The host accepted the token; stored encrypted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The host refused the token */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app does not come from Git, or its source changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The Git host did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_git_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such app, or no token saved */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
