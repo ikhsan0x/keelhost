@@ -58,9 +58,37 @@ function finish(keep: boolean): Handler {
 	};
 }
 
+function guard(): Response {
+	const f = state.firewall;
+	f.sshBlocked = f.sshBlocked.filter((b) => b.until > now());
+	return ok({
+		enabled: f.sshGuard,
+		watching: f.sshGuard,
+		blocked: f.sshBlocked.map((b) => ({ address: b.address, seconds_left: b.until - now() })),
+		total: f.sshBlocked.length
+	} satisfies Schemas['SshGuardView']);
+}
+
+function putGuard({ body }: Context): Response {
+	state.firewall.sshGuard = (body as Schemas['SshGuardChange']).enabled;
+	if (!state.firewall.sshGuard) state.firewall.sshBlocked = [];
+	record('firewall.ssh_guard', 'host');
+	return guard();
+}
+
+function unblock({ body }: Context): Response {
+	const { address } = body as Schemas['SshUnblock'];
+	state.firewall.sshBlocked = state.firewall.sshBlocked.filter((b) => b.address !== address);
+	record('firewall.ssh_unblock', 'host');
+	return guard();
+}
+
 export const firewallRoutes: Record<string, Handler> = {
 	'GET /api/firewall': view,
 	'PUT /api/firewall': stepUp(put),
 	'POST /api/firewall/confirm': finish(true),
-	'POST /api/firewall/revert': finish(false)
+	'POST /api/firewall/revert': finish(false),
+	'GET /api/firewall/ssh': guard,
+	'PUT /api/firewall/ssh': stepUp(putGuard),
+	'POST /api/firewall/ssh/unblock': stepUp(unblock)
 };
