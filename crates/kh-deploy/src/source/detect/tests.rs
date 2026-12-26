@@ -56,8 +56,11 @@ fn plain_pages_are_served() {
 
 #[test]
 fn what_cannot_be_built_is_explained() {
-    let e = look(&[("go.mod", "module x")], &BuildHints::default()).unwrap_err();
-    assert!(e.contains("Go project") && e.contains("Dockerfile"), "{e}");
+    let e = look(&[("Gemfile", "")], &BuildHints::default()).unwrap_err();
+    assert!(
+        e.contains("Ruby project") && e.contains("Dockerfile"),
+        "{e}"
+    );
     let files = [
         ("README.md", ""),
         ("server/package.json", EXPRESS),

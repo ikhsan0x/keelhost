@@ -124,7 +124,7 @@ pub(crate) enum SourceBody {
     /// A Git repository whose files are served as a static site.
     StaticSite { url: String, branch: String },
     /// A Git repository that Keelhost builds by what it holds: with its
-    /// Dockerfile, or as an app for Node or Bun, or as a site.
+    /// Dockerfile, or as an app for Node, Bun, Python or Go, or as a site.
     GitAuto {
         url: String,
         branch: String,
