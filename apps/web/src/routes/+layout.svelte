@@ -9,6 +9,7 @@
 	import Database from '@lucide/svelte/icons/database';
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Menu from '@lucide/svelte/icons/menu';
 	import Server from '@lucide/svelte/icons/server';
@@ -30,6 +31,7 @@
 		{ route: '/volumes', label: 'Volumes', icon: HardDrive },
 		{ route: '/jobs', label: 'Jobs', icon: ListChecks },
 		{ route: '/alerts', label: 'Alerts', icon: Bell },
+		{ route: '/assistant', label: 'Assistant', icon: Sparkles },
 		{ route: '/audit', label: 'Audit log', icon: History },
 		{ route: '/backups', label: 'Backups', icon: Database, group: 'System' },
 		{ route: '/settings', label: 'Settings', icon: Settings }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Provider from '#lib/components/assistant/Provider.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { api, message, session, type Schemas } from '#lib/panel.svelte.ts';
@@ -159,6 +160,7 @@
 			</button>
 		</form>
 	</section>
+	<Provider />
 	{#if session.me}
 		<section class="card">
 			<h2>Account</h2>

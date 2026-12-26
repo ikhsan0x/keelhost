@@ -2,6 +2,7 @@
 // (ADR-0014). `bun run check:demo` fails if an API path has no handler here.
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { appRoutes } from '#lib/demo/apps.ts';
+import { assistantRoutes } from '#lib/demo/assistant.ts';
 import { databaseRoutes } from '#lib/demo/databases.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
 import { scheduleRoutes } from '#lib/demo/schedules.ts';
@@ -106,6 +107,7 @@ export const routes: Record<string, Handler> = {
 	'GET /api/audit/verify': () => ok({ intact: true } satisfies Schemas['AuditVerification']),
 
 	...appRoutes,
+	...assistantRoutes,
 	...databaseRoutes,
 	...fileRoutes,
 	...scheduleRoutes,
