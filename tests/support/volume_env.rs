@@ -42,6 +42,7 @@ impl VolumeEnv {
             v.mountinfo = root.join("mountinfo");
             v.sys_block = root.join("block");
             v.used_bytes = |_| Ok(1);
+            v.transfer_wait = Duration::from_secs(10);
             adjust(&mut v);
             c.volumes = Some(v);
             paths = Some((dir, root));

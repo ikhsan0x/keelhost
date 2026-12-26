@@ -382,7 +382,7 @@ fn a_restore_needs_a_stopped_app() {
 
 #[test]
 fn nothing_uses_a_volume_while_it_is_replaced() {
-    let v = VolumeEnv::start();
+    let v = VolumeEnv::start_with(|c| c.transfer_wait = Duration::ZERO);
     let data = v.mounted("blog", 1);
     v.mounted("shop", 2);
     std::fs::write(data.join("f"), "old").unwrap();
@@ -459,9 +459,26 @@ fn an_archive_that_is_not_complete_changes_nothing() {
     s.write_all(&len.to_be_bytes()).unwrap();
     answer(&mut s).unwrap_err();
 
+    // Nothing at all: not even then are the old files deleted first.
+    let nothing = import_all(&v.h, "blog", true, &[]);
+    assert_eq!(nothing.unwrap_err().0, ErrorCode::Conflict);
+
     assert_eq!(text(data.join("f")), "old");
     assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1);
     assert_eq!(above(&data), ["data"]);
+}
+
+#[test]
+fn a_transfer_waits_for_the_end_of_the_one_before() {
+    let v = VolumeEnv::start();
+    let data = v.mounted("blog", 1);
+    std::fs::write(data.join("big"), vec![1u8; 4 << 20]).unwrap();
+    // The panel went away in the middle, and comes back at once.
+    for _ in 0..20 {
+        drop(begin(&v.h, export("blog")).unwrap());
+        drop(begin(&v.h, import("blog", false)).unwrap());
+    }
+    assert_eq!(export_all(&v.h, "blog").files, 1);
 }
 
 #[test]

@@ -14,6 +14,7 @@ use rustix::io::Errno;
 
 use crate::archive::{self, IdBase, UnpackError, Unpacked};
 use crate::files::{FileError, clear_dir, open_dir};
+use crate::tar::{BLOCK, TarError};
 
 const STAGE: &str = ".restore";
 const DATA: &str = "data";
@@ -62,9 +63,15 @@ pub fn replace(
     mount: &OwnedFd,
     ids: IdBase,
     delete_first: bool,
-    input: impl Read,
+    mut input: impl Read,
 ) -> Result<Unpacked, RestoreError> {
     clean(mount)?;
+    // The old files go only when something is really coming.
+    let mut first = [0u8; BLOCK];
+    if let Err(e) = input.read_exact(&mut first) {
+        return Err(RestoreError::Unpack(TarError::Read(e).into()));
+    }
+    let input = first.as_slice().chain(input);
     if delete_first {
         clear_dir(&open_dir(mount, DATA)?)?;
     }

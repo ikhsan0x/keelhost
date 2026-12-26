@@ -108,7 +108,7 @@ impl HelperClient {
     ) -> Result<Imported, HelperError> {
         // A backup that cannot be read must not cost the old files.
         let mut next = input.recv().await;
-        if next.is_none() {
+        if !matches!(next, Some(Piece::Data(_))) {
             return Err(HelperError::Interrupted);
         }
         let request = self.request(Operation::VolumeImport(ImportVolume {

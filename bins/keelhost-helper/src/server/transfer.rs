@@ -129,16 +129,7 @@ impl Server {
     }
 
     fn run_transfer(&self, req: &Request, stream: &mut UnixStream) -> Result<OkDetail, OpError> {
-        let _one = match self.transfers.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Err((
-                    ErrorCode::Conflict,
-                    "another volume is being backed up or restored".into(),
-                ));
-            }
-        };
+        let _one = self.one_at_a_time()?;
         stream
             .set_read_timeout(Some(STALL_LIMIT))
             .and_then(|()| stream.set_write_timeout(Some(STALL_LIMIT)))
@@ -147,6 +138,25 @@ impl Server {
             Operation::VolumeExport(args) => self.export(req.id, args, stream),
             Operation::VolumeImport(args) => self.import(req.id, args, stream),
             _ => Err((ErrorCode::Internal, "not a transfer".into())),
+        }
+    }
+
+    fn one_at_a_time(&self) -> Result<MutexGuard<'_, ()>, OpError> {
+        let give_up = Instant::now() + self.volumes()?.config().transfer_wait;
+        loop {
+            match self.transfers.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+                Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err((
+                        ErrorCode::Conflict,
+                        "another volume is being backed up or restored".into(),
+                    ));
+                }
+            }
         }
     }
 

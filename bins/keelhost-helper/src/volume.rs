@@ -98,6 +98,9 @@ pub struct VolumeConfig {
     /// paused, for at most this long (see `server::transfer`).
     pub pause_max_bytes: u64,
     pub pause_limit: Duration,
+    /// How long a backup or restore of a volume waits for the one before
+    /// it, which may still be cleaning up after it broke off.
+    pub transfer_wait: Duration,
     /// Tells how many bytes a mounted volume uses (tests replace it: their
     /// volumes are plain directories).
     pub used_bytes: fn(&OwnedFd) -> std::io::Result<u64>,
@@ -122,6 +125,7 @@ impl VolumeConfig {
             sys_block: PathBuf::from("/sys/block"),
             pause_max_bytes: 2 * 1024 * 1024 * 1024,
             pause_limit: Duration::from_secs(20),
+            transfer_wait: Duration::from_secs(5 * 60),
             used_bytes,
         }
     }

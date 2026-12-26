@@ -1071,11 +1071,15 @@ name = "keelhost-tests"
 version = "0.0.1"
 dependencies = [
  "keelhost-helper",
+ "kh-core",
  "kh-deploy",
  "kh-protocol",
+ "kh-secrets",
+ "kh-store",
  "rustix",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
