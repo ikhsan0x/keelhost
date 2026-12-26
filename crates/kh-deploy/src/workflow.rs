@@ -18,12 +18,14 @@ use kh_store::apps::{AppRow, Placement, state};
 use kh_store::jobs::JobRow;
 use kh_store::{Store, StoreError};
 
+use crate::backup::Backups;
 use crate::source::access::{self, AccessError};
 use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher, Packed};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames, template};
 
 mod database;
 mod lifecycle;
+mod restore;
 mod rollback;
 
 pub(crate) use rollback::recorded_image;
@@ -78,6 +80,8 @@ pub struct Deployer<H, D, P, F> {
     pub fetcher: F,
     pub config: DeployerConfig,
     pub clock: Clock,
+    /// Where a volume's files come back from.
+    pub backups: Option<Arc<Backups>>,
 }
 
 impl<H, D, P, F> std::fmt::Debug for Deployer<H, D, P, F> {
@@ -640,10 +644,30 @@ impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
             JobKind::RemoveDatabase { app } => self.remove_database(app).await,
             JobKind::ApplyCache { app } => self.apply_cache(app).await,
             JobKind::RemoveCache { app } => self.remove_cache(app).await,
+            JobKind::RestoreVolume {
+                app,
+                snapshot,
+                delete_first,
+                start_after,
+            } => {
+                let how = restore::How {
+                    delete_first: *delete_first,
+                    start_after: *start_after,
+                };
+                self.restore_volume(app, snapshot, how).await
+            }
             JobKind::Backup { .. } => Err(Failure::permanent(
                 "this job kind is not supported in this version",
             )),
         }
+    }
+
+    /// The files come from a bucket far away and can be many.
+    fn is_long(&self, job: &JobRow) -> bool {
+        matches!(
+            serde_json::from_str(&job.kind_json),
+            Ok(JobKind::RestoreVolume { .. })
+        )
     }
 }
 

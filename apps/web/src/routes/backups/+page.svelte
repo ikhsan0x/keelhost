@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Paged from '#lib/components/Paged.svelte';
+	import VolumeBackups from '#lib/components/VolumeBackups.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { api, message, when, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
@@ -58,11 +59,14 @@
 		wasRunning = running;
 	});
 	const running = $derived(overview?.running ?? false);
+	const occupied = $derived(running || (overview?.restoring ?? false));
 	$effect(() => {
-		if (!running) return;
+		if (!occupied) return;
 		const t = setInterval(() => void load(false), 3000);
 		return () => clearInterval(t);
 	});
+
+	const savedVolumes = (r: Schemas['RunView']) => r.volumes.filter((v) => v.snapshot_id).length;
 
 	async function act<T>(run: Parameters<typeof perform<T>>[0], done?: Parameters<typeof perform<T>>[1]) {
 		busy = true;
@@ -137,9 +141,10 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <p class="muted">
-	Keelhost backs up its own state (apps, settings, users, the audit log and the encrypted secrets) to an
-	S3-compatible bucket with restic, encrypted with your password. App data volumes are not included yet.
-	Restoring is done on the server with <code>keel restore</code>; see the backups runbook.
+	Keelhost backs up its own state (apps, settings, users, the audit log and the encrypted secrets), a dump of
+	each database and the files in each app's volume to an S3-compatible bucket with restic, encrypted with your
+	password. The files of an app can be put back below. The panel itself is restored on the server with
+	<code>keel restore</code>; see the backups runbook.
 </p>
 
 {#if overview?.target}
@@ -168,8 +173,8 @@
 			</dl>
 			<div class="actions mt-auto">
 				<button class="danger" onclick={removeTarget} disabled={busy}>Remove target</button>
-				<button class="primary" onclick={runNow} disabled={busy || overview.running}>
-					{overview.running ? 'Backing up…' : 'Back up now'}
+				<button class="primary" onclick={runNow} disabled={busy || occupied}>
+					{overview.running ? 'Backing up…' : overview.restoring ? 'Restoring…' : 'Back up now'}
 				</button>
 			</div>
 		</section>
@@ -193,7 +198,9 @@
 			{#snippet children(rows)}
 				<table class="responsive">
 					<thead>
-						<tr><th>Started</th><th>Trigger</th><th>Result</th><th>Added</th><th>Snapshot</th></tr>
+						<tr>
+							<th>Started</th><th>Trigger</th><th>Result</th><th>Added</th><th>App files</th><th>Snapshot</th>
+						</tr>
 					</thead>
 					<tbody>
 						{#each rows as r (r.id)}
@@ -203,7 +210,36 @@
 								<td data-label="Result" class={r.state === 'failed' ? 'error' : ''}>
 									{r.state}{r.error ? `: ${r.error}` : ''}
 								</td>
-								<td data-label="Added">{bytes(r.bytes_added)}</td>
+								<td data-label="Added">
+									{bytes(r.volumes.reduce((sum, v) => sum + v.bytes_added, r.bytes_added ?? 0))}
+								</td>
+								<td data-label="App files">
+									{#if r.volumes.length === 0}
+										–
+									{:else}
+										<details>
+											<summary class={savedVolumes(r) < r.volumes.length ? 'error' : ''}>
+												{savedVolumes(r)} of {r.volumes.length}
+												{r.volumes.length === 1 ? 'app' : 'apps'}
+											</summary>
+											<ul>
+												{#each r.volumes as v (v.app)}
+													<li>
+														{v.app}:
+														{#if v.snapshot_id}
+															{bytes(v.bytes)} in {v.files}
+															{v.files === 1 ? 'file' : 'files'}{v.consistent
+																? ''
+																: ', copied while the app was running'}{v.note ? `, ${v.note}` : ''}
+														{:else}
+															<span class="error">not backed up, {v.note}</span>
+														{/if}
+													</li>
+												{/each}
+											</ul>
+										</details>
+									{/if}
+								</td>
 								<td data-label="Snapshot"><code>{r.snapshot_id?.slice(0, 8) ?? ''}</code></td>
 							</tr>
 						{/each}
@@ -213,8 +249,10 @@
 		</Paged>
 	</div>
 
+	<VolumeBackups blocked={occupied} onchange={() => load(false)} />
+
 	<div class="row">
-		<h2>Snapshots in the bucket</h2>
+		<h2>Panel snapshots in the bucket</h2>
 		<button class="justify-self-start" onclick={loadSnapshots} disabled={busy}>List snapshots</button>
 	</div>
 	{#if snapshots}

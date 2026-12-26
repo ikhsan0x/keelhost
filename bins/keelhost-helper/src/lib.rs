@@ -13,8 +13,10 @@
 //! task containers for schedules (protocol v8, ADR-0018), and each app's
 //! database (protocol v9, ADR-0019), and the server's own firewall
 //! (protocol v10, ADR-0022) with the SSH guard (v12, ADR-0028), and
-//! the web protection of an app (v13, ADR-0029).
+//! the web protection of an app (v13, ADR-0029), and whole volumes for
+//! backups (v14, ADR-0023).
 
+pub mod archive;
 pub mod cache;
 pub mod caddy;
 pub mod config;
@@ -29,8 +31,11 @@ pub mod http1;
 pub mod invariants;
 pub mod lifecycle;
 pub mod logs;
+pub mod pause;
 pub mod peer;
+pub mod restore;
 pub mod server;
+pub mod tar;
 pub mod task;
 pub mod volume;
 pub mod web_protection;

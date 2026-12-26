@@ -49,6 +49,21 @@ pub enum BackupOutcome {
     Failed(String),
 }
 
+/// How one app's volume fared in a backup (ADR-0023).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct VolumeBackup {
+    pub app: String,
+    /// `None` if it could not be backed up; `note` says why.
+    pub snapshot_id: Option<String>,
+    pub files: i64,
+    pub bytes: i64,
+    pub bytes_added: i64,
+    /// Nothing could write to the volume while it was read.
+    pub consistent: bool,
+    /// What went wrong, or which files were left out.
+    pub note: Option<String>,
+}
+
 const COLUMNS: &str =
     "id, trigger, state, started_at, finished_at, snapshot_id, bytes_added, files, error";
 
@@ -125,6 +140,47 @@ impl Store {
              WHERE state = 'running'",
             [now],
         )?)
+    }
+
+    /// Adds the result for one volume to a backup that still runs.
+    pub fn add_volume_backup(&self, run: i64, v: &VolumeBackup) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO backup_volumes
+                 (run_id, app_slug, snapshot_id, files, bytes, bytes_added, consistent, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            (
+                run,
+                &v.app,
+                &v.snapshot_id,
+                v.files,
+                v.bytes,
+                v.bytes_added,
+                v.consistent,
+                v.note.as_deref().map(clip),
+            ),
+        )?;
+        Ok(())
+    }
+
+    /// The volumes in one backup, by app.
+    pub fn volume_backups(&self, run: i64) -> Result<Vec<VolumeBackup>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT app_slug, snapshot_id, files, bytes, bytes_added, consistent, note
+             FROM backup_volumes WHERE run_id = ?1 ORDER BY app_slug",
+        )?;
+        let rows = stmt.query_map([run], |r| {
+            Ok(VolumeBackup {
+                app: r.get(0)?,
+                snapshot_id: r.get(1)?,
+                files: r.get(2)?,
+                bytes: r.get(3)?,
+                bytes_added: r.get(4)?,
+                consistent: r.get(5)?,
+                note: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Newest first.
@@ -222,6 +278,35 @@ mod tests {
         assert_eq!(s.last_successful_backup().unwrap().unwrap().id, a);
         assert_eq!(s.last_backup_run().unwrap().unwrap().id, b);
         assert_eq!(runs[1].snapshot_id.as_deref(), Some(SNAP));
+    }
+
+    #[test]
+    fn a_backup_remembers_its_volumes() {
+        let s = Store::open_in_memory().unwrap();
+        let run = s.start_backup_run(BackupTrigger::Schedule, 10).unwrap();
+        let shop = VolumeBackup {
+            app: "shop".into(),
+            note: Some("é".repeat(3000)),
+            ..VolumeBackup::default()
+        };
+        let blog = VolumeBackup {
+            app: "blog".into(),
+            snapshot_id: Some(SNAP.into()),
+            files: 2,
+            bytes: 300,
+            bytes_added: 20,
+            consistent: true,
+            note: None,
+        };
+        s.add_volume_backup(run, &shop).unwrap();
+        s.add_volume_backup(run, &blog).unwrap();
+        assert!(s.add_volume_backup(run, &blog).is_err(), "once per backup");
+        assert!(s.add_volume_backup(run + 1, &blog).is_err(), "no such run");
+        let all = s.volume_backups(run).unwrap();
+        assert_eq!(all[0], blog);
+        assert_eq!((all[1].app.as_str(), &all[1].snapshot_id), ("shop", &None));
+        assert!(all[1].note.as_ref().unwrap().len() <= 4000);
+        assert!(s.volume_backups(run + 1).unwrap().is_empty());
     }
 
     #[test]

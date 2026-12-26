@@ -5,43 +5,53 @@
 //! unseals those secrets, a small manifest, and a dump of each app's
 //! database (ADR-0019). They are staged in a
 //! private directory, uploaded with `restic backup` to an S3-compatible
-//! bucket, and the staging directory is removed. restic encrypts
-//! everything with the repository password, which the admin chooses and
-//! the panel never shows again.
+//! bucket, and the staging directory is removed. Then come the files in
+//! the apps' volumes, one snapshot each (ADR-0023, see [`volumes`]).
+//! restic encrypts everything with the repository password, which the
+//! admin chooses and the panel never shows again.
 //!
-//! The panel (not the root helper) runs restic: it already owns every
-//! file it backs up. restic reaches the network only through
-//! [`proxy::PinnedProxy`], which allows the configured endpoint alone.
+//! The panel (not the root helper) runs restic. It owns every file in the
+//! first snapshot; the volumes come from the helper as a stream. restic
+//! reaches the network only through [`proxy::PinnedProxy`], which allows
+//! the configured endpoint alone.
 //!
-//! Restores are offline and run as root with `keel restore`, using
-//! [`restore`]; the panel itself never overwrites its own database.
+//! The panel is restored offline, by root with `keel restore`, using
+//! [`restore`]; it never overwrites its own database. It does put the
+//! files of an app back, with the app stopped.
 
+#[cfg(test)]
+pub(crate) mod fake;
 mod proxy;
 pub mod restic;
 pub mod restore;
 #[cfg(test)]
 mod tests;
+mod volumes;
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use kh_core::backup::{BackupTarget, Retention, Schedule};
 use kh_jobs::Clock;
+use kh_protocol::AppName;
 use kh_secrets::MasterKey;
 use kh_store::Store;
 use kh_store::backups::{BackupOutcome, BackupTrigger};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use tokio::sync::mpsc::{Receiver, Sender};
 use zeroize::Zeroizing;
 
+use crate::HelperError;
 use crate::database::DumpAll;
+use crate::volumes::{Piece, VolumeTransfer};
 
 pub use proxy::PinnedProxy;
 pub use restic::{Restic, ResticConfig};
+pub use volumes::{RestoreFailure, VolumeRestore, volume_file};
 
 /// Sealed secrets live under this scope.
 pub const BACKUP_SCOPE: &str = "backup";
@@ -54,6 +64,8 @@ pub const SCHEDULE_SETTING: &str = "backup.schedule";
 /// server (with another host name) finds them.
 pub const SNAPSHOT_HOST: &str = "keelhost";
 pub const SNAPSHOT_TAG: &str = "keelhost-panel";
+/// The tag of a snapshot that holds one app's volume.
+pub const VOLUME_TAG: &str = "keelhost-volume";
 /// The files in a snapshot.
 pub const MANIFEST_FILE: &str = "manifest.json";
 pub const STATE_FILE: &str = "state.db";
@@ -72,12 +84,28 @@ const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// What the bucket is being used for. One thing at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    Backup,
+    Restore,
+}
+
+impl std::fmt::Display for Activity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Activity::Backup => "a backup is already running",
+            Activity::Restore => "a volume is being restored",
+        })
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum BackupError {
     #[error("backups are not set up")]
     NotConfigured,
-    #[error("a backup is already running")]
-    Busy,
+    #[error("{0}")]
+    Busy(Activity),
     #[error("{0}")]
     Invalid(String),
     #[error("the repository password does not open this repository")]
@@ -93,6 +121,11 @@ pub enum BackupError {
     #[error("restic took longer than {0:?}")]
     Timeout(Duration),
     #[error("{0}")]
+    Helper(#[from] HelperError),
+    /// The other side of a volume transfer stopped, which says why.
+    #[error("the transfer broke off")]
+    Interrupted,
+    #[error("{0}")]
     Io(String),
     #[error("{0}")]
     Store(#[from] kh_store::StoreError),
@@ -106,7 +139,10 @@ impl BackupError {
     pub fn is_upstream(&self) -> bool {
         matches!(
             self,
-            BackupError::Unreachable(_) | BackupError::Restic(_) | BackupError::Timeout(_)
+            BackupError::Unreachable(_)
+                | BackupError::Restic(_)
+                | BackupError::Timeout(_)
+                | BackupError::Helper(_)
         )
     }
 }
@@ -135,7 +171,20 @@ pub enum ResticCommand {
     Backup {
         dir: PathBuf,
     },
+    /// Reads one volume's archive from [`ResticRunner::feed`].
+    SaveVolume {
+        app: AppName,
+    },
+    /// Writes it to [`ResticRunner::pour`].
+    LoadVolume {
+        /// A full 64-character snapshot id.
+        snapshot: String,
+        app: AppName,
+    },
     Snapshots,
+    VolumeSnapshots,
+    /// Removes the locks of restic processes that no longer exist.
+    Unlock,
     Forget(Retention),
     Restore {
         /// A full 64-character snapshot id.
@@ -152,6 +201,24 @@ pub trait ResticRunner: Send + Sync + 'static {
         repo: &'a Repo,
         cmd: &'a ResticCommand,
     ) -> BoxFuture<'a, Result<String, BackupError>>;
+
+    /// Like `run`, with what comes through `input` as restic's standard
+    /// input. If that breaks off, nothing is stored.
+    fn feed<'a>(
+        &'a self,
+        repo: &'a Repo,
+        cmd: &'a ResticCommand,
+        input: Receiver<Piece>,
+    ) -> BoxFuture<'a, Result<String, BackupError>>;
+
+    /// Sends restic's standard output to `out`, and [`Piece::End`] once
+    /// restic ended well.
+    fn pour<'a>(
+        &'a self,
+        repo: &'a Repo,
+        cmd: &'a ResticCommand,
+        out: Sender<Piece>,
+    ) -> BoxFuture<'a, Result<(), BackupError>>;
 }
 
 /// One snapshot, as `restic snapshots --json` lists it.
@@ -242,8 +309,9 @@ pub struct Backups {
     /// Holds the files of the backup being made; private to the panel.
     staging_root: PathBuf,
     clock: Clock,
-    busy: AtomicBool,
+    activity: Mutex<Option<Activity>>,
     databases: OnceLock<Arc<dyn DumpAll>>,
+    volumes: OnceLock<Arc<dyn VolumeTransfer>>,
 }
 
 impl std::fmt::Debug for Backups {
@@ -254,12 +322,12 @@ impl std::fmt::Debug for Backups {
     }
 }
 
-/// Clears the busy flag when a run or a configuration change ends.
+/// Lets others use the bucket when a run or a configuration change ends.
 struct Busy(Arc<Backups>);
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        self.0.busy.store(false, Ordering::SeqCst);
+        *self.0.current() = None;
     }
 }
 
@@ -316,14 +384,20 @@ impl Backups {
             runner,
             staging_root,
             clock,
-            busy: AtomicBool::new(false),
+            activity: Mutex::new(None),
             databases: OnceLock::new(),
+            volumes: OnceLock::new(),
         })
     }
 
     /// Has every backup also hold a dump of each app's database.
     pub fn include_databases(&self, databases: Arc<dyn DumpAll>) {
         let _ = self.databases.set(databases);
+    }
+
+    /// Has every backup also hold the files in each app's volume.
+    pub fn include_volumes(&self, volumes: Arc<dyn VolumeTransfer>) {
+        let _ = self.volumes.set(volumes);
     }
 
     fn now(&self) -> i64 {
@@ -341,15 +415,23 @@ impl Backups {
         Ok(())
     }
 
-    fn claim(self: &Arc<Self>) -> Result<Busy, BackupError> {
-        self.busy
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .map(|_| Busy(self.clone()))
-            .map_err(|_| BackupError::Busy)
+    fn current(&self) -> MutexGuard<'_, Option<Activity>> {
+        self.activity.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn is_running(&self) -> bool {
-        self.busy.load(Ordering::SeqCst)
+    fn claim(self: &Arc<Self>, activity: Activity) -> Result<Busy, BackupError> {
+        let mut current = self.current();
+        if let Some(other) = *current {
+            return Err(BackupError::Busy(other));
+        }
+        *current = Some(activity);
+        drop(current);
+        Ok(Busy(self.clone()))
+    }
+
+    /// What is going on right now.
+    pub fn activity(&self) -> Option<Activity> {
+        *self.current()
     }
 
     pub fn target(&self) -> Result<Option<BackupTarget>, BackupError> {
@@ -413,7 +495,7 @@ impl Backups {
         let invalid = |e: kh_core::CoreError| BackupError::Invalid(e.to_string());
         kh_core::backup::check_secret_access_key(secret_access_key).map_err(invalid)?;
         kh_core::backup::check_password(password).map_err(invalid)?;
-        let _busy = self.claim()?;
+        let _busy = self.claim(Activity::Backup)?;
         let repo = Repo {
             target,
             secret_access_key: Zeroizing::new(secret_access_key.to_owned()),
@@ -443,7 +525,7 @@ impl Backups {
 
     /// Forgets the target and its secrets. The bucket is left as it is.
     pub fn remove_target(self: &Arc<Self>) -> Result<(), BackupError> {
-        let _busy = self.claim()?;
+        let _busy = self.claim(Activity::Backup)?;
         self.store.delete_setting(TARGET_SETTING)?;
         self.store.delete_secret(BACKUP_SCOPE, SECRET_KEY_NAME)?;
         self.store.delete_secret(BACKUP_SCOPE, PASSWORD_NAME)?;
@@ -477,15 +559,18 @@ impl Backups {
     }
 
     fn begin(self: &Arc<Self>, trigger: BackupTrigger) -> Result<(Busy, Repo, i64), BackupError> {
-        let busy = self.claim()?;
+        let busy = self.claim(Activity::Backup)?;
         let repo = self.repo()?;
         let id = self.store.start_backup_run(trigger, self.now())?;
         Ok((busy, repo, id))
     }
 
     async fn finish(&self, busy: Busy, repo: Repo, id: i64) {
-        let mut missing = Vec::new();
-        let outcome = match self.backup_once(&repo, &mut missing).await {
+        // A restic that was killed leaves its lock, which could stop this
+        // backup or the clean-up after it.
+        self.unlock(&repo).await;
+        let mut problems = Vec::new();
+        let outcome = match self.backup_once(&repo, &mut problems).await {
             Ok(s) => BackupOutcome::Succeeded {
                 snapshot_id: s.snapshot_id,
                 bytes_added: s.bytes_added,
@@ -493,12 +578,18 @@ impl Backups {
             },
             Err(e) => BackupOutcome::Failed(e.to_string()),
         };
-        let now = self.now();
-        if let Err(e) = self.record(id, &outcome, &missing, now) {
+        let stored = matches!(outcome, BackupOutcome::Succeeded { .. });
+        if stored {
+            problems.extend(self.backup_volumes(&repo, id).await);
+        }
+        if let Err(e) = self.record(id, &outcome, &problems, self.now()) {
             tracing::error!(error = %e, run = id, "could not record the backup result");
         }
         // Old snapshots go only after a new one is safely stored.
-        if matches!(outcome, BackupOutcome::Succeeded { .. }) {
+        if stored {
+            if !problems.is_empty() {
+                self.unlock(&repo).await;
+            }
             let retention = self.schedule().map(|s| s.retention).unwrap_or_default();
             if let Err(e) = self
                 .runner
@@ -511,26 +602,32 @@ impl Backups {
         drop(busy);
     }
 
-    /// `missing` are the databases that could not be dumped. The rest is
-    /// safe, but the owner has to know.
+    async fn unlock(&self, repo: &Repo) {
+        if let Err(e) = self.runner.run(repo, &ResticCommand::Unlock).await {
+            tracing::warn!(error = %e, "removing stale locks failed");
+        }
+    }
+
+    /// `problems` name what is missing in a backup that succeeded. The
+    /// rest is safe, but the owner has to know.
     fn record(
         &self,
         id: i64,
         outcome: &BackupOutcome,
-        missing: &[String],
+        problems: &[String],
         now: i64,
     ) -> Result<(), BackupError> {
         self.store.finish_backup_run(id, outcome, now)?;
         match outcome {
             BackupOutcome::Succeeded { snapshot_id, .. } => {
-                let missing = missing.join("; ");
+                let problems = problems.join("; ");
                 self.store
-                    .audit("system", "backup.succeeded", &snapshot_id[..8], &missing)?;
-                if missing.is_empty() {
+                    .audit("system", "backup.succeeded", &snapshot_id[..8], &problems)?;
+                if problems.is_empty() {
                     self.store
                         .resolve_alert(ALERT_KEY, "a backup succeeded", now)?;
                 } else {
-                    self.alert(&format!("The last backup has no dump of {missing}"), now)?;
+                    self.alert(&format!("The last backup is not complete: {problems}"), now)?;
                 }
             }
             BackupOutcome::Failed(msg) => {
@@ -548,11 +645,11 @@ impl Backups {
     }
 
     /// Stages the files, uploads them and returns restic's summary.
-    /// Databases that could not be dumped are added to `missing`.
+    /// Databases that could not be dumped are added to `problems`.
     async fn backup_once(
         &self,
         repo: &Repo,
-        missing: &mut Vec<String>,
+        problems: &mut Vec<String>,
     ) -> Result<Summary, BackupError> {
         private_dir(&self.staging_root)?;
         let dir = self.staging_root.join("panel");
@@ -582,7 +679,8 @@ impl Backups {
         if let Some(databases) = self.databases.get() {
             let dumps = dir.join(DATABASES_DIR);
             private_dir(&dumps)?;
-            *missing = databases.dump_all(&dumps).await;
+            let missing = databases.dump_all(&dumps).await;
+            problems.extend(missing.iter().map(|m| format!("no dump of {m}")));
         }
 
         let out = self
@@ -595,7 +693,7 @@ impl Backups {
 
     /// Whether the schedule wants a backup now.
     pub fn due(&self, now: i64) -> Result<bool, BackupError> {
-        if !self.schedule()?.enabled || self.target()?.is_none() || self.is_running() {
+        if !self.schedule()?.enabled || self.target()?.is_none() || self.activity().is_some() {
             return Ok(false);
         }
         if let Some(last) = self.store.last_backup_run()?

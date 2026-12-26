@@ -37,3 +37,10 @@ path = "fuzz_targets/docker_responses.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "volume_archive"
+path = "fuzz_targets/volume_archive.rs"
+test = false
+doc = false
+bench = false

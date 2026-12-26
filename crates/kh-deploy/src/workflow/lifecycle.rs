@@ -10,7 +10,7 @@ use crate::{Dns, Helper, Probe, app_name};
 
 impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
     /// The live container and the port it is reached on.
-    fn live_container(&self, slug: &AppSlug) -> Result<(AppDeployment, u16), Failure> {
+    pub(super) fn live_container(&self, slug: &AppSlug) -> Result<(AppDeployment, u16), Failure> {
         let live = self
             .store
             .live_deployment(slug.as_str())

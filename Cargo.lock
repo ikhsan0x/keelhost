@@ -1081,9 +1081,12 @@ dependencies = [
  "kh-core",
  "kh-deploy",
  "kh-protocol",
+ "kh-secrets",
+ "kh-store",
  "rustix",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

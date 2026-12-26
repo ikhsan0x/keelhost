@@ -5,7 +5,7 @@
 //! * Every argument is a validated type: invalid values fail to deserialize,
 //!   so the helper never sees a raw string where a hostname is expected.
 //! * Frames are length-prefixed (u32, big endian) JSON, capped at
-//!   [`MAX_FRAME_LEN`].
+//!   [`MAX_FRAME_LEN`]. Whole volumes follow a frame as raw chunks.
 //!
 //! This crate is pure (no I/O, no Tokio). Callers own the socket; this
 //! crate only turns bytes into messages and back.
@@ -16,6 +16,7 @@ mod files;
 mod firewall;
 mod frame;
 mod message;
+mod stream;
 mod task;
 mod types;
 
@@ -35,6 +36,9 @@ pub use message::{
     ErrorCode, LogLine, LogStream, OkDetail, Operation, Outcome, PROTOCOL_VERSION, PullImage,
     ReadLogs, Request, Response, RouteChange, RunApp, VolumeInfo, VolumeKind, WebProtection,
     decode_request, decode_response,
+};
+pub use stream::{
+    END_OF_DATA, ImportVolume, LeftOut, MAX_CHUNK_LEN, chunk_header, decode_chunk_len,
 };
 pub use task::{RunTask, TaskCommand};
 pub use types::{

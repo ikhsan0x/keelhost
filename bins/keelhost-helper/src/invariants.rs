@@ -207,6 +207,13 @@ pub fn check_rename(req: &RenamePath) -> Result<(), Violation> {
     check_file(&req.app, &req.to)
 }
 
+/// `volume.export` and `volume.import` name an app and nothing else. That
+/// no container uses the volume during an import depends on Docker, so the
+/// server checks it when it starts one.
+pub fn check_transfer(app: &AppName) -> Result<(), Violation> {
+    check_app(app)
+}
+
 pub fn check_deployment(deployment: u64) -> Result<(), Violation> {
     if deployment == 0 || deployment > 999_999_999 {
         return violation("deployment number must be between 1 and 999999999");

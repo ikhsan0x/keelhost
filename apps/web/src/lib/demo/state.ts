@@ -2,7 +2,7 @@
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { finishServiceJob } from '#lib/demo/databases.ts';
 import {
-	finishedDeployment, hex, initialState, MIB, nextRun, now, replaced, taskRun,
+	finishedDeployment, hex, initialState, MIB, nextRun, now, replaced, taskRun, volumeRuns,
 	type DemoSchedule, type DemoState
 } from '#lib/demo/data.ts';
 
@@ -78,7 +78,8 @@ export function advance(): void {
 			finished_at: t,
 			snapshot_id: hex(run.id + 900, 64),
 			bytes_added: 1.2 * MIB,
-			files: 214
+			files: 214,
+			volumes: volumeRuns(run.id)
 		});
 		state.backups.last_success_at = t;
 		record('backup.succeeded', 'backups', run.snapshot_id!.slice(0, 8), 'system');

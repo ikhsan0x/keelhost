@@ -17,6 +17,11 @@ pub struct VolumeEnv {
 
 impl VolumeEnv {
     pub fn start() -> Self {
+        Self::start_with(|_| {})
+    }
+
+    /// Like `start`, with a hook to adjust the volume config.
+    pub fn start_with(adjust: impl FnOnce(&mut VolumeConfig)) -> Self {
         let mut paths = None;
         let h = Harness::start_with(None, vec![], |c| {
             use std::os::unix::fs::PermissionsExt;
@@ -26,6 +31,9 @@ impl VolumeEnv {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
             std::fs::write(root.join("mountinfo"), "").unwrap();
             std::fs::create_dir(root.join("block")).unwrap();
+            // These tests connect once per request, faster than a busy machine
+            // notices that the connections before are closed.
+            c.max_connections = 64;
             let mut v = VolumeConfig::new(dir.clone());
             v.dir_owner = current_uid();
             v.owner = VolumeOwner::Fixed {
@@ -36,6 +44,9 @@ impl VolumeEnv {
             v.min_free_bytes = 0;
             v.mountinfo = root.join("mountinfo");
             v.sys_block = root.join("block");
+            v.used_bytes = |_| Ok(1);
+            v.transfer_wait = Duration::from_secs(10);
+            adjust(&mut v);
             c.volumes = Some(v);
             paths = Some((dir, root));
         });

@@ -32,6 +32,8 @@ use serde_json::json;
 mod database;
 #[path = "helper_docker/tasks.rs"]
 mod tasks;
+#[path = "helper_docker/volume_backup.rs"]
+mod volume_backup;
 #[path = "helper_docker/wordpress.rs"]
 mod wordpress;
 

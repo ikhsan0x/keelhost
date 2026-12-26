@@ -7,12 +7,14 @@
 //! blocking route changes or the monitor's reads. File operations in
 //! volumes have a lock too: they touch neither Docker nor Caddy, so a slow
 //! image pull does not hold up a download, or the other way round. A task
-//! can run for an hour: it takes the main lock only to start. The firewall
+//! can run for an hour: it takes the main lock only to start. A backup or
+//! restore of a volume can take longer still, and does the same. The firewall
 //! has its own lock, so an undo never waits for an image pull.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +36,8 @@ use crate::peer::{self, PeerCred};
 use crate::task::Running;
 use crate::volume::{VolumeError, VolumeId, Volumes};
 
+mod transfer;
+
 #[derive(Debug)]
 pub struct Server {
     config: Config,
@@ -49,6 +53,10 @@ pub struct Server {
     files: Mutex<()>,
     /// Held while a database is dumped or a dump is read.
     dumps: Mutex<()>,
+    /// Held while a volume is exported or imported.
+    transfers: Mutex<()>,
+    /// The app whose volume is being replaced. Nothing may use it.
+    restoring: Mutex<Option<AppName>>,
     tasks: Running,
     connections: AtomicUsize,
 }
@@ -77,6 +85,8 @@ impl Server {
             builds: Mutex::new(()),
             files: Mutex::new(()),
             dumps: Mutex::new(()),
+            transfers: Mutex::new(()),
+            restoring: Mutex::new(None),
             tasks: Running::default(),
             connections: AtomicUsize::new(0),
         }
@@ -195,6 +205,9 @@ impl Server {
         }
         for _ in 0..self.config.max_requests_per_connection {
             let response = match read_request(&mut stream) {
+                Ok(Some(req)) if transfer::is_transfer(&req.op) => {
+                    return self.transfer(&cred, &req, &mut stream);
+                }
                 Ok(Some(req)) => self.dispatch(&cred, &req),
                 Ok(None) => return,
                 Err(ReadError::Io(e)) => {
@@ -242,23 +255,9 @@ impl Server {
         // A poisoned lock only means an earlier request panicked; the
         // guarded state is (), so carrying on is safe.
         let guard = lock.map(|l| l.lock().unwrap_or_else(|e| e.into_inner()));
-        let resp = match self.run(cred, &req.op) {
-            Ok(detail) => Response::ok(req.id, detail),
-            Err((code, message)) => Response::err(req.id, code, message),
-        };
-        let result = match &resp.outcome {
-            kh_protocol::Outcome::Ok(_) => "ok".to_owned(),
-            kh_protocol::Outcome::Err { code, .. } => format!("{code:?}"),
-        };
+        let result = self.run(cred, &req.op);
         drop(guard);
-        log(format_args!(
-            "uid={} pid={} id={} op={} result={result}",
-            cred.uid,
-            cred.pid,
-            req.id,
-            req.op.name()
-        ));
-        resp
+        answer(cred, req, result)
     }
 
     /// Checks the invariants for `op`, then performs it.
@@ -336,10 +335,7 @@ impl Server {
                 let was_running = self.docker.start_app(
                     &args.app,
                     args.deployment,
-                    || -> Result<_, OpError> {
-                        let id = VolumeId::new(&args.app, VolumeKind::App);
-                        self.volumes()?.bind_source(&id).map_err(volume_err)
-                    },
+                    || -> Result<_, OpError> { self.bind_source(&args.app, VolumeKind::App) },
                 )?;
                 Ok(OkDetail::ContainerStarted { was_running })
             }
@@ -454,6 +450,10 @@ impl Server {
                 files.remove(&args.path, args.recursive).map_err(file_err)?;
                 Ok(OkDetail::PathChanged)
             }
+            Operation::VolumeExport(_) | Operation::VolumeImport(_) => Err((
+                ErrorCode::Internal,
+                "this operation needs a connection".into(),
+            )),
             Operation::DatabaseRun(args) => {
                 invariants::check_run_database(args).map_err(violation)?;
                 let source = self.volume_source(&args.app, VolumeKind::Database)?;
@@ -550,10 +550,21 @@ impl Server {
 
     /// The host directory of one of the app's volumes. It is derived from
     /// the app name, and only exists while that volume's own image is
-    /// mounted.
-    fn volume_source(&self, app: &AppName, kind: VolumeKind) -> Result<String, OpError> {
+    /// mounted. Nobody gets it while a backup is put back.
+    fn bind_source(&self, app: &AppName, kind: VolumeKind) -> Result<PathBuf, OpError> {
+        let restoring = self.restoring.lock().unwrap_or_else(|e| e.into_inner());
+        if kind == VolumeKind::App && restoring.as_ref() == Some(app) {
+            return Err((
+                ErrorCode::Conflict,
+                format!("the volume of {} is being restored", app.as_str()),
+            ));
+        }
         let id = VolumeId::new(app, kind);
-        let path = self.volumes()?.bind_source(&id).map_err(volume_err)?;
+        self.volumes()?.bind_source(&id).map_err(volume_err)
+    }
+
+    fn volume_source(&self, app: &AppName, kind: VolumeKind) -> Result<String, OpError> {
+        let path = self.bind_source(app, kind)?;
         path.into_os_string()
             .into_string()
             .map_err(|_| (ErrorCode::Internal, "volume path is not UTF-8".into()))
@@ -602,11 +613,20 @@ impl Server {
         }
     }
 
+    /// Lets containers go on that an earlier helper process paused and
+    /// never resumed. Called at startup.
+    pub fn resume_paused(&self) {
+        match self.docker.resume_leftovers() {
+            Ok(0) => {}
+            Ok(n) => log(format_args!("resumed {n} container(s) left paused")),
+            Err(e) => log(format_args!("looking for paused containers: {e}")),
+        }
+    }
+
     /// The app's own files; fails unless its volume is mounted right now.
     fn files_of(&self, app: &AppName) -> Result<VolumeFiles, OpError> {
         // Never the database's: its files are not the app's to edit.
-        let id = VolumeId::new(app, VolumeKind::App);
-        let data = self.volumes()?.bind_source(&id).map_err(volume_err)?;
+        let data = self.bind_source(app, VolumeKind::App)?;
         VolumeFiles::open(&data).map_err(file_err)
     }
 
@@ -653,6 +673,22 @@ fn server_status(s: Status) -> OkDetail {
         oom_killed: s.oom_killed,
         lines: s.lines,
     }
+}
+
+/// Turns the result of an operation into its answer and logs it.
+fn answer(cred: &PeerCred, req: &Request, result: Result<OkDetail, OpError>) -> Response {
+    let (resp, word) = match result {
+        Ok(detail) => (Response::ok(req.id, detail), "ok".to_owned()),
+        Err((code, message)) => (Response::err(req.id, code, message), format!("{code:?}")),
+    };
+    log(format_args!(
+        "uid={} pid={} id={} op={} result={word}",
+        cred.uid,
+        cred.pid,
+        req.id,
+        req.op.name()
+    ));
+    resp
 }
 
 fn violation(v: invariants::Violation) -> OpError {

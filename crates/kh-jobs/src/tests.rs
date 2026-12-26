@@ -68,3 +68,62 @@ fn backoff_grows() {
         [10, 40, 160, 640]
     );
 }
+
+/// Jobs of kind `"long"` wait for `gate`; the others end at once.
+struct Mixed {
+    gate: tokio::sync::Semaphore,
+}
+
+impl Runner for Mixed {
+    async fn run(&self, job: &JobRow) -> Result<(), Failure> {
+        if self.is_long(job) {
+            self.gate.acquire().await.unwrap().forget();
+        }
+        Ok(())
+    }
+
+    fn is_long(&self, job: &JobRow) -> bool {
+        job.kind_json == "\"long\""
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_job_holds_up_only_its_own_app() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let runner = Arc::new(Mixed {
+        gate: tokio::sync::Semaphore::new(0),
+    });
+    let clock: Clock = Arc::new(|| 1000);
+    let start = || {
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let notify = Arc::new(Notify::new());
+        let w = Worker::new(store.clone(), runner.clone(), notify, clock.clone());
+        let done = tokio::spawn(w.run(async move {
+            let _ = stopped.await;
+        }));
+        (stop, done)
+    };
+    let state = |id| store.job(id).unwrap().unwrap().state;
+    let settle = || tokio::time::sleep(IDLE_POLL * 3);
+    let long = store.enqueue_job("\"long\"", Some("blog"), 1000).unwrap();
+    let same = store.enqueue_job("{}", Some("blog"), 1000).unwrap();
+    let other = store.enqueue_job("{}", Some("shop"), 1000).unwrap();
+
+    let (stop, done) = start();
+    settle().await;
+    assert_eq!(state(long), state::RUNNING);
+    assert_eq!(state(same), state::QUEUED);
+    assert_eq!(state(other), state::SUCCEEDED);
+
+    // Stopping the panel does not wait for it, and it runs again later.
+    stop.send(()).unwrap();
+    done.await.unwrap().unwrap();
+    assert_eq!(state(long), state::RUNNING);
+    let (_stop, _done) = start();
+    settle().await;
+    assert_eq!(store.job(long).unwrap().unwrap().attempts, 2);
+    runner.gate.add_permits(1);
+    settle().await;
+    assert_eq!(state(long), state::SUCCEEDED);
+    assert_eq!(state(same), state::SUCCEEDED);
+}

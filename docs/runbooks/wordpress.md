@@ -39,10 +39,13 @@ WordPress under **Settings**, **General**.
 
 ## Backups
 
-The posts are in the database, whose dump is part of every backup. The site's
-files, such as uploads and plugins, are in the app's volume, which is not in
-the backup yet (see [backups.md](backups.md)). Until then, copy
-`wp-content/uploads` from the **Files** tab or use a backup plugin.
+Every backup holds both parts of a site: the posts and settings in a dump of
+its database, and the files, such as uploads and plugins, from its volume.
+
+To go back, restore the files on the **Backups** page and load the dump of the
+same backup (see [backups.md](backups.md) and [databases.md](databases.md)).
+The two are saved minutes apart, so a picture uploaded in between can be
+missing.
 
 ## It does not start
 

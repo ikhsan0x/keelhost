@@ -10,6 +10,8 @@ use super::*;
 use crate::NoDns;
 use crate::source::{Fetched, RepoAccess};
 
+mod restore;
+
 const DIGEST: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 const BUILT: &str = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
 
@@ -24,6 +26,8 @@ struct FakeHelper {
     build_dir: Mutex<Option<std::path::PathBuf>>,
     /// How many looks a database takes to get ready.
     not_ready: Mutex<u32>,
+    /// The containers are gone, as on a new server.
+    missing: Mutex<bool>,
 }
 
 impl FakeHelper {
@@ -81,6 +85,15 @@ impl Helper for FakeHelper {
                 change: RouteChange::Created,
             },
             Operation::CaddyRemoveRoute(_) => OkDetail::RouteRemoved { existed: true },
+            Operation::DockerAppStatus(_) => OkDetail::AppStatus {
+                state: if *self.missing.lock().unwrap() {
+                    kh_protocol::ContainerState::Missing
+                } else {
+                    kh_protocol::ContainerState::Running
+                },
+                restart_count: 0,
+                oom_killed: false,
+            },
             Operation::DockerStopApp(_) => OkDetail::ContainerStopped { was_running: true },
             Operation::DockerStartApp(_) => OkDetail::ContainerStarted { was_running: false },
             Operation::DockerRemoveAppContainer(_) => OkDetail::AppRemoved { existed: true },
@@ -238,6 +251,7 @@ fn setup_with(
             ..DeployerConfig::default()
         },
         clock: Arc::new(|| 100),
+        backups: None,
     };
     (d, store, helper, fetcher, builds)
 }

@@ -51,7 +51,7 @@ export type DemoState = {
 	alerts: Schemas['AlertView'][];
 	audit: Schemas['AuditEventView'][];
 	settings: Schemas['Settings'];
-	backups: Omit<Schemas['BackupOverview'], 'running'>;
+	backups: Omit<Schemas['BackupOverview'], 'running' | 'restoring'>;
 	schedules: DemoSchedule[];
 	firewall: DemoFirewall;
 	/** Volumes whose app was deleted. */
@@ -285,6 +285,30 @@ function audit(t: number): Schemas['AuditEventView'][] {
 	return events.map((e, i) => ({ seq: events.length - i, ...e }));
 }
 
+/** The files of the apps that have a volume. Once, one of them failed. */
+export function volumeRuns(run: number, failed = false): Schemas['VolumeRunView'][] {
+	return [
+		{
+			app: 'blog',
+			snapshot_id: hex(run * 2 + 300, 64),
+			files: 1840 + run * 3,
+			bytes: Math.round((1.7 + run * 0.005) * GIB),
+			bytes_added: Math.round(6.2 * MIB),
+			consistent: true,
+			note: null
+		},
+		{
+			app: 'status',
+			snapshot_id: failed ? null : hex(run * 2 + 301, 64),
+			files: failed ? 0 : 37,
+			bytes: failed ? 0 : 930 * MIB,
+			bytes_added: failed ? 0 : Math.round(2.8 * MIB),
+			consistent: !failed,
+			note: failed ? 'its volume is not mounted' : null
+		}
+	];
+}
+
 function account(t: number): DemoState['account'] {
 	const passkey = { host: 'localhost', works_here: true, synced: false };
 	const session = (id: number, browser: string, age: number): Schemas['SessionView'] => ({
@@ -319,7 +343,8 @@ function backups(t: number): DemoState['backups'] {
 			snapshot_id: failed ? null : hex(901 + i, 64),
 			bytes_added: failed ? null : (1.4 + i * 0.3) * MIB,
 			files: failed ? null : 212 + i,
-			error: failed ? 'the bucket did not answer in time' : null
+			error: failed ? 'the bucket did not answer in time' : null,
+			volumes: failed ? [] : volumeRuns(30 - i, i === 4)
 		};
 	});
 	return {

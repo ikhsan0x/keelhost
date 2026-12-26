@@ -22,7 +22,7 @@ Option 1. One database and one Redis cover the apps Keelhost is for.
 
 **MariaDB**
 
-- `database.run` takes an `engine`, `postgres` or `mariadb` (protocol v14).
+- `database.run` takes an `engine`, `postgres` or `mariadb` (protocol v17).
   The helper pairs each with its official image, user, options, health check
   and dump command, and refuses an image of the other.
 - MariaDB 12.3, which gets fixes for longer than the short-lived releases. It
