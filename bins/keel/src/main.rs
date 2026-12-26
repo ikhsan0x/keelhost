@@ -44,6 +44,9 @@ commands:
   firewall on      turn it on; only while you are logged in over SSH (root)
   firewall off     turn it off, for example from the provider's console when
                    a port you need is closed (root)
+  firewall unblock ADDRESS
+                   let an address that was blocked after failed SSH logins
+                   try again (root)
   lockdown         revoke sessions and MCP tokens, disable AI, freeze deploys
   ai off           disable every AI feature immediately
   help             show this message
@@ -185,7 +188,8 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
             block_on(restore::restore(&settings, wanted, apply)).map(|()| ExitCode::SUCCESS)
         }
         ["ssh", rest @ ..] => ssh::run(&ssh::System::new()?, rest).map(|()| ExitCode::SUCCESS),
-        ["firewall", word @ ("status" | "on" | "off")] => firewall(word),
+        ["firewall", word @ ("status" | "on" | "off")] => firewall(&[word]),
+        ["firewall", "unblock", address] => firewall(&["unblock", address]),
         ["lockdown"] | ["ai", "off"] => {
             eprintln!("keel {}: not implemented yet", words.join(" "));
             Ok(ExitCode::from(2))
@@ -199,17 +203,19 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
 
 /// The helper's own program does the work, so there is one place that
 /// writes firewall rules. It needs neither the panel nor a running helper.
-fn firewall(word: &str) -> anyhow::Result<ExitCode> {
+fn firewall(words: &[&str]) -> anyhow::Result<ExitCode> {
     anyhow::ensure!(
         euid() == Some(0),
-        "run this as root (sudo keel firewall {word})"
+        "run this as root (sudo keel firewall {})",
+        words.join(" ")
     );
     let helper = std::env::current_exe()
         .context("finding the keel binary")?
         .with_file_name("keelhost-helper");
     let status = std::process::Command::new(&helper)
-        .args(["firewall", word, "--firewall-dir"])
-        .arg(FIREWALL_DIR)
+        .arg("firewall")
+        .args(words)
+        .args(["--firewall-dir", FIREWALL_DIR])
         .status()
         .with_context(|| format!("running {}", helper.display()))?;
     Ok(if status.success() {

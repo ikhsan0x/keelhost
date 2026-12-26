@@ -8,6 +8,7 @@
 
 pub mod command;
 mod detect;
+pub mod guard;
 pub mod ruleset;
 mod saved;
 
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kh_protocol::{ApplyFirewall, FirewallRules, FirewallState, Trial};
 
+use guard::SshGuard;
 use ruleset::Script;
 use saved::Saved;
 
@@ -29,6 +31,7 @@ pub struct FirewallConfig {
     pub nft: PathBuf,
     pub sshd: PathBuf,
     pub systemctl: PathBuf,
+    pub journalctl: PathBuf,
     pub proc_net: PathBuf,
     pub ufw_conf: PathBuf,
     /// How long new rules wait for their confirmation.
@@ -45,6 +48,7 @@ impl FirewallConfig {
             nft: PathBuf::from("/usr/sbin/nft"),
             sshd: PathBuf::from("/usr/sbin/sshd"),
             systemctl: PathBuf::from("/usr/bin/systemctl"),
+            journalctl: PathBuf::from("/usr/bin/journalctl"),
             proc_net: PathBuf::from("/proc/net"),
             ufw_conf: PathBuf::from("/etc/ufw/ufw.conf"),
             trial: Duration::from_secs(120),
@@ -106,11 +110,15 @@ pub struct Firewall {
     trial: Mutex<Option<Pending>>,
     /// Wakes [`Firewall::watch`] when a trial starts, to end it on time.
     started: Condvar,
+    /// Blocks addresses that guess SSH passwords, whether the firewall is
+    /// on or not.
+    pub guard: SshGuard,
 }
 
 impl Firewall {
     pub fn new(config: FirewallConfig) -> Self {
         Self {
+            guard: SshGuard::new(config.clone()),
             config,
             trial: Mutex::new(None),
             started: Condvar::new(),
@@ -222,6 +230,9 @@ impl Firewall {
             if let Err(e) = self.check() {
                 log(&format!("checking the firewall: {e}"));
             }
+            if let Err(e) = self.guard.check() {
+                log(&format!("checking the SSH guard: {e}"));
+            }
             let trial = self.trial();
             let undo_in = trial
                 .as_ref()
@@ -301,7 +312,7 @@ impl Firewall {
         let mut c = detect::command(&self.config.nft);
         c.args(["-t", "list", "table"])
             .args(ruleset::TABLE.split(' '));
-        let out = c.output().map_err(|e| self.nft_missing(&e))?;
+        let out = c.output().map_err(|e| nft_missing(&self.config, &e))?;
         let listing = String::from_utf8_lossy(&out.stdout);
         if !rules.enabled {
             return Ok(!out.status.success());
@@ -310,33 +321,36 @@ impl Firewall {
         Ok(out.status.success() && ruleset::listed_mark(&listing) == Some(want.as_str()))
     }
 
-    /// Runs one script through `nft -f -`, which takes all of it or
-    /// nothing.
     fn nft(&self, script: &str) -> Result<()> {
-        let mut child = detect::command(&self.config.nft)
-            .args(["-f", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| self.nft_missing(&e))?;
-        // If nft ends before it read everything, its status tells why.
-        let written = child
-            .stdin
-            .take()
-            .map_or(Ok(()), |mut i| i.write_all(script.as_bytes()));
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            let why = String::from_utf8_lossy(&out.stderr);
-            let why = why.lines().next().unwrap_or("it gave no reason");
-            return Err(FirewallError::Nft(why.chars().take(200).collect()));
-        }
-        Ok(written?)
+        run_nft(&self.config, script)
     }
+}
 
-    fn nft_missing(&self, e: &std::io::Error) -> FirewallError {
-        FirewallError::Nft(format!("cannot run {}: {e}", self.config.nft.display()))
+/// Runs one script through `nft -f -`, which takes all of it or nothing.
+fn run_nft(config: &FirewallConfig, script: &str) -> Result<()> {
+    let mut child = detect::command(&config.nft)
+        .args(["-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| nft_missing(config, &e))?;
+    // If nft ends before it read everything, its status tells why.
+    let written = child
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut i| i.write_all(script.as_bytes()));
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why = why.lines().next().unwrap_or("it gave no reason");
+        return Err(FirewallError::Nft(why.chars().take(200).collect()));
     }
+    Ok(written?)
+}
+
+fn nft_missing(config: &FirewallConfig, e: &std::io::Error) -> FirewallError {
+    FirewallError::Nft(format!("cannot run {}: {e}", config.nft.display()))
 }
 
 fn running(trial: &Option<Pending>, id: u64) -> Result<&Pending> {

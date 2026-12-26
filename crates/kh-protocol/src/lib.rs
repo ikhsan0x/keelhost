@@ -27,7 +27,7 @@ pub use files::{
 };
 pub use firewall::{
     AllowRule, ApplyFirewall, BlockRule, FirewallRules, FirewallState, IpNet, Listening, PortRange,
-    RuleNote, Transport, Trial, TrialRef,
+    ReleaseSsh, RuleNote, SetSshGuard, SshBlock, SshGuardState, Transport, Trial, TrialRef,
 };
 pub use frame::{FRAME_HEADER_LEN, MAX_FRAME_LEN, decode_len, encode_frame};
 pub use message::{

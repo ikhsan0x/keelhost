@@ -1,14 +1,15 @@
-//! `keelhost-helper firewall load|on|off|status`: the same firewall without
+//! `keelhost-helper firewall load|on|off|status|unblock`: the same firewall without
 //! the panel. The boot unit runs `load`; `keel firewall` runs the others
 //! for an owner on the server's console, where the panel may be out of
 //! reach.
 
 use std::fmt::Write;
 
-use kh_protocol::{AllowRule, FirewallRules, IpNet};
+use kh_protocol::{AllowRule, FirewallRules, IpNet, SshGuardState};
 
 use super::saved::{self, Saved};
 use super::{Firewall, FirewallError, Result, detect};
+use crate::invariants;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirewallCommand {
@@ -19,6 +20,8 @@ pub enum FirewallCommand {
     /// Turn it off and keep the rules for later.
     Off,
     Status,
+    /// Let an address that failed to log in over SSH try again.
+    Unblock(IpNet),
 }
 
 impl FirewallCommand {
@@ -30,6 +33,13 @@ impl FirewallCommand {
             "status" => Self::Status,
             _ => return None,
         })
+    }
+
+    /// `unblock <address>`.
+    pub fn unblock(address: &str) -> std::result::Result<Self, String> {
+        let net = IpNet::parse(address)?;
+        invariants::check_ssh_release(&net).map_err(|e| e.to_string())?;
+        Ok(Self::Unblock(net))
     }
 }
 
@@ -43,7 +53,14 @@ impl Firewall {
             }
             FirewallCommand::On => self.turn_on(),
             FirewallCommand::Off => self.turn_off(),
-            FirewallCommand::Status => self.describe(),
+            FirewallCommand::Status => {
+                let guard = self.guard.status()?;
+                Ok(self.describe()? + &describe_guard(&guard))
+            }
+            FirewallCommand::Unblock(net) => {
+                self.guard.release(net)?;
+                Ok(format!("{net} can log in over SSH again.\n"))
+            }
         }
     }
 
@@ -135,6 +152,22 @@ impl Firewall {
         }
         Ok(out)
     }
+}
+
+fn describe_guard(guard: &SshGuardState) -> String {
+    if !guard.enabled {
+        return "Blocking after failed SSH logins: off\n".into();
+    }
+    let mut out = format!("Blocked after failed SSH logins: {}\n", guard.total);
+    for b in &guard.blocked {
+        let _ = writeln!(
+            out,
+            "  {} for {} more minutes",
+            b.net,
+            b.seconds_left.div_ceil(60)
+        );
+    }
+    out
 }
 
 fn ports(ports: &[u16]) -> String {

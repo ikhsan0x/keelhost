@@ -297,6 +297,47 @@ impl FirewallState {
     pub const MAX_LISTENING: usize = 64;
 }
 
+/// Turns the guard against guessed SSH passwords on or off. No operation
+/// can block an address: only failed logins do that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetSshGuard {
+    pub enabled: bool,
+}
+
+/// Lets a blocked address try again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseSsh {
+    /// As [`SshBlock::net`] names it, or any address in it.
+    pub net: IpNet,
+}
+
+/// An address that failed to log in over SSH too often.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SshBlock {
+    /// One IPv4 address, or an IPv6 /64.
+    pub net: IpNet,
+    pub seconds_left: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SshGuardState {
+    pub enabled: bool,
+    /// False when it is on but sshd's messages cannot be read.
+    pub watching: bool,
+    /// At most [`SshGuardState::MAX_LISTED`], the longest blocks first.
+    pub blocked: Vec<SshBlock>,
+    /// All blocked addresses, listed or not.
+    pub total: u32,
+}
+
+impl SshGuardState {
+    pub const MAX_LISTED: usize = 200;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -316,6 +316,18 @@ pub const WIDEST_IPV6: u8 = 16;
 /// `firewall.status` takes no arguments and only reads.
 pub fn check_firewall_status() {}
 
+/// `ssh_guard.status` and `ssh_guard.set` have no way to name an address,
+/// least of all one to block.
+pub fn check_ssh_guard() {}
+
+/// Lifts one block at a time: an IPv4 address, or an IPv6 address or /64.
+pub fn check_ssh_release(net: &IpNet) -> Result<(), Violation> {
+    if net.prefix() < if net.is_ipv4() { 32 } else { 64 } {
+        return violation(format!("{net} is more than one blocked address"));
+    }
+    Ok(())
+}
+
 /// Rules that are switched off are checked like the others, so nothing
 /// waits in the file for the day the firewall is turned on.
 pub fn check_firewall(
