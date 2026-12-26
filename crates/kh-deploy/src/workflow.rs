@@ -19,11 +19,13 @@ use kh_store::jobs::JobRow;
 use kh_store::{Store, StoreError};
 
 use crate::backup::Backups;
+use crate::images::image_of;
 use crate::source::access::{self, AccessError};
 use crate::source::{ContextKind, FetchError, FetchRequest, Fetcher};
 use crate::{Dns, Helper, HelperError, Probe, app_name, hostnames};
 
 mod database;
+mod disk;
 mod lifecycle;
 mod restore;
 mod rollback;
@@ -82,6 +84,8 @@ pub struct Deployer<H, D, P, F> {
     pub clock: Clock,
     /// Where a volume's files come back from.
     pub backups: Option<Arc<Backups>>,
+    /// Tells the monitor to look at the volumes now, not in a minute.
+    pub volumes_changed: Arc<tokio::sync::Notify>,
 }
 
 impl<H, D, P, F> std::fmt::Debug for Deployer<H, D, P, F> {
@@ -247,7 +251,11 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
         started: Result<(), Failure>,
     ) -> Result<(), Failure> {
         match started {
-            Ok(()) => self.retire_previous(t, id).await,
+            Ok(()) => {
+                self.retire_previous(t, id).await?;
+                self.clean_up(&[]).await;
+                Ok(())
+            }
             Err(f) => {
                 self.remove_container(&t.name, id).await;
                 let _ = self.store.fail_deployment(id, &f.message, self.now());
@@ -270,7 +278,10 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             size_mib: v.size_mib,
         });
         match self.helper.call(op).await.map_err(helper_fail)? {
-            OkDetail::VolumeReady { .. } => Ok(Some(path)),
+            OkDetail::VolumeReady { size_bytes, .. } => {
+                self.record_volume_size(&t.row, size_bytes)?;
+                Ok(Some(path))
+            }
             other => Err(unexpected("volume.ensure", &other)),
         }
     }
@@ -504,6 +515,12 @@ impl<H: Helper, D: crate::Dns, P: Probe, F: Fetcher> Deployer<H, D, P, F> {
             self.remove_database(slug).await?;
         }
         self.store.delete_app(slug.as_str()).map_err(store_fail)?;
+        let images: Vec<_> = deployments
+            .iter()
+            .filter(|d| !d.image_cleaned)
+            .filter_map(|d| Some(image_of(d)?.0))
+            .collect();
+        self.clean_up(&images).await;
         Ok(())
     }
 
@@ -565,6 +582,13 @@ impl<H: Helper, D: Dns, P: Probe, F: Fetcher> Runner for Deployer<H, D, P, F> {
                 };
                 self.restore_volume(app, snapshot, how).await
             }
+            JobKind::GrowVolume {
+                app,
+                database,
+                size_mib,
+            } => self.grow_volume(app, *database, *size_mib).await,
+            JobKind::DestroyVolume { app, database } => self.destroy_volume(app, *database).await,
+            JobKind::CleanImages => self.clean_images().await,
             JobKind::Backup { .. } => Err(Failure::permanent(
                 "this job kind is not supported in this version",
             )),

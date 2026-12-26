@@ -34,8 +34,8 @@ use kh_deploy::backup::Backups;
 use kh_deploy::backup::restic::{Restic, ResticConfig};
 use kh_deploy::source::{GitConfig, GitFetcher};
 use kh_deploy::{
-    AutoDeploy, CloudflareDns, Deployer, DeployerConfig, Dumper, HelperClient, HttpProbe, Monitor,
-    MonitorConfig, Tasks, WebhookNotifier,
+    AutoDeploy, CloudflareDns, Deployer, DeployerConfig, Dumper, HelperClient, HttpProbe, Images,
+    Monitor, MonitorConfig, Tasks, WebhookNotifier,
 };
 use kh_metrics::HostCollector;
 use kh_secrets::MasterKey;
@@ -161,6 +161,7 @@ async fn main() -> anyhow::Result<()> {
     backups
         .recover()
         .context("cleaning up after an interrupted backup")?;
+    let volumes_changed = Arc::new(Notify::new());
     let deployer = Deployer {
         store: store.clone(),
         key: key.clone(),
@@ -178,6 +179,7 @@ async fn main() -> anyhow::Result<()> {
         },
         clock: clock(),
         backups: Some(backups.clone()),
+        volumes_changed: volumes_changed.clone(),
     };
     let worker = kh_jobs::Worker::new(store.clone(), Arc::new(deployer), jobs.clone(), clock());
 
@@ -205,13 +207,21 @@ async fn main() -> anyhow::Result<()> {
         helper.clone(),
         notifier,
         clock(),
-        monitor_config(),
+        MonitorConfig {
+            volumes_changed,
+            ..monitor_config()
+        },
         HostCollector::new("/proc", cfg.state_dir.clone()),
     )
     .context("starting the monitor")?;
+    let images = Images {
+        store: store.clone(),
+        helper: helper.clone(),
+    };
     let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config)
         .with_backups(backups.clone())
         .with_logs(helper.clone())
+        .with_images(Arc::new(images))
         .with_tasks(Arc::new(tasks.clone()))
         .with_repos(repos)
         .with_files(helper, cfg.state_dir.join("uploads"))
