@@ -20,7 +20,7 @@ async fn script(h: &Harness, token: &str, method: &str, uri: &str, body: Option<
     raw(h, token, method, uri, body, &[]).await
 }
 
-async fn raw(
+pub(super) async fn raw(
     h: &Harness,
     token: &str,
     method: &str,
@@ -57,7 +57,12 @@ fn request(name: &str, rights: &[&str], apps: Option<&[&str]>) -> Value {
     json!({"name": name, "rights": rights, "apps": apps, "expires_in_days": 30})
 }
 
-async fn make(h: &mut Harness, name: &str, rights: &[&str], apps: Option<&[&str]>) -> String {
+pub(super) async fn make(
+    h: &mut Harness,
+    name: &str,
+    rights: &[&str],
+    apps: Option<&[&str]>,
+) -> String {
     let r = h
         .call("POST", "/api/tokens", Some(request(name, rights, apps)))
         .await;
@@ -65,7 +70,7 @@ async fn make(h: &mut Harness, name: &str, rights: &[&str], apps: Option<&[&str]
     r.body["token"].as_str().unwrap().to_owned()
 }
 
-async fn step_up(h: &mut Harness) {
+pub(super) async fn step_up(h: &mut Harness) {
     let code = h.code();
     let r = h
         .call("POST", "/api/auth/step-up", Some(json!({"code": code})))
@@ -82,7 +87,7 @@ async fn add_app(h: &mut Harness, slug: &str) {
 }
 
 /// Signed in, with the apps `blog` and `shop`.
-async fn two_apps() -> Harness {
+pub(super) async fn two_apps() -> Harness {
     let mut h = Harness::new("http://127.0.0.1:9");
     h.setup().await;
     add_app(&mut h, "blog").await;

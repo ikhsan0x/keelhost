@@ -1024,6 +1024,7 @@ dependencies = [
  "hex",
  "kh-core",
  "kh-deploy",
+ "kh-mcp",
  "kh-secrets",
  "kh-store",
  "reqwest",

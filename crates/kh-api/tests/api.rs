@@ -37,6 +37,8 @@ mod files;
 mod firewall;
 #[path = "api/git_access.rs"]
 mod git_access;
+#[path = "api/mcp.rs"]
+mod mcp;
 #[path = "api/passkeys.rs"]
 mod passkeys;
 #[path = "api/schedules.rs"]
