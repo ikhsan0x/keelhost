@@ -1,6 +1,7 @@
 // State of the static demo (ADR-0014) and what its handlers share.
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { finishServiceJob } from '#lib/demo/databases.ts';
+import { finishDiskJob } from '#lib/demo/disk.ts';
 import {
 	finishedDeployment, hex, initialState, MIB, nextRun, now, replaced, taskRun, volumeRuns,
 	type DemoSchedule, type DemoState
@@ -39,17 +40,17 @@ export function record(action: string, target: string, detail = '', actor = stat
 export const findApp = (slug?: string) => state.apps.find((a) => a.slug === slug);
 export type App = NonNullable<ReturnType<typeof findApp>>;
 
-export function enqueue(kind: string, app: string): Schemas['JobView'] {
+export function enqueue(kind: string, app: string | null): Schemas['JobView'] {
 	const at = now();
 	const id = state.jobs[0]!.id + 1;
 	const job = { id, kind, app, state: 'queued', attempts: 0, last_error: null, created_at: at, updated_at: at };
 	state.jobs.unshift(job);
-	record('job.enqueue', app, JSON.stringify({ kind, app }));
+	record('job.enqueue', app ?? '', JSON.stringify(app ? { kind, app } : { kind }));
 	return job;
 }
 
 const isControl = (job: Schemas['JobView']) => ['stop', 'start', 'restart'].includes(job.kind);
-const isService = (job: Schemas['JobView']) => /_(database|cache)$/.test(job.kind);
+const isShort = (job: Schemas['JobView']) => /_(database|cache|volume|images)$/.test(job.kind);
 const isDeploy = (job: Schemas['JobView']) => job.kind === 'deploy' || job.kind === 'rollback';
 
 /** Moves background work forward by the clock; runs before every answer. */
@@ -62,12 +63,13 @@ export function advance(): void {
 			Object.assign(job, { state: 'running', attempts: 1, updated_at: t });
 			if (isDeploy(job) && deployment) deployment.state = 'starting';
 		}
-		if (job.state === 'running' && age >= (isControl(job) || isService(job) ? CONTROL_SECS : DEPLOY_SECS)) {
+		if (job.state === 'running' && age >= (isControl(job) || isShort(job) ? CONTROL_SECS : DEPLOY_SECS)) {
 			Object.assign(job, { state: 'succeeded', updated_at: t });
 			if (isDeploy(job)) finishDeploy(job.app!, t);
 			if (isControl(job)) finishControl(job, t);
 			const app = findApp(job.app ?? '');
 			if (app) finishServiceJob(app, job.kind);
+			finishDiskJob(job);
 		}
 	}
 	advanceSchedules(t);

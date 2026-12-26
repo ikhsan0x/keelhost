@@ -149,6 +149,11 @@ pub(crate) async fn overview(
     State(state): State<AppState>,
     _auth: Authed,
 ) -> ApiResult<Json<Overview>> {
+    Ok(Json(snapshot(&state)?))
+}
+
+/// The latest samples and open alerts.
+pub(crate) fn snapshot(state: &AppState) -> ApiResult<Overview> {
     let host = state.metrics.latest_host()?.map(|h| HostNow {
         at: h.at,
         cpu_pct: h.cpu_pct,
@@ -198,11 +203,11 @@ pub(crate) async fn overview(
         .into_iter()
         .map(AlertView::from)
         .collect();
-    Ok(Json(Overview {
+    Ok(Overview {
         host,
         apps,
         open_alerts,
-    }))
+    })
 }
 
 #[utoipa::path(get, path = "/api/metrics/host", tag = "monitoring", params(RangeQuery),

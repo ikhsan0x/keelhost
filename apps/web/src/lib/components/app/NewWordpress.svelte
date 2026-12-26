@@ -105,8 +105,8 @@
 		</div>
 	</details>
 	<p class="muted">
-		This reserves {((form.volume + form.database) / 1024).toFixed(1)} GiB of disk right away. The sizes cannot be changed
-		later from the panel.
+		This reserves {((form.volume + form.database) / 1024).toFixed(1)} GiB of disk right away. You can make both larger later,
+		not smaller.
 	</p>
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 	<div class="modal-actions">

@@ -119,8 +119,27 @@ fuzz_target!(|data: &[u8]| {
         Operation::DatabaseReadDump(args) => {
             let _ = invariants::check_read_dump(args);
         }
-        Operation::VolumeEnsure(args) => {
+        Operation::VolumeEnsure(args) | Operation::VolumeGrow(args) => {
             let _ = invariants::check_ensure_volume(args);
+        }
+        Operation::VolumeDestroy(args) => {
+            if invariants::check_destroy_volume(args).is_ok() {
+                // It names exactly one image, directly in the image directory.
+                let id = keelhost_helper::volume::VolumeId::new(&args.app, args.kind);
+                let p = keelhost_helper::volume::paths(std::path::Path::new("/v"), &id);
+                assert_eq!(p.image.parent(), Some(std::path::Path::new("/v/images")));
+                assert_eq!(p.mount.parent(), Some(std::path::Path::new("/v/mnt")));
+            }
+        }
+        Operation::DockerCleanImages(args) => {
+            if invariants::check_clean_images(args).is_ok() {
+                // What a container uses stays, whatever is asked for.
+                let image = serde_json::json!({ "Id": "sha256:1", "RepoTags": [], "RepoDigests":
+                    args.drop.iter().map(|i| i.as_str()).collect::<Vec<_>>() });
+                let usage = serde_json::json!({ "Images": [image] });
+                let in_use = std::collections::BTreeSet::from(["sha256:1".to_owned()]);
+                assert!(keelhost_helper::images::unwanted(&usage, &in_use, args).is_empty());
+            }
         }
         Operation::VolumeListDir(args) => {
             let _ = invariants::check_list_dir(args);

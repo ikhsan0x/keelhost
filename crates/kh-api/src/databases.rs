@@ -62,7 +62,7 @@ pub(crate) struct DatabaseBody {
     /// Cannot change while the database exists. PostgreSQL if left out.
     #[serde(default)]
     pub(crate) engine: Engine,
-    /// Size of its volume, at least 512. Cannot change later.
+    /// Size of its volume, at least 512. It can be made larger later.
     pub(crate) size_mib: u32,
     /// Memory limit (128 to 16384).
     pub(crate) memory_mib: u32,
@@ -156,7 +156,7 @@ pub(crate) fn check_size(state: &AppState, slug: &str, size_mib: u32) -> ApiResu
     };
     match have {
         Some(have) if have != u64::from(size_mib) => Err(ApiError::Conflict(format!(
-            "the data of {slug}'s database is on a volume of {have} MiB; its size cannot change yet"
+            "the data of {slug}'s database is on a volume of {have} MiB; ask for that size, and make it larger afterwards"
         ))),
         _ => Ok(()),
     }

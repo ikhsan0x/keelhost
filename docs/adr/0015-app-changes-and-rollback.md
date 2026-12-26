@@ -61,9 +61,9 @@ Option 2, and edits that wait for the next deploy, except domains.
   made by the newer version stay. The confirmation says so.
 - The app's source is not rolled back. The next deploy uses the source in
   Settings, which may be the version that was just rolled back from.
-- Images are not pruned yet, so every earlier version can be run again and
-  disk use grows with every build. A later cleanup has to keep the images it
-  wants to offer for rollback.
+- Images were not pruned at first, so disk use grew with every build. Since
+  ADR-0031 only the last few versions of an app keep their image and can be
+  run again.
 - DNS records of a domain that was removed from an app are not deleted.
 - An app shows its saved settings, which may be newer than the ones the
   running container started with.

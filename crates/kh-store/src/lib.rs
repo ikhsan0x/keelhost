@@ -10,12 +10,14 @@ pub mod account;
 pub mod alerts;
 pub mod app_edit;
 pub mod apps;
+pub mod assistant;
 pub mod audit;
 pub mod auth;
 pub mod auto_deploy;
 pub mod backups;
 pub mod caches;
 pub mod databases;
+pub mod disk;
 pub mod jobs;
 pub mod kv;
 pub mod metrics;
@@ -108,12 +110,20 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/state/0012_backup_volumes.sql"),
     ),
     (
+        "0013_assistant",
+        include_str!("../../../migrations/state/0013_assistant.sql"),
+    ),
+    (
         "0014_web_protection",
         include_str!("../../../migrations/state/0014_web_protection.sql"),
     ),
     (
         "0016_app_services",
         include_str!("../../../migrations/state/0016_app_services.sql"),
+    ),
+    (
+        "0017_image_cleanup",
+        include_str!("../../../migrations/state/0017_image_cleanup.sql"),
     ),
 ];
 

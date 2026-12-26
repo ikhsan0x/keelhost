@@ -7,7 +7,8 @@ MariaDB 12.3, and one Redis (ADR-0027). Only that app can reach them: at
 ## Create one
 
 1. Pick one under **New app**, or open the app's **Database** tab. Choose the
-   engine, the size of its volume (it cannot change later) and the memory
+   engine, the size of its volume (you can make it
+   larger later, not smaller) and the memory
    limit, and press **Create database**.
 2. When it is running, press **Deploy**. From then on the app has
    `DATABASE_URL` and `DB_URL` (the same address), and:
@@ -93,7 +94,9 @@ Delete the directory when every app works.
 - The Database tab shows the last line the server wrote; `docker logs` has
   the rest.
 - **Volume full** ("No space left on device"): the server stops and starts
-  over. Free space by deleting data, right after a start.
+  over. Make the volume larger under **Size** in the Database tab. The
+  database finds the new space by itself. Restarting PostgreSQL afterwards also lets
+  its log use more of the space, which helps with many writes.
 - **Out of memory**: raise the memory limit.
 - **"password authentication failed"** after moving volumes by hand: the
   volume was made with another password. Set the panel's one again with
@@ -116,13 +119,8 @@ docker exec -it kh-cache-<app> redis-cli
 
 ## Delete the data for good
 
-Removing a database keeps its volume. To delete it, remove the database in
-the panel first, then on the server:
-
-```sh
-umount /var/lib/keelhost-volumes/mnt/<app>.db
-```
-
-```sh
-rm /var/lib/keelhost-volumes/images/<app>.db.img
-```
+Removing a database keeps its volume. To delete the data as well, remove the
+database first, then open the **Storage** page and press **Delete** next to
+`<app> (database)`. Take a dump before you remove the database if you may
+need the data: the panel does not back up a database's volume, only dumps of
+a running database.

@@ -47,9 +47,14 @@ impl From<JobRow> for JobView {
 /// Queues a job, records it and wakes the worker.
 pub(crate) fn enqueue(state: &AppState, auth: &Authed, kind: &JobKind) -> ApiResult<JobView> {
     let json = serde_json::to_string(kind).map_err(|e| ApiError::Internal(e.to_string()))?;
-    let app = kind.app().as_str();
-    let id = state.store.enqueue_job(&json, Some(app), state.now())?;
-    state.audit(&auth.username, "job.enqueue", app, &json)?;
+    let app = kind.app().map(kh_core::AppSlug::as_str);
+    let id = state.store.enqueue_job(&json, app, state.now())?;
+    state.audit(
+        &auth.username,
+        "job.enqueue",
+        app.unwrap_or_default(),
+        &json,
+    )?;
     state.jobs.notify_one();
     let row = state.store.job(id)?.ok_or(ApiError::NotFound)?;
     Ok(row.into())

@@ -80,8 +80,10 @@ each panel page and the build logs.
    Audit log, Backups, Settings) without console or server errors. Then
    three deploys: an image with a 64 MiB volume, a Git repository with a
    Dockerfile, and a static site from Git. Each must reach `live`; the
-   containers must run and the volume must be mounted. The audit log hash
-   chain must verify.
+   containers must run and the volume must be mounted. Then the volume grows
+   to 128 MiB while its app runs, old images are removed without touching a
+   live app, and the volume of a fourth app is deleted after that app. The
+   audit log hash chain must verify.
 9. HTTPS: each app has a name under `<ip-with-dashes>.sslip.io`, which
    points at the server, so Caddy can get a real Let's Encrypt certificate
    over HTTP-01 without Cloudflare. Let's Encrypt limits how many
@@ -108,6 +110,8 @@ each panel page and the build logs.
   `ip6tables` rule is checked.
 - Backups and restore without the `E2E_S3_*` secrets, and so restic 0.14 on
   Debian 12.
+- Questions to the AI: needs a provider and its key. Only the assistant's own
+  checks run.
 - Private Git repositories: needs a repository and its token.
 - The host firewall over IPv6 from outside, and turning it on from the panel.
   The firewall checks above were added on 2026-12-26 and have not run yet.

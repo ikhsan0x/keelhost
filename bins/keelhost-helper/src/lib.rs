@@ -14,7 +14,8 @@
 //! database (protocol v9, ADR-0019), and the server's own firewall
 //! (protocol v10, ADR-0022) with the SSH guard (v12, ADR-0028), and
 //! the web protection of an app (v13, ADR-0029), and whole volumes for
-//! backups (v14, ADR-0023).
+//! backups (v14, ADR-0023), and growing and deleting volumes and cleaning
+//! up images (v16, ADR-0030 and ADR-0031).
 
 pub mod archive;
 pub mod cache;
@@ -28,6 +29,7 @@ pub mod dumps;
 pub mod files;
 pub mod firewall;
 pub mod http1;
+pub mod images;
 pub mod invariants;
 pub mod lifecycle;
 pub mod logs;

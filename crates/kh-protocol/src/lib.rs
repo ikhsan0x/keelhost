@@ -11,6 +11,7 @@
 //! crate only turns bytes into messages and back.
 
 mod database;
+mod disk;
 mod error;
 mod files;
 mod firewall;
@@ -21,6 +22,7 @@ mod task;
 mod types;
 
 pub use database::{DatabaseEngine, DbPassword, ReadDump, RunCache, RunDatabase};
+pub use disk::{CleanImages, DestroyVolume};
 pub use error::ProtocolError;
 pub use files::{
     FileEntry, FileKind, FileVersion, HexBytes, ListDir, MakeDir, ReadFile, RemovePath, RenamePath,

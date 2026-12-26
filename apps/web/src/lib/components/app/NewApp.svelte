@@ -86,7 +86,7 @@
 				Database size in MiB <input type="number" bind:value={databaseMib} min="512" max="1048576" required />
 			</label>
 			<p class="muted">
-				Only this app can reach it, through <code>DATABASE_URL</code>. The size cannot be changed later.
+				Only this app can reach it, through <code>DATABASE_URL</code>. You can make it larger later, not smaller.
 			</p>
 		{/if}
 		<label><input type="checkbox" bind:checked={withRedis} /> Add Redis (a cache in memory)</label>
@@ -104,7 +104,7 @@
 			Size in MiB <input type="number" bind:value={volumeMib} min="64" max="1048576" required />
 		</label>
 		<p class="muted">
-			The size is the app's disk quota and cannot be changed later from the panel. The data stays on the server if
+			The size is the app's disk quota. You can make it larger later, not smaller. The data stays on the server if
 			the app is deleted.
 		</p>
 	{/if}

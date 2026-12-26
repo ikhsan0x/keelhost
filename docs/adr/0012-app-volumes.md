@@ -87,8 +87,8 @@ Option 3, one fixed-size ext4 image per app.
   point: free disk space shown to the panel is real.
 - Each app with a volume uses one loop device (the kernel default allows
   many; `loop` is loaded at boot by the installer).
-- Growing or shrinking a volume and deleting it from the panel are not done
-  yet. (Update: ADR-0023 adds volumes to the backups.)
+- Shrinking a volume is not done. (Updates: ADR-0023 adds volumes to the
+  backups; ADR-0030 makes them larger and deletes them from the panel.)
 - Docker anonymous volumes from an image's `VOLUME` lines still live in
   Docker's data root without a limit. Refusing such images would break many
   common images; a later change can mount the app's volume over them.

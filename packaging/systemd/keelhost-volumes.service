@@ -1,5 +1,5 @@
 [Unit]
-Description=Keelhost app volumes (mounts each app's volume image)
+Description=Keelhost app volumes (mounts, enlarges and unmounts volume images)
 Documentation=https://github.com/ikhsan0x/keelhost/blob/main/docs/adr/0012-app-volumes.md
 # Mount volumes before Docker starts so containers restored at boot find
 # their data. Without the mount, the bind source is missing and Docker
@@ -7,6 +7,10 @@ Documentation=https://github.com/ikhsan0x/keelhost/blob/main/docs/adr/0012-app-v
 After=local-fs.target
 Before=docker.service
 ConditionPathIsDirectory=/var/lib/keelhost-volumes
+# The helper asks for a run by writing a file that keelhost-volumes.path
+# watches, once per new, enlarged or deleted volume. A few requests in a row
+# are normal and must not end in "start request repeated too quickly".
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -18,7 +22,9 @@ ExecStart=/usr/lib/keelhost/keelhost-helper mount-volumes --volume-dir /var/lib/
 # mounts only regular, root-owned image files from the directory above,
 # each on its own mount point, with nosuid,nodev,noexec.
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_SYS_ADMIN
+# CAP_SYS_ADMIN mounts. CAP_SYS_RESOURCE is what ext4 asks for before it
+# enlarges a mounted filesystem (ADR-0030).
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RESOURCE
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 SystemCallFilter=@system-service @mount
 SystemCallArchitectures=native

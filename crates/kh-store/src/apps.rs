@@ -88,12 +88,22 @@ pub struct DeploymentRow {
     pub container_port: Option<u16>,
     /// The deployment this one repeats, for a rollback.
     pub rollback_of: Option<i64>,
+    /// The cleanup has given up its image.
+    pub image_cleaned: bool,
 }
 
+/// What the name of every image built on this server begins with.
+pub const BUILT_IMAGE_PREFIX: &str = "keelhost.invalid/";
+
 impl DeploymentRow {
-    /// Only a version that was live and has been replaced can be run again.
+    /// Only a version that was live and has been replaced can be run again,
+    /// and only while its image can be had: no registry has one that was
+    /// built here.
     pub fn can_roll_back(&self) -> bool {
-        self.state == state::SUPERSEDED && self.image.is_some() && self.container_port.is_some()
+        let image = self.image.as_deref();
+        self.state == state::SUPERSEDED
+            && self.container_port.is_some()
+            && image.is_some_and(|i| !(self.image_cleaned && i.starts_with(BUILT_IMAGE_PREFIX)))
     }
 }
 
@@ -120,11 +130,12 @@ fn deployment(r: &Row<'_>) -> rusqlite::Result<DeploymentRow> {
         image: r.get(9)?,
         container_port: r.get(10)?,
         rollback_of: r.get(11)?,
+        image_cleaned: r.get(12)?,
     })
 }
 
 const DEPLOYMENT_COLS: &str = "id, app_slug, state, image_digest, host_port, error, created_at, \
-     finished_at, source_commit, image, container_port, rollback_of";
+     finished_at, source_commit, image, container_port, rollback_of, image_cleaned";
 
 pub(crate) fn is_unique_violation(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, _)
@@ -219,7 +230,7 @@ impl Store {
     }
 
     /// Sets or replaces the app's volume. Returns false if there is no
-    /// such app. Callers keep the size fixed once a volume exists.
+    /// such app. Callers do not change the size of a volume that exists.
     pub fn set_app_volume(&self, slug: &str, volume: &AppVolume, now: i64) -> Result<bool> {
         Ok(self.conn().execute(
             "UPDATE apps SET volume_json = ?2, updated_at = ?3 WHERE slug = ?1",

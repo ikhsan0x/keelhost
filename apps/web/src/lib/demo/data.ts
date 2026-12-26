@@ -54,8 +54,10 @@ export type DemoState = {
 	backups: Omit<Schemas['BackupOverview'], 'running' | 'restoring'>;
 	schedules: DemoSchedule[];
 	firewall: DemoFirewall;
-	/** Volumes whose app was deleted. */
+	/** Volumes that no app or database has any more. */
 	leftovers: { app: string; database: boolean; size_bytes: number; used_bytes: number }[];
+	/** `unused`: images no app ever needs again; `gone`: digests a cleanup removed. */
+	images: { keep_versions: number; unused: number; gone: string[] };
 };
 
 /** Stable pseudo-random hex, so ids look real but never change. */
@@ -407,7 +409,8 @@ export function initialState(): DemoState {
 		},
 		backups: backups(t),
 		firewall: initialFirewall(),
-		leftovers: [{ app: 'old-wiki', database: false, size_bytes: 2 * GIB, used_bytes: 640 * MIB }]
+		leftovers: [{ app: 'old-wiki', database: false, size_bytes: 2 * GIB, used_bytes: 640 * MIB }],
+		images: { keep_versions: 5, unused: 3, gone: [] }
 	};
 }
 

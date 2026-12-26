@@ -109,6 +109,8 @@ async fn a_template_keeps_its_source_volume_path_and_engine() {
     assert_eq!(r.status, StatusCode::CONFLICT);
     let r = h.call("PUT", uri, volume("/var/www/html")).await;
     assert_eq!(r.status, StatusCode::OK);
+    let r = h.call("DELETE", uri, None).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "the site is in it");
 
     h.store.delete_database("site").unwrap();
     let database = |engine| Some(json!({"engine": engine, "size_mib": 1024, "memory_mib": 256}));

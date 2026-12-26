@@ -5,11 +5,13 @@
 mod account;
 mod app_edit;
 mod apps;
+mod assistant;
 mod auth;
 mod backups;
 mod challenges;
 mod credentials;
 mod databases;
+mod disk;
 mod error;
 mod files;
 mod firewall;
@@ -75,6 +77,7 @@ async fn healthz() -> Json<Health> {
         (name = "monitoring", description = "Metrics, alerts and the audit log"),
         (name = "firewall", description = "The server's own inbound firewall"),
         (name = "backups", description = "Off-site backups with restic"),
+        (name = "assistant", description = "Checks, questions to the AI and the plans they propose"),
         (name = "system")
     )
 )]
@@ -103,6 +106,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(databases::make_dump, databases::download_dump))
         .routes(routes!(databases::put_cache, databases::delete_cache))
         .routes(routes!(templates::create_wordpress))
+        .routes(routes!(disk::grow_database))
         .routes(routes!(schedules::put_auto_deploy))
         .routes(routes!(
             schedules::list_schedules,
@@ -121,8 +125,13 @@ fn api() -> OpenApiRouter<AppState> {
             git_access::put_git_access,
             git_access::delete_git_access
         ))
-        .routes(routes!(apps::put_volume))
+        .routes(routes!(apps::put_volume, disk::detach_volume))
+        .routes(routes!(disk::grow_volume))
         .routes(routes!(apps::list_volumes))
+        .routes(routes!(disk::delete_volume))
+        .routes(routes!(disk::list_images))
+        .routes(routes!(disk::put_image_settings))
+        .routes(routes!(disk::clean_images))
         .routes(routes!(files::list_files, files::remove_file))
         .merge(file_bodies())
         .routes(routes!(files::make_folder))
@@ -153,6 +162,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::list_snapshots))
         .routes(routes!(backups::list_volume_snapshots))
         .routes(routes!(backups::restore_volume))
+        .merge(assistant::routes())
         .routes(routes!(firewall::get_firewall, firewall::put_firewall))
         .routes(routes!(firewall::confirm_firewall))
         .routes(routes!(firewall::revert_firewall))

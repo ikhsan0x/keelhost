@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AccountSecurity from '#lib/components/account/AccountSecurity.svelte';
+	import Provider from '#lib/components/assistant/Provider.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.ts';
 	import { api, message, type Schemas } from '#lib/panel.svelte.ts';
 	import { perform } from '#lib/perform.ts';
@@ -157,6 +158,7 @@
 			</button>
 		</form>
 	</section>
+	<Provider />
 </div>
 
 <h2 class="text-lg mt-4" id="security">Account security</h2>

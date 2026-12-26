@@ -30,6 +30,8 @@ use serde_json::json;
 
 #[path = "helper_docker/database.rs"]
 mod database;
+#[path = "helper_docker/images.rs"]
+mod images;
 #[path = "helper_docker/tasks.rs"]
 mod tasks;
 #[path = "helper_docker/volume_backup.rs"]
@@ -778,11 +780,8 @@ fn mount_unit(config: VolumeConfig, stop: Arc<AtomicBool>) -> std::thread::JoinH
         let sync = keelhost_helper::volume::sync_path(&config.dir);
         while !stop.load(Ordering::Relaxed) {
             if sync.exists() {
-                let failed = keelhost_helper::volume::mount_all(
-                    &config,
-                    std::path::Path::new("/usr/bin/mount"),
-                )
-                .unwrap();
+                let tools = keelhost_helper::volume::Tools::default();
+                let failed = keelhost_helper::volume::mount_all(&config, &tools).unwrap();
                 assert_eq!(failed, 0, "a volume could not be mounted");
             }
             std::thread::sleep(Duration::from_millis(100));

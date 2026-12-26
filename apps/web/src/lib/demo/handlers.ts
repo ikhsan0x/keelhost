@@ -3,8 +3,10 @@
 import type { Schemas } from '#lib/panel.svelte.ts';
 import { accountRoutes } from '#lib/demo/account.ts';
 import { appRoutes } from '#lib/demo/apps.ts';
+import { assistantRoutes } from '#lib/demo/assistant.ts';
 import { backupVolumeRoutes, restoring } from '#lib/demo/backups.ts';
 import { databaseRoutes } from '#lib/demo/databases.ts';
+import { diskRoutes } from '#lib/demo/disk.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
 import { firewallRoutes } from '#lib/demo/firewall.ts';
 import { scheduleRoutes } from '#lib/demo/schedules.ts';
@@ -80,8 +82,10 @@ export const routes: Record<string, Handler> = {
 	'GET /api/audit/verify': () => ok({ intact: true } satisfies Schemas['AuditVerification']),
 
 	...appRoutes,
+	...assistantRoutes,
 	...backupVolumeRoutes,
 	...databaseRoutes,
+	...diskRoutes,
 	...fileRoutes,
 	...firewallRoutes,
 	...scheduleRoutes,

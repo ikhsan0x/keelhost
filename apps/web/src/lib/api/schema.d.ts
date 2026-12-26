@@ -272,6 +272,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{slug}/database/grow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["grow_database"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{slug}/deploy": {
         parameters: {
             query?: never;
@@ -602,6 +618,22 @@ export interface paths {
         get?: never;
         put: operations["put_volume"];
         post?: never;
+        delete: operations["detach_volume"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{slug}/volume/grow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["grow_volume"];
         delete?: never;
         options?: never;
         head?: never;
@@ -633,6 +665,134 @@ export interface paths {
         };
         get?: never;
         put: operations["put_web_protection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_assistant"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_enabled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/plans/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approve_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/plans/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_provider"];
+        post?: never;
+        delete: operations["delete_provider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/provider/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_assistant_runs"];
+        put?: never;
+        post: operations["start_assistant_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_assistant_run"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -970,6 +1130,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_images"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/images/clean": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["clean_images"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/images/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_image_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -1247,6 +1455,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/volumes/{app}/{of}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_volume"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1353,6 +1577,42 @@ export interface components {
              *     app does not send itself.
              */
             enabled: boolean;
+        };
+        ApprovePlan: {
+            /** @description `plan_hash` of the plan as it was shown. */
+            plan_hash: string;
+        };
+        AssistantRunView: {
+            /** @description Plain text written by the AI. Never render it as HTML or Markdown. */
+            answer?: string | null;
+            app?: string | null;
+            /** Format: int64 */
+            created_at: number;
+            error?: string | null;
+            /** @description What Keelhost's own checks found, most severe first. */
+            findings: components["schemas"]["FindingView"][];
+            /** Format: int64 */
+            finished_at?: number | null;
+            /** Format: int64 */
+            id: number;
+            model?: string | null;
+            plans: components["schemas"]["PlanView"][];
+            /** @description Absent for a check without the AI. */
+            question?: string | null;
+            /** @description running, done or failed. */
+            state: string;
+            /** @description Open alerts the checks have no explanation for. */
+            unexplained: string[];
+        };
+        AssistantView: {
+            /** @description False after `keel ai off` or the switch here. Checks still work. */
+            enabled: boolean;
+            provider?: components["schemas"]["ProviderView"] | null;
+            /**
+             * Format: int64
+             * @description Since 00:00 UTC.
+             */
+            tokens_today: number;
         };
         AuditEventView: {
             action: string;
@@ -1492,7 +1752,7 @@ export interface components {
             memory_mib: number;
             /**
              * Format: int32
-             * @description Size of its volume, at least 512. Cannot change later.
+             * @description Size of its volume, at least 512. It can be made larger later.
              */
             size_mib: number;
         };
@@ -1550,6 +1810,9 @@ export interface components {
             /** Format: int64 */
             bytes: number;
         };
+        EnabledBody: {
+            enabled: boolean;
+        };
         /**
          * @description Which database server an app has.
          * @enum {string}
@@ -1595,6 +1858,16 @@ export interface components {
              * @description `offset` of the next page, if there is one.
              */
             next?: number | null;
+        };
+        FindingView: {
+            advice: string[];
+            app?: string | null;
+            detail: string;
+            /** @description Name of the runbook, e.g. `out_of_memory`. */
+            runbook: string;
+            /** @description critical, warning or info. */
+            severity: string;
+            title: string;
         };
         FirewallChange: {
             /**
@@ -1660,6 +1933,13 @@ export interface components {
             /** Format: int64 */
             saved_at: number;
         };
+        GrowBody: {
+            /**
+             * Format: int32
+             * @description The new size, more than the volume has now (at most 1048576).
+             */
+            size_mib: number;
+        };
         Health: {
             status: string;
             version: string;
@@ -1701,6 +1981,35 @@ export interface components {
             net_rx_bps: number;
             /** Format: double */
             net_tx_bps: number;
+        };
+        ImageSettings: {
+            /**
+             * Format: int32
+             * @description Earlier versions to keep for each app (1 to 50).
+             */
+            keep_versions: number;
+        };
+        /** @description Images on the server, whoever they belong to. */
+        ImagesView: {
+            /** Format: int32 */
+            count: number;
+            /**
+             * Format: int32
+             * @description How many earlier versions of each app stay ready for a rollback.
+             */
+            keep_versions: number;
+            /**
+             * Format: int32
+             * @description How many of them no app needs.
+             */
+            removable: number;
+            /**
+             * Format: int64
+             * @description Space that removing those frees, at least.
+             */
+            removable_bytes: number;
+            /** Format: int64 */
+            total_bytes: number;
         };
         JobView: {
             app?: string | null;
@@ -1868,8 +2177,71 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        PlanView: {
+            approved_by?: string | null;
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description Position of the finding this belongs to, for a runbook's plan.
+             */
+            finding?: number | null;
+            /** Format: int64 */
+            id: number;
+            /** @description runbook or ai. */
+            origin: string;
+            /** @description Send it back to approve exactly this plan. */
+            plan_hash: string;
+            /** @description low, medium or high. */
+            risk: string;
+            /** @description proposed, running, succeeded, failed, dismissed or expired. */
+            state: string;
+            /** @description What will happen, in order, in Keelhost's own words. */
+            steps: string[];
+            /**
+             * Format: int32
+             * @description How many steps are done.
+             */
+            steps_done: number;
+            /** @description Written by whoever proposed it. What counts is `steps`. */
+            summary: string;
+        };
         /** @enum {string} */
         PortTransport: "tcp" | "udp";
+        ProviderBody: {
+            /** @description Never returned. Leave it out to keep the one stored for this host. */
+            api_key?: string | null;
+            /**
+             * @description Address of an OpenAI-compatible API, with its version, e.g.
+             *     `https://api.example.com/v1`. Must be public and use HTTPS.
+             */
+            base_url: string;
+            /**
+             * Format: int64
+             * @description Tokens per day (UTC), 10000 to 100000000.
+             */
+            daily_tokens: number;
+            model: string;
+            /**
+             * @description Lets the AI read app and build logs. Secrets Keelhost knows are
+             *     removed first, but logs can hold other private data.
+             */
+            share_logs: boolean;
+        };
+        ProviderTest: {
+            /**
+             * @description The model used the tool it was given. Without that it can only
+             *     answer from what Keelhost's own checks found.
+             */
+            uses_tools: boolean;
+        };
+        ProviderView: {
+            base_url: string;
+            /** Format: int64 */
+            daily_tokens: number;
+            model: string;
+            /** @description App and build log lines may be sent to the provider. */
+            share_logs: boolean;
+        };
         RecoverBegin: {
             /** @description Printed by `keel recover` on the server. */
             token: string;
@@ -2057,6 +2429,15 @@ export interface components {
             /** @description As in `blocked`, or one address in it. */
             address: string;
         };
+        StartRun: {
+            /** @description Look at this app only. */
+            app?: string | null;
+            /**
+             * @description A question for the AI, at most 2000 characters. Without one, only
+             *     Keelhost's own checks run and nothing leaves the server.
+             */
+            question?: string | null;
+        };
         StepUp: {
             code?: string | null;
             passkey?: components["schemas"]["PasskeyAnswer"] | null;
@@ -2175,8 +2556,8 @@ export interface components {
             source: components["schemas"]["SourceBody"];
         };
         /**
-         * @description A persistent volume for the app (ADR-0012). Its size is fixed once the
-         *     volume exists and is also the app's disk quota.
+         * @description A persistent volume for the app (ADR-0012). Its size is also the app's
+         *     disk quota, and can only grow once the volume exists.
          */
         VolumeBody: {
             /**
@@ -2202,6 +2583,16 @@ export interface components {
         /** @description A volume on this server, with or without an app. */
         VolumeListItem: {
             app: string;
+            /** @description An app or a database is set up to use it. Any other can be deleted. */
+            attached: boolean;
+            /**
+             * Format: int64
+             * @description When a backup last held it. Always absent for a database, which is
+             *     backed up as a dump.
+             */
+            backed_up_at?: number | null;
+            /** @description A job for this app waits or runs. */
+            busy: boolean;
             /** @description The volume of the app's database, not the app's own. */
             database: boolean;
             /** @description False when the app or its database was deleted and the data kept. */
@@ -3168,6 +3559,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no database */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    grow_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrowBody"];
+            };
+        };
+        responses: {
+            /** @description Queued. The database keeps running */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Not more than it has now */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Step-up required */
@@ -4614,7 +5067,118 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The size of an existing volume cannot change */
+            /** @description An existing volume has another size */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detach_volume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved; from the next deploy on the app runs without it. The data is kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no volume, or comes from a template that needs it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    grow_volume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description App slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrowBody"];
+            };
+        };
+        responses: {
+            /** @description Queued. The app keeps running */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Not more than it has now */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The app has no volume */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4726,6 +5290,362 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_assistant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_enabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnabledBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantView"];
+                };
+            };
+            /** @description Turning it on needs a step-up */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Plan id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovePlan"];
+            };
+        };
+        responses: {
+            /** @description Its steps run one after the other */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not waiting any more, too old, or it no longer fits the server */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    dismiss_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Plan id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not waiting any more */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderBody"];
+            };
+        };
+        responses: {
+            /** @description Saved; the key is stored encrypted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Settings and key deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderTest"];
+                };
+            };
+            /** @description The AI is off or not set up, or the daily limit is reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The provider's error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_assistant_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The last 20, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantRunView"][];
+                };
+            };
+        };
+    };
+    start_assistant_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartRun"];
+            };
+        };
+        responses: {
+            /** @description Started; ask for its result */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantRunView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such app */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another run is under way, or the AI is off or not set up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_assistant_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Run id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantRunView"];
                 };
             };
             404: {
@@ -5615,6 +6535,109 @@ export interface operations {
             };
         };
     };
+    list_images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImagesView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The helper or Docker did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    clean_images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. It runs between deploys */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_image_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageSettings"];
+            };
+        };
+        responses: {
+            /** @description Saved; applies from the next cleanup on */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_jobs: {
         parameters: {
             query?: never;
@@ -6229,6 +7252,58 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_volume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of the app, which may be deleted */
+                app: string;
+                /** @description `app` or `database` */
+                of: "app" | "database";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. Everything in the volume is deleted for good */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Step-up required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description There is no such volume */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description An app or a database uses it, or a backup is running */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

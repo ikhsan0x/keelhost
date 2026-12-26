@@ -59,8 +59,10 @@ Working now (alpha):
   container with a time limit, with history, output and an alert on failure.
 - **HTTPS** through Caddy. With a Cloudflare API token, deploys also create
   the DNS records for each domain.
-- **Volumes**: one persistent directory per app, with a fixed size limit,
-  and a file manager for what is in it.
+- **Volumes**: one persistent directory per app, with a fixed size limit
+  that you can raise while the app runs, and a file manager for what is in it.
+- **Old images** go by themselves after a deploy. The last 5 versions of each
+  app stay for a rollback; you can change that number.
 - **Databases**: a PostgreSQL or MariaDB server per app, reachable by that app
   only, with dumps, and a Redis per app for caching.
 - **WordPress** in one form: the site, its database and HTTPS, already set up
@@ -72,6 +74,11 @@ Working now (alpha):
 - **Monitoring**: host and container charts, alerts (disk full, memory or
   CPU high, app down, restart loop, out of memory, volume almost full,
   database or Redis down, backup or scheduled task failed), and one HTTPS webhook for Slack or Discord.
+- **Assistant**: finds known causes (crashes, out of memory, wrong port,
+  failed deploys, full disks, missing DNS) without any AI, and proposes plans
+  that run only after you approve them. Optionally ask questions to an AI
+  model of your choice, with your own key; app logs stay on the server unless
+  you share them.
 - **Security**: login with a password plus an authenticator app or a passkey,
   recovery codes, `keel recover` for a lost account, a fresh second factor for
   risky actions, a hash-chained audit log, secrets sealed with a master key
@@ -84,10 +91,8 @@ Working now (alpha):
 - **Updates**: `keel update` installs a newer release after checking its
   signature, and goes back by itself when the new version does not start.
 
-Planned, not built yet: the AI operations layer and MCP server (AI may only
-propose plans that you approve), `keel lockdown` and `keel ai off`, remote
-nodes, and releases for arm64. Architecture
-decisions are in [docs/adr/](docs/adr/README.md).
+Planned, not built yet: an MCP server, `keel lockdown`, remote nodes, and
+releases for arm64. Architecture decisions are in [docs/adr/](docs/adr/README.md).
 
 ## How it works
 
@@ -259,8 +264,8 @@ On the **Apps** page, fill in **New app**:
    to make one on GitHub, GitLab, Bitbucket and Forgejo.
 3. One or more domains, for example `app.example.com`.
 4. Optional: **Keep data in a volume**, with the path inside the container
-   (for example `/data`) and the size in MiB. The size cannot be changed
-   later from the panel.
+   (for example `/data`) and the size in MiB. You can make it larger
+   later, not smaller.
 
 Press **Create**, open the app, and press **Deploy**. The deploy creates the
 DNS records (with a Cloudflare token), pulls or builds the image, starts the
@@ -276,7 +281,8 @@ environment variables are hidden in the app's output, but secrets the app
 prints in another form are not.
 The **Settings** tab changes the source, port, limits and domains. New domains
 apply right away, the rest on the next deploy. **Roll back** in Deployments
-runs an earlier version again.
+runs an earlier version again. The **Storage** page lists all volumes and
+images, and deletes what you no longer need.
 When a deploy fails, see [docs/runbooks/git-builds.md](docs/runbooks/git-builds.md)
 for builds and [docs/runbooks/volumes.md](docs/runbooks/volumes.md) for
 volumes.
@@ -405,8 +411,9 @@ Run on the server over SSH. `keel help` prints the same list.
 | `keel ssh harden [--root-login no\|prohibit-password] [--minutes N] [--dry-run]` | Key-only SSH logins, rolled back after N minutes (default 10) unless confirmed (root). |
 | `keel ssh confirm` | Keep the hardened settings. Run it from a new SSH login (root). |
 | `keel ssh rollback` | Remove the Keelhost SSH settings (root). |
+| `keel ai off\|on\|status` | Turn every AI feature off at once, on again, or show its state. Run as `sudo -u keelhost`. |
 
-`keel lockdown` and `keel ai off` appear in `keel help` but are not
+`keel lockdown` appears in `keel help` but is not
 implemented yet.
 
 `snapshots` and `restore` read the repository from `KEELHOST_BACKUP_ENDPOINT`,
@@ -416,9 +423,10 @@ implemented yet.
 
 ## Documentation
 
-- [docs/runbooks/](docs/runbooks/README.md): install, update, monitoring and alerts,
-  Git builds, backups and restore, volumes, SSH, the firewall, and the Caddy and port-scan
-  spikes. Each one says what has and has not been tested.
+- [docs/runbooks/](docs/runbooks/README.md): install, update, monitoring and
+  alerts, the assistant, Git builds, backups and restore, volumes and images,
+  SSH, the firewall, and the Caddy and port-scan spikes. Each one says what has
+  and has not been tested.
 - [docs/adr/](docs/adr/README.md): architecture decisions. Most are still
   `proposed`.
 - [docs/threat-model/helper.md](docs/threat-model/helper.md): the root

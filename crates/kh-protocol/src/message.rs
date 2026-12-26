@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppName, ApplyFirewall, BuildLimits, ContextPath, EnvVar, FileEntry, FileVersion,
-    FirewallState, HexBytes, Hostname, ImageDigest, ImageRef, ImportVolume, IpNet, LeftOut, Limits,
-    ListDir, MakeDir, MountPath, ProtocolError, ReadDump, ReadFile, ReleaseSsh, RemovePath,
-    RenamePath, RunCache, RunDatabase, RunTask, SetSshGuard, SshGuardState, TrialRef, Upstream,
-    WriteFile,
+    AppName, ApplyFirewall, BuildLimits, CleanImages, ContextPath, DestroyVolume, EnvVar,
+    FileEntry, FileVersion, FirewallState, HexBytes, Hostname, ImageDigest, ImageRef, ImportVolume,
+    IpNet, LeftOut, Limits, ListDir, MakeDir, MountPath, ProtocolError, ReadDump, ReadFile,
+    ReleaseSsh, RemovePath, RenamePath, RunCache, RunDatabase, RunTask, SetSshGuard, SshGuardState,
+    TrialRef, Upstream, WriteFile,
 };
 
 /// Bumped on any incompatible change. Both sides must match exactly.
@@ -81,10 +81,19 @@ pub enum Operation {
     /// helper derives from the app and build number.
     #[serde(rename = "docker.build_image")]
     DockerBuildImage(BuildImage),
+    /// Remove images that nothing needs, or count them.
+    #[serde(rename = "docker.clean_images")]
+    DockerCleanImages(CleanImages),
     /// Create the app's volume image if it does not exist, and make sure
     /// it is mounted. The helper derives every path from the app name.
     #[serde(rename = "volume.ensure")]
     VolumeEnsure(EnsureVolume),
+    /// Make a volume larger while it is in use. Never smaller.
+    #[serde(rename = "volume.grow")]
+    VolumeGrow(EnsureVolume),
+    /// Delete a volume and all its data. Only one that no container has.
+    #[serde(rename = "volume.destroy")]
+    VolumeDestroy(DestroyVolume),
     /// Size and usage of every app volume. Read-only.
     #[serde(rename = "volume.list")]
     VolumeList,
@@ -176,7 +185,10 @@ impl Operation {
             Operation::DockerRunTask(_) => "docker.run_task",
             Operation::DockerStats => "docker.stats",
             Operation::DockerBuildImage(_) => "docker.build_image",
+            Operation::DockerCleanImages(_) => "docker.clean_images",
             Operation::VolumeEnsure(_) => "volume.ensure",
+            Operation::VolumeGrow(_) => "volume.grow",
+            Operation::VolumeDestroy(_) => "volume.destroy",
             Operation::VolumeList => "volume.list",
             Operation::VolumeListDir(_) => "volume.list_dir",
             Operation::VolumeReadFile(_) => "volume.read_file",
@@ -544,10 +556,23 @@ pub enum OkDetail {
         /// The last lines of build output, at most [`OkDetail::MAX_LOG_LINES`].
         log: Vec<String>,
     },
+    ImagesCleaned {
+        /// Images removed, or that would be.
+        removed: u32,
+        /// Disk space that came free; at least this much would.
+        freed_bytes: u64,
+        /// Images that are left, and the space all of them take.
+        images: u32,
+        total_bytes: u64,
+    },
     VolumeReady {
         /// False when the volume already existed.
         created: bool,
+        /// It can be more than was asked for, never less.
         size_bytes: u64,
+    },
+    VolumeDestroyed {
+        existed: bool,
     },
     Volumes {
         volumes: Vec<VolumeInfo>,
@@ -882,6 +907,41 @@ mod tests {
         ] {
             assert!(decode_request(wrap(bad).as_bytes()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn destroying_a_volume_names_it_and_nothing_else() {
+        let wrap = |args: &str| {
+            format!(r#"{{"version":17,"id":1,"op":{{"name":"volume.destroy","args":{args}}}}}"#)
+        };
+        let ok = wrap(r#"{"app":"blog","kind":"database"}"#);
+        assert!(decode_request(ok.as_bytes()).is_ok());
+        for bad in [
+            r#"{"app":"blog"}"#,
+            r#"{"app":"blog","kind":"all"}"#,
+            r#"{"app":"*","kind":"app"}"#,
+            r#"{"app":"blog","kind":"app","force":true}"#,
+        ] {
+            assert!(decode_request(wrap(bad).as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_largest_clean_request_fits_one_frame() {
+        let digest = ImageDigest::parse(&format!("sha256:{}", "f".repeat(64))).unwrap();
+        let repo = format!("r.example.com/{}", "a/".repeat(64));
+        let repo = repo.trim_end_matches('/');
+        let image = ImageRef::parse(repo).unwrap().pinned_to(&digest);
+        let req = Request::new(
+            u64::MAX,
+            Operation::DockerCleanImages(CleanImages {
+                keep: vec![digest; CleanImages::MAX_KEEP],
+                drop: vec![image; CleanImages::MAX_DROP],
+                dry_run: false,
+            }),
+        );
+        let frame = encode_frame(&req).unwrap();
+        assert_eq!(decode_request(&frame[FRAME_HEADER_LEN..]).unwrap(), req);
     }
 
     #[test]

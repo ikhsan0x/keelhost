@@ -20,6 +20,7 @@ use kh_protocol::{
 };
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
+use tokio::sync::Notify;
 
 use crate::helper::{Helper, HelperError};
 use crate::notify::{self, WebhookError};
@@ -39,6 +40,8 @@ pub struct MonitorConfig {
     /// Samples older than this are deleted.
     pub retention: Duration,
     pub thresholds: Thresholds,
+    /// Has the volumes looked at right away, after one changed.
+    pub volumes_changed: Arc<Notify>,
 }
 
 impl Default for MonitorConfig {
@@ -51,6 +54,7 @@ impl Default for MonitorConfig {
             prune_every: Duration::from_secs(3600),
             retention: Duration::from_secs(7 * 24 * 3600),
             thresholds: Thresholds::default(),
+            volumes_changed: Arc::new(Notify::new()),
         }
     }
 }
@@ -420,6 +424,7 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
         ] {
             t.set_missed_tick_behavior(MissedTickBehavior::Delay);
         }
+        let volumes_changed = self.config.volumes_changed.clone();
         tokio::pin!(stop);
         loop {
             let (what, result) = tokio::select! {
@@ -429,6 +434,7 @@ impl<H: Helper, N: Notifier> Monitor<H, N> {
                 _ = probes.tick() => ("probes", self.probes_tick().await),
                 _ = databases.tick() => ("databases", self.databases_tick().await),
                 _ = volumes.tick() => ("volumes", self.volumes_tick().await),
+                () = volumes_changed.notified() => ("volumes", self.volumes_tick().await),
                 _ = prune.tick() => ("prune", self.prune().map(|_| ())),
             };
             if let Err(e) = result {

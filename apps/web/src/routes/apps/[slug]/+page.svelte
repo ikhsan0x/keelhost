@@ -310,7 +310,7 @@
 	{:else if tab === 'files'}
 		<Files {slug} volume={app.volume} folder={page.url.searchParams.get('path') ?? ''} />
 	{:else if tab === 'storage'}
-		<Storage {slug} volume={app.volume} fixed={app.source.kind === 'template'} onchange={load} />
+		<Storage {app} onchange={load} />
 	{:else if tab === 'environment'}
 		<Environment {slug} names={app.env} onchange={load} />
 	{:else if tab === 'database'}

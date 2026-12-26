@@ -9,7 +9,8 @@
 //! image pull does not hold up a download, or the other way round. A task
 //! can run for an hour: it takes the main lock only to start. A backup or
 //! restore of a volume can take longer still, and does the same. The firewall
-//! has its own lock, so an undo never waits for an image pull.
+//! has its own lock, so an undo never waits for an image pull. Deleting a
+//! volume or old images has its own rules (see `disk`).
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
@@ -36,6 +37,7 @@ use crate::peer::{self, PeerCred};
 use crate::task::Running;
 use crate::volume::{VolumeError, VolumeId, Volumes};
 
+mod disk;
 mod transfer;
 
 #[derive(Debug)]
@@ -235,6 +237,8 @@ impl Server {
     pub fn dispatch(&self, cred: &PeerCred, req: &Request) -> Response {
         let lock = match req.op {
             Operation::DockerRunTask(_)
+            | Operation::DockerCleanImages(_)
+            | Operation::VolumeDestroy(_)
             | Operation::FirewallStatus
             | Operation::FirewallApply(_)
             | Operation::FirewallConfirm(_)
@@ -377,6 +381,7 @@ impl Server {
                     .map_err(docker_err)?;
                 Ok(OkDetail::ImageBuilt { image, log })
             }
+            Operation::DockerCleanImages(args) => self.clean_images(args),
             Operation::VolumeEnsure(args) => {
                 invariants::check_ensure_volume(args).map_err(violation)?;
                 let (created, size_bytes) = self
@@ -388,6 +393,18 @@ impl Server {
                     size_bytes,
                 })
             }
+            Operation::VolumeGrow(args) => {
+                invariants::check_ensure_volume(args).map_err(violation)?;
+                let size_bytes = self
+                    .volumes()?
+                    .grow(&VolumeId::new(&args.app, args.kind), args.size_mib)
+                    .map_err(volume_err)?;
+                Ok(OkDetail::VolumeReady {
+                    created: false,
+                    size_bytes,
+                })
+            }
+            Operation::VolumeDestroy(args) => self.destroy_volume(args),
             Operation::VolumeList => {
                 invariants::check_volume_list();
                 let (volumes, truncated) = self.volumes()?.list().map_err(volume_err)?;
@@ -709,10 +726,15 @@ fn caddy_err(e: CaddyError) -> OpError {
 
 fn volume_err(e: VolumeError) -> OpError {
     let code = match e {
-        VolumeError::Disabled | VolumeError::SizeMismatch { .. } | VolumeError::NoSpace { .. } => {
-            ErrorCode::Conflict
+        VolumeError::Disabled
+        | VolumeError::TooSmall { .. }
+        | VolumeError::NotGrown { .. }
+        | VolumeError::InUse(_)
+        | VolumeError::NoSpace { .. } => ErrorCode::Conflict,
+        VolumeError::Missing(_) => ErrorCode::NotFound,
+        VolumeError::NotMounted(_) | VolumeError::Service(_) | VolumeError::Mkfs(_) => {
+            ErrorCode::Upstream
         }
-        VolumeError::NotMounted(_) | VolumeError::Mkfs(_) => ErrorCode::Upstream,
         VolumeError::Unsafe(_) | VolumeError::Io(_) => ErrorCode::Internal,
     };
     (code, e.to_string())

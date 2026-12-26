@@ -14,15 +14,16 @@
 //! mnt/<app>/data/       what the container sees, owned by the container's root
 //! mnt/<app>/.restore/   the new files while a backup is restored (see `restore`)
 //! dumps/<app>.dump      the newest dump of its database (see `dumps`)
-//! .sync                 written to ask `keelhost-volumes.service` to mount
+//! .sync                 written to ask `keelhost-volumes.service` to act
+//! .synced               what it did (see `sync`)
 //! ```
 //!
 //! The helper creates images but cannot mount them: its unit has no
 //! `CAP_SYS_ADMIN` and runs in a private mount namespace, so a mount made
-//! there would not reach Docker. Mounting is done by
-//! `keelhost-helper mount-volumes`, run by a separate oneshot unit before
-//! Docker starts at boot and again whenever `.sync` changes. Every path is
-//! derived from the app name; no request names a file.
+//! there would not reach Docker. That is done by
+//! `keelhost-helper mount-volumes` (see `unit`), run by a separate oneshot
+//! unit before Docker starts at boot and again whenever `.sync` changes.
+//! Every path is derived from the app name; no request names a file.
 //!
 //! The container side never sees the image's root, only `data/`, so
 //! `lost+found` stays out of the way of apps that want an empty directory.
@@ -30,19 +31,24 @@
 //! Docker refuses to start the container instead of writing to the host
 //! disk.
 
-use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::fs::OpenOptions;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kh_protocol::{AppName, VolumeInfo, VolumeKind};
 use rustix::fs::{FallocateFlags, OFlags, ResolveFlags};
 
 use crate::archive::IdBase;
 use crate::invariants;
+
+mod change;
+mod sync;
+mod unit;
+
+pub use unit::{Tools, mount_all};
 
 /// Mount options of every volume. `noexec`: a volume holds data, and a
 /// program dropped there cannot be run from it.
@@ -85,7 +91,7 @@ pub struct VolumeConfig {
     pub dir_owner: u32,
     pub owner: VolumeOwner,
     pub mkfs: PathBuf,
-    /// How long `volume.ensure` waits for the mount unit.
+    /// How long the helper waits for the mount unit.
     pub mount_timeout: Duration,
     /// Disk space that must stay free after a new volume is allocated,
     /// at least; 5 % of the disk is kept free if that is more.
@@ -138,17 +144,28 @@ pub enum VolumeError {
     /// The volume directory or something in it is not what the helper
     /// made (wrong owner, writable by others, a symlink, …).
     Unsafe(String),
-    /// The volume exists with another size.
-    SizeMismatch {
+    /// The volume exists and is larger than asked for.
+    TooSmall {
         have: u64,
         want: u64,
     },
+    /// The volume exists and is smaller than asked for.
+    NotGrown {
+        have: u64,
+        want: u64,
+    },
+    /// There is no such volume.
+    Missing(String),
+    /// Something still uses it.
+    InUse(String),
     NoSpace {
         need: u64,
         avail: u64,
     },
     /// The image exists but the mount unit has not mounted it.
     NotMounted(String),
+    /// `keelhost-volumes.service` failed, or gave no answer.
+    Service(String),
     Mkfs(String),
     Io(String),
 }
@@ -158,19 +175,28 @@ impl std::fmt::Display for VolumeError {
         match self {
             VolumeError::Disabled => f.write_str("volumes are not enabled on this server"),
             VolumeError::Unsafe(m) => write!(f, "volume directory is unsafe: {m}"),
-            VolumeError::SizeMismatch { have, want } => write!(
+            VolumeError::TooSmall { have, want } => write!(
                 f,
-                "the volume already exists with {} MiB, not {} MiB; resizing is not supported yet",
+                "the volume has {} MiB and cannot shrink to {} MiB",
                 have / MIB,
                 want / MIB
             ),
+            VolumeError::NotGrown { have, want } => write!(
+                f,
+                "the volume already exists with {} MiB, not {} MiB; make it larger first",
+                have / MIB,
+                want / MIB
+            ),
+            VolumeError::Missing(m) => write!(f, "{m} has no volume"),
+            VolumeError::InUse(m) => f.write_str(m),
             VolumeError::NoSpace { need, avail } => write!(
                 f,
-                "not enough disk space for the volume: it needs {} MiB plus the reserve, {} MiB are free",
+                "not enough disk space for the volume: it needs {} MiB more plus the reserve, {} MiB are free",
                 need / MIB,
                 avail / MIB
             ),
             VolumeError::NotMounted(m) => write!(f, "volume is not mounted: {m}"),
+            VolumeError::Service(m) => write!(f, "the volume service: {m}"),
             VolumeError::Mkfs(m) => write!(f, "could not format the volume: {m}"),
             VolumeError::Io(m) => write!(f, "volume I/O error: {m}"),
         }
@@ -367,6 +393,14 @@ pub fn mount_source(mountinfo: &str, point: &Path, fstype: &str) -> Option<Strin
     found
 }
 
+/// `loop3` for `/dev/loop3`; `None` for anything else.
+fn loop_name(source: &str) -> Option<&str> {
+    source.strip_prefix("/dev/").filter(|n| {
+        n.strip_prefix("loop")
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 /// First subordinate id of `user` in a `/etc/subuid`-style file.
 pub fn subid_start(content: &str, user: &str) -> Option<u32> {
     content.lines().find_map(|line| {
@@ -414,44 +448,47 @@ impl Volumes {
     /// True when the app's image is mounted at its mount point through a
     /// loop device backed by that same image file.
     pub fn is_mounted(&self, id: &VolumeId) -> Result<bool, VolumeError> {
+        Ok(self.loop_device(id)?.is_some())
+    }
+
+    /// The name of that loop device, such as `loop3`.
+    fn loop_device(&self, id: &VolumeId) -> Result<Option<String>, VolumeError> {
         let p = paths(&self.config.dir, id);
-        let table = std::fs::read_to_string(&self.config.mountinfo)
-            .map_err(|e| io("reading the mount table", e))?;
-        let Some(source) = mount_source(&table, &p.mount, FS_TYPE) else {
-            return Ok(false);
+        let Some(source) = mount_source(&self.mount_table()?, &p.mount, FS_TYPE) else {
+            return Ok(None);
         };
-        let Some(loop_name) = source.strip_prefix("/dev/").filter(|n| {
-            n.strip_prefix("loop")
-                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-        }) else {
-            return Ok(false);
-        };
-        let backing = self
-            .config
-            .sys_block
-            .join(loop_name)
-            .join("loop")
-            .join("backing_file");
-        let backing = std::fs::read_to_string(&backing).unwrap_or_default();
-        Ok(Path::new(backing.trim_end_matches('\n')) == p.image)
+        Ok(loop_name(&source)
+            .filter(|name| Path::new(&self.backing_file(name)) == p.image)
+            .map(str::to_owned))
+    }
+
+    fn mount_table(&self) -> Result<String, VolumeError> {
+        std::fs::read_to_string(&self.config.mountinfo)
+            .map_err(|e| io("reading the mount table", e))
+    }
+
+    /// The file behind a loop device; empty if it has none.
+    fn backing_file(&self, loop_name: &str) -> String {
+        let path = self.config.sys_block.join(loop_name);
+        let text = std::fs::read_to_string(path.join("loop/backing_file")).unwrap_or_default();
+        text.trim_end_matches('\n').to_owned()
     }
 
     /// Creates the volume if needed and waits until it is mounted.
-    /// Returns whether it was created and its size in bytes.
+    /// Returns whether it was created and its size in bytes, which is more
+    /// than asked for if it was made larger since.
     pub fn ensure(&self, id: &VolumeId, size_mib: u32) -> Result<(bool, u64), VolumeError> {
         let dir = &self.config.dir;
         prepare(dir, self.config.dir_owner)?;
         let p = paths(dir, id);
         let want = u64::from(size_mib) * MIB;
-        let created = match std::fs::symlink_metadata(&p.image) {
+        let (created, len) = match std::fs::symlink_metadata(&p.image) {
             Ok(m) if m.file_type().is_file() => {
-                if m.len() != want {
-                    return Err(VolumeError::SizeMismatch {
-                        have: m.len(),
-                        want,
-                    });
+                let have = m.len();
+                if have < want {
+                    return Err(VolumeError::NotGrown { have, want });
                 }
-                false
+                (false, have)
             }
             Ok(_) => {
                 return Err(VolumeError::Unsafe(format!(
@@ -461,17 +498,23 @@ impl Volumes {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.create(id, &p, want)?;
-                true
+                (true, want)
             }
             Err(e) => return Err(io("reading the volume image", e)),
         };
         ensure_dir(&p.mount, 0o755, self.config.dir_owner)?;
         if !self.is_mounted(id)? {
-            self.request_sync()?;
-            self.wait_mounted(id)?;
+            let done = self.sync(id);
+            if !self.is_mounted(id)? {
+                let why = match done {
+                    Err(e) => e.to_string(),
+                    Ok(()) => "check keelhost-volumes.service".into(),
+                };
+                return Err(VolumeError::NotMounted(format!("{}; {why}", id.name())));
+            }
         }
         self.check_data(&p)?;
-        Ok((created, want))
+        Ok((created, len))
     }
 
     fn create(&self, id: &VolumeId, p: &VolumePaths, len: u64) -> Result<(), VolumeError> {
@@ -558,41 +601,6 @@ impl Volumes {
             .rev()
             .collect();
         Err(VolumeError::Mkfs(format!("{}: {tail}", out.status)))
-    }
-
-    /// Asks the mount unit to run by changing the sync file.
-    pub fn request_sync(&self) -> Result<(), VolumeError> {
-        let path = sync_path(&self.config.dir);
-        let mut file: File = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::CLOEXEC).bits() as i32)
-            .open(&path)
-            .map_err(|e| io("writing the sync file", e))?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default();
-        writeln!(file, "{now}").map_err(|e| io("writing the sync file", e))
-    }
-
-    fn wait_mounted(&self, id: &VolumeId) -> Result<(), VolumeError> {
-        let deadline = Instant::now() + self.config.mount_timeout;
-        loop {
-            if self.is_mounted(id)? {
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                return Err(VolumeError::NotMounted(format!(
-                    "{} was not mounted within {} s; check keelhost-volumes.service",
-                    id.name(),
-                    self.config.mount_timeout.as_secs()
-                )));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
     }
 
     fn check_data(&self, p: &VolumePaths) -> Result<(), VolumeError> {
@@ -694,71 +702,6 @@ impl Volumes {
         }
         Ok((out, truncated))
     }
-}
-
-/// `keelhost-helper mount-volumes`: mounts every volume image that is not
-/// mounted yet. Run as root in the host's mount namespace by
-/// `keelhost-volumes.service`, never by the helper itself. Returns the
-/// number of volumes it could not mount.
-pub fn mount_all(config: &VolumeConfig, mount: &Path) -> Result<usize, VolumeError> {
-    let dir = &config.dir;
-    prepare(dir, config.dir_owner)?;
-    let volumes = Volumes::new(config.clone());
-    let mut failed = 0;
-    let mut names: Vec<String> = std::fs::read_dir(dir.join("images"))
-        .map_err(|e| io("listing volumes", e))?
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
-        .collect();
-    names.sort();
-    for name in names {
-        let Some(id) = VolumeId::from_image(&name) else {
-            continue;
-        };
-        let p = paths(dir, &id);
-        let ok = (|| {
-            let meta = std::fs::symlink_metadata(&p.image).map_err(|e| io("image", e))?;
-            if !meta.file_type().is_file() || meta.uid() != config.dir_owner {
-                return Err(VolumeError::Unsafe(format!(
-                    "{} is not a regular file owned by uid {}",
-                    p.image.display(),
-                    config.dir_owner
-                )));
-            }
-            ensure_dir(&p.mount, 0o755, config.dir_owner)?;
-            if volumes.is_mounted(&id)? {
-                return Ok(false);
-            }
-            let out = Command::new(mount)
-                .args(["-t", FS_TYPE, "-o", MOUNT_OPTIONS])
-                .arg(&p.image)
-                .arg(&p.mount)
-                .env_clear()
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|e| io(&mount.display().to_string(), e))?;
-            if !out.status.success() {
-                return Err(VolumeError::Io(format!(
-                    "mount: {}: {}",
-                    out.status,
-                    String::from_utf8_lossy(&out.stderr).trim()
-                )));
-            }
-            Ok(true)
-        })();
-        match ok {
-            Ok(true) => eprintln!("keelhost-helper: mounted the volume of {}", id.name()),
-            Ok(false) => {}
-            Err(e) => {
-                failed += 1;
-                eprintln!(
-                    "keelhost-helper: could not mount the volume of {}: {e}",
-                    id.name()
-                );
-            }
-        }
-    }
-    Ok(failed)
 }
 
 #[cfg(test)]

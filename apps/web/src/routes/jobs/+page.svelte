@@ -10,7 +10,10 @@
 		backup: 'Back up',
 		apply_route: 'Update route',
 		remove_app: 'Delete app',
-		restore_volume: 'Restore files'
+		restore_volume: 'Restore files',
+		grow_volume: 'Enlarge volume',
+		destroy_volume: 'Delete volume',
+		clean_images: 'Remove old images'
 	};
 	const FILTERS = ['All', 'Active', 'Succeeded', 'Failed'] as const;
 
@@ -69,7 +72,7 @@
 								<td data-label="#">{j.id}</td>
 								<td data-label="Job">{KINDS[j.kind] ?? j.kind}</td>
 								<td data-label="App">
-									{#if j.app && j.kind !== 'remove_app'}
+									{#if j.app && j.kind !== 'remove_app' && j.kind !== 'destroy_volume'}
 										<a href={resolve('/apps/[slug]', { slug: j.app })}>{j.app}</a>
 									{:else}{j.app ?? '–'}{/if}
 								</td>
