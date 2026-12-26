@@ -194,6 +194,7 @@ const pages = [
 	['/jobs', 'jobs'],
 	['/alerts', 'alerts'],
 	['/audit', 'audit'],
+	['/assistant', 'assistant'],
 	['/backups', 'backups'],
 	['/settings', 'settings'],
 ];
@@ -265,14 +266,34 @@ for (const app of apps) {
 	});
 }
 
-// 5. The audit log hash chain verifies.
+// 5. The assistant's own checks, with real samples and no AI provider.
+await step('assistant check', async () => {
+	const started = await write('POST', '/api/assistant/runs', {});
+	if (started.status !== 202) throw new Error(`HTTP ${started.status}: ${started.json?.message}`);
+	const end = Date.now() + 90_000;
+	let run = started.json;
+	while (run.state === 'running' && Date.now() < end) {
+		await new Promise((r) => setTimeout(r, 1000));
+		run = (await call('GET', `/api/assistant/runs/${run.id}`)).json;
+	}
+	const critical = (run.findings ?? []).filter((f) => f.severity === 'critical');
+	if (run.state !== 'done' || critical.length) {
+		throw new Error(`run ${run.state}: ${run.error ?? critical.map((f) => f.title).join('; ')}`);
+	}
+	await page.goto('/assistant');
+	await page.waitForLoadState('networkidle');
+	await shot('page-assistant-after');
+	result('PASS', 'api: assistant check on healthy apps', `${run.findings.length} finding(s), none critical`);
+});
+
+// 6. The audit log hash chain verifies.
 await step('audit verify', async () => {
 	const r = await call('GET', '/api/audit/verify');
 	if (r.status !== 200 || !r.json?.intact) throw new Error(`HTTP ${r.status}: ${JSON.stringify(r.json)}`);
 	result('PASS', 'api: audit log verifies', 'hash chain intact');
 });
 
-// 6. Optional: a backup to the given S3/R2 bucket.
+// 7. Optional: a backup to the given S3/R2 bucket.
 if (env.E2E_S3_ENDPOINT && env.E2E_S3_BUCKET && env.E2E_S3_ACCESS_KEY_ID && env.E2E_S3_SECRET_ACCESS_KEY) {
 	await step('backup', async () => {
 		const password = randomBytes(24).toString('base64url');
