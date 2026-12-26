@@ -7,7 +7,7 @@
     },
     "apps/web": {
       "name": "@keelhost/web",
-      "version": "0.0.1",
+      "version": "0.1.0",
       "devDependencies": {
         "@codemirror/autocomplete": "6.20.4",
         "@codemirror/commands": "6.11.2",
