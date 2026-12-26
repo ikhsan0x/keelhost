@@ -19,6 +19,7 @@ pub mod notify;
 mod probe;
 pub mod source;
 pub mod tasks;
+pub mod template;
 mod workflow;
 
 pub use auto_deploy::AutoDeploy;
@@ -30,6 +31,7 @@ pub use logs::{LogReader, LogTail};
 pub use monitor::{Monitor, MonitorConfig, Notifier, WEBHOOK_NAME, WEBHOOK_SCOPE, WebhookNotifier};
 pub use probe::{HttpProbe, Probe, check_once};
 pub use tasks::{TaskError, TaskStarter, Tasks};
+pub use template::WORDPRESS_SETUP;
 pub use workflow::{Deployer, DeployerConfig, env_scope, settings};
 
 use kh_core::AppSlug;

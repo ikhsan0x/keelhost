@@ -1,6 +1,7 @@
-//! An app's own PostgreSQL server (ADR-0019). The helper fixes the user,
-//! the database name, the paths and the server's options; a request only
-//! says for which app, with which password and how much memory.
+//! An app's own database server (ADR-0019, ADR-0027) and its Redis. The
+//! helper fixes the user, the database name, the paths and the server's
+//! options; a request only says for which app, with which password and how
+//! much memory.
 
 use serde::{Deserialize, Serialize};
 
@@ -49,13 +50,66 @@ impl From<DbPassword> for String {
     }
 }
 
+/// Which database server an app has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseEngine {
+    #[default]
+    Postgres,
+    Mariadb,
+}
+
+impl DatabaseEngine {
+    pub const ALL: [Self; 2] = [Self::Postgres, Self::Mariadb];
+
+    /// As it is stored and labelled. Also the repository of the official
+    /// image, the only one that runs as this engine.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::Mariadb => "mariadb",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.as_str() == raw)
+    }
+
+    /// What the panel pulls. A new major version of PostgreSQL cannot read
+    /// the files of an older one, and MariaDB cannot go back, so these must
+    /// not change for databases that exist.
+    pub fn image(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres:18-alpine",
+            // A long-term support release.
+            Self::Mariadb => "mariadb:12.3",
+        }
+    }
+
+    pub fn port(self) -> u16 {
+        match self {
+            Self::Postgres => 5432,
+            Self::Mariadb => 3306,
+        }
+    }
+
+    /// How its dumps end: PostgreSQL's own format, or SQL statements.
+    pub fn dump_extension(self) -> &'static str {
+        match self {
+            Self::Postgres => "dump",
+            Self::Mariadb => "sql",
+        }
+    }
+}
+
 /// Starts the app's database, replacing the container of an earlier
 /// request. Its data is in a volume of its own and stays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunDatabase {
     pub app: AppName,
-    /// The official `postgres` image, pinned by digest.
+    pub engine: DatabaseEngine,
+    /// The official image of that engine, pinned by digest.
     pub image: ImageRef,
     /// Only used when the volume is empty; a database that exists keeps
     /// the password it was made with.
@@ -65,14 +119,33 @@ pub struct RunDatabase {
 
 impl RunDatabase {
     pub const MEMORY_MIB: std::ops::RangeInclusive<u32> = 128..=16_384;
-    /// What the panel pulls. A new major version cannot read the files of
-    /// an older one, so this must not change for databases that exist.
-    pub const IMAGE: &'static str = "postgres:18-alpine";
     /// How the app reaches it, on the app's own network only.
     pub const HOST: &'static str = "db";
-    pub const PORT: u16 = 5432;
     /// Name of both the user and the database.
     pub const USER: &'static str = "app";
+}
+
+/// Starts the app's Redis, replacing the container of an earlier request.
+/// It keeps everything in memory: what it held is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunCache {
+    pub app: AppName,
+    /// The official `redis` image, pinned by digest.
+    pub image: ImageRef,
+    pub password: DbPassword,
+    /// Limit of the container. Redis itself uses three quarters of it.
+    pub memory_mib: u32,
+}
+
+impl RunCache {
+    pub const MEMORY_MIB: std::ops::RangeInclusive<u32> = 32..=16_384;
+    /// What the panel pulls. Nothing is kept, so any version will do.
+    pub const IMAGE: &'static str = "redis:8-alpine";
+    pub const REPOSITORY: &'static str = "redis";
+    /// How the app reaches it, on the app's own network only.
+    pub const HOST: &'static str = "redis";
+    pub const PORT: u16 = 6379;
 }
 
 /// Reads a piece of the newest dump `database.dump` made.
@@ -107,8 +180,13 @@ mod tests {
     }
 
     #[test]
-    fn the_image_is_a_valid_reference() {
-        let image = ImageRef::parse(RunDatabase::IMAGE).unwrap();
-        assert_eq!(image.repository(), "postgres");
+    fn the_images_are_valid_references() {
+        for engine in DatabaseEngine::ALL {
+            let image = ImageRef::parse(engine.image()).unwrap();
+            assert_eq!(image.repository(), engine.as_str());
+            assert_eq!(DatabaseEngine::parse(engine.as_str()), Some(engine));
+        }
+        let image = ImageRef::parse(RunCache::IMAGE).unwrap();
+        assert_eq!(image.repository(), RunCache::REPOSITORY);
     }
 }

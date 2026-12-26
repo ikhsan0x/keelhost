@@ -18,6 +18,7 @@ mod security;
 mod session;
 mod settings;
 mod state;
+mod templates;
 mod throttle;
 mod uploads;
 
@@ -58,7 +59,7 @@ async fn healthz() -> Json<Health> {
         (name = "auth", description = "Setup, login and step-up"),
         (name = "apps", description = "Apps, deploys and environment"),
         (name = "files", description = "Files in an app's volume"),
-        (name = "databases", description = "The PostgreSQL database of an app"),
+        (name = "databases", description = "The database and Redis of an app"),
         (name = "schedules", description = "Commands an app runs on a schedule"),
         (name = "jobs", description = "Background jobs"),
         (name = "settings", description = "Server settings and integrations"),
@@ -94,6 +95,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(runtime::restart_app))
         .routes(routes!(databases::put_database, databases::delete_database))
         .routes(routes!(databases::make_dump, databases::download_dump))
+        .routes(routes!(databases::put_cache, databases::delete_cache))
+        .routes(routes!(templates::create_wordpress))
         .routes(routes!(schedules::put_auto_deploy))
         .routes(routes!(
             schedules::list_schedules,

@@ -13,6 +13,7 @@ pub mod audit;
 pub mod auth;
 pub mod auto_deploy;
 pub mod backups;
+pub mod caches;
 pub mod databases;
 pub mod jobs;
 pub mod kv;
@@ -94,6 +95,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0010_databases",
         include_str!("../../../migrations/state/0010_databases.sql"),
+    ),
+    (
+        "0016_app_services",
+        include_str!("../../../migrations/state/0016_app_services.sql"),
     ),
 ];
 

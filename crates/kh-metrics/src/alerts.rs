@@ -61,6 +61,7 @@ pub enum AlertKind {
     /// Raised by the task scheduler, not by the [`Evaluator`].
     TaskFailed,
     DatabaseDown,
+    CacheDown,
 }
 
 impl AlertKind {
@@ -75,6 +76,7 @@ impl AlertKind {
             AlertKind::VolumeFull => "volume_full",
             AlertKind::TaskFailed => "task_failed",
             AlertKind::DatabaseDown => "database_down",
+            AlertKind::CacheDown => "cache_down",
         }
     }
 
@@ -89,6 +91,7 @@ impl AlertKind {
             AlertKind::VolumeFull,
             AlertKind::TaskFailed,
             AlertKind::DatabaseDown,
+            AlertKind::CacheDown,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -129,6 +132,7 @@ pub struct Evaluator {
     cpu_since: HashMap<String, i64>,
     probe_fails: HashMap<String, u32>,
     database_fails: HashMap<String, u32>,
+    cache_fails: HashMap<String, u32>,
     /// (time, restart count) per app, oldest first.
     restarts: HashMap<String, VecDeque<(i64, u32)>>,
 }
@@ -265,10 +269,25 @@ impl Evaluator {
         self.check(AlertKind::DatabaseDown, app, ok, detail)
     }
 
+    /// Whether an app's Redis answered.
+    pub fn cache(&mut self, app: &str, ok: bool, detail: &str) -> Vec<Signal> {
+        self.check(AlertKind::CacheDown, app, ok, detail)
+    }
+
     /// Resolves alerts of databases that should no longer run.
     pub fn retain_databases(&mut self, apps: &BTreeSet<String>) -> Vec<Signal> {
         self.database_fails.retain(|a, _| apps.contains(a));
-        let prefix = alert_key(AlertKind::DatabaseDown, Some(""));
+        self.retain(AlertKind::DatabaseDown, "database", apps)
+    }
+
+    /// The same for Redis.
+    pub fn retain_caches(&mut self, apps: &BTreeSet<String>) -> Vec<Signal> {
+        self.cache_fails.retain(|a, _| apps.contains(a));
+        self.retain(AlertKind::CacheDown, "Redis", apps)
+    }
+
+    fn retain(&mut self, kind: AlertKind, what: &str, apps: &BTreeSet<String>) -> Vec<Signal> {
+        let prefix = alert_key(kind, Some(""));
         let stale: Vec<String> = self
             .open
             .iter()
@@ -279,8 +298,8 @@ impl Evaluator {
         stale
             .into_iter()
             .filter_map(|app| {
-                self.set(AlertKind::DatabaseDown, Some(&app), false, || {
-                    format!("the database of {app} was removed")
+                self.set(kind, Some(&app), false, || {
+                    format!("the {what} of {app} was removed")
                 })
             })
             .collect()
@@ -289,6 +308,7 @@ impl Evaluator {
     fn check(&mut self, kind: AlertKind, app: &str, ok: bool, detail: &str) -> Vec<Signal> {
         let (fails, what) = match kind {
             AlertKind::DatabaseDown => (&mut self.database_fails, format!("the database of {app}")),
+            AlertKind::CacheDown => (&mut self.cache_fails, format!("the Redis of {app}")),
             _ => (&mut self.probe_fails, app.to_owned()),
         };
         let fails = fails.entry(app.to_owned()).or_insert(0);

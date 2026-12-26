@@ -43,6 +43,13 @@ pub enum JobKind {
     RemoveDatabase {
         app: AppSlug,
     },
+    /// Creates the app's Redis, or restarts it with new settings.
+    ApplyCache {
+        app: AppSlug,
+    },
+    RemoveCache {
+        app: AppSlug,
+    },
     /// Removes the app's route and containers, then its records.
     RemoveApp {
         app: AppSlug,
@@ -62,6 +69,8 @@ impl JobKind {
             | JobKind::ApplyDatabase { app }
             | JobKind::DumpDatabase { app }
             | JobKind::RemoveDatabase { app }
+            | JobKind::ApplyCache { app }
+            | JobKind::RemoveCache { app }
             | JobKind::RemoveApp { app } => app,
         }
     }

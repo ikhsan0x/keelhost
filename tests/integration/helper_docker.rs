@@ -32,6 +32,8 @@ use serde_json::json;
 mod database;
 #[path = "helper_docker/tasks.rs"]
 mod tasks;
+#[path = "helper_docker/wordpress.rs"]
+mod wordpress;
 
 fn ok(h: &Harness, op: Operation) -> OkDetail {
     // Real builds pull base images; give them more than the usual 5 s.

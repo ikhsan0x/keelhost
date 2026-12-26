@@ -1071,6 +1071,7 @@ name = "keelhost-tests"
 version = "0.0.1"
 dependencies = [
  "keelhost-helper",
+ "kh-core",
  "kh-deploy",
  "kh-protocol",
  "rustix",

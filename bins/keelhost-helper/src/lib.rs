@@ -12,6 +12,7 @@
 //! the files inside an app's volume (protocol v7, ADR-0017), and one-shot
 //! task containers for schedules (protocol v8, ADR-0018).
 
+pub mod cache;
 pub mod caddy;
 pub mod config;
 pub mod container;

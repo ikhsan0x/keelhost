@@ -237,8 +237,8 @@ impl Store {
     pub fn delete_app(&self, slug: &str) -> Result<bool> {
         let conn = self.conn();
         conn.execute(
-            "DELETE FROM secrets WHERE scope IN (?1, ?2)",
-            [format!("app:{slug}"), format!("git:{slug}")],
+            "DELETE FROM secrets WHERE scope IN (?1, ?2, ?3)",
+            ["app", "git", "cache"].map(|kind| format!("{kind}:{slug}")),
         )?;
         Ok(conn.execute("DELETE FROM apps WHERE slug = ?1", [slug])? == 1)
     }
@@ -345,8 +345,8 @@ impl Store {
         Ok(previous)
     }
 
-    /// Marks a deployment as building from `commit`.
-    pub fn start_build(&self, id: i64, commit: &str) -> Result<()> {
+    /// Marks a deployment as building, from `commit` if it comes from Git.
+    pub fn start_build(&self, id: i64, commit: Option<&str>) -> Result<()> {
         self.conn().execute(
             "UPDATE deployments SET state = ?2, source_commit = ?3 WHERE id = ?1",
             (id, state::BUILDING, commit),

@@ -50,7 +50,37 @@ impl std::fmt::Display for AppSlug {
     }
 }
 
-/// Where an app's code comes from. P0 supports these three sources.
+/// An app the panel brings along (ADR-0026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Template {
+    Wordpress,
+}
+
+impl Template {
+    /// As people write it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Template::Wordpress => "WordPress",
+        }
+    }
+
+    /// Port its server listens on inside the container.
+    pub fn port(self) -> u16 {
+        match self {
+            Template::Wordpress => 8080,
+        }
+    }
+
+    /// Where its image expects the app's volume, which it cannot do without.
+    pub fn volume_path(self) -> &'static str {
+        match self {
+            Template::Wordpress => "/var/www/html",
+        }
+    }
+}
+
+/// Where an app's code comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
@@ -64,6 +94,8 @@ pub enum Source {
     },
     /// A static site built from Git and served by Caddy.
     StaticSite { url: String, branch: String },
+    /// An official image with the panel's own set-up, built here.
+    Template { template: Template },
 }
 
 impl Source {
@@ -74,7 +106,7 @@ impl Source {
     /// request. OCI references are checked by the helper protocol types.
     pub fn validate(&self) -> Result<(), CoreError> {
         match self {
-            Source::OciImage { .. } => Ok(()),
+            Source::OciImage { .. } | Source::Template { .. } => Ok(()),
             Source::GitDockerfile {
                 url,
                 branch,
@@ -93,7 +125,17 @@ impl Source {
 
     /// True for sources the panel builds from Git.
     pub fn is_git(&self) -> bool {
-        !matches!(self, Source::OciImage { .. })
+        matches!(
+            self,
+            Source::GitDockerfile { .. } | Source::StaticSite { .. }
+        )
+    }
+
+    pub fn template(&self) -> Option<Template> {
+        match self {
+            Source::Template { template } => Some(*template),
+            _ => None,
+        }
     }
 
     /// The repository and branch of a source that comes from Git.
@@ -102,7 +144,7 @@ impl Source {
             Source::GitDockerfile { url, branch, .. } | Source::StaticSite { url, branch } => {
                 Some((crate::source::GitUrl::parse(url).ok()?, branch))
             }
-            Source::OciImage { .. } => None,
+            Source::OciImage { .. } | Source::Template { .. } => None,
         }
     }
 }

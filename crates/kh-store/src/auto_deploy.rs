@@ -148,9 +148,9 @@ mod tests {
         s.create_app(&app, 1).unwrap();
         assert_eq!(s.last_deployed_commit("blog").unwrap(), None);
         let old = s.create_deployment("blog", 1).unwrap();
-        s.start_build(old, "aaa").unwrap();
+        s.start_build(old, Some("aaa")).unwrap();
         let new = s.create_deployment("blog", 2).unwrap();
-        s.start_build(new, "bbb").unwrap();
+        s.start_build(new, Some("bbb")).unwrap();
         s.create_rollback("blog", old, 3).unwrap();
         assert_eq!(
             s.last_deployed_commit("blog").unwrap().as_deref(),

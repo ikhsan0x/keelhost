@@ -1,12 +1,16 @@
-//! An app's PostgreSQL server (ADR-0019): one container on the app's own
-//! network with the same hardening as an app, its data in a volume of its
-//! own, no port on the host. The user, paths and options are fixed here.
+//! An app's database server (ADR-0019, ADR-0027): one container on the
+//! app's own network with the same hardening as an app, its data in a volume
+//! of its own, no port on the host. The user, paths and options are fixed in
+//! [`engine`].
+
+mod engine;
 
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 use kh_protocol::{
-    AppName, ContainerState, EnvName, EnvValue, EnvVar, Limits, LogLine, MountPath, RunDatabase,
+    AppName, ContainerState, DatabaseEngine, EnvName, EnvValue, EnvVar, Limits, LogLine, MountPath,
+    RunDatabase,
 };
 use serde_json::{Value, json};
 
@@ -18,14 +22,10 @@ use crate::invariants::database_name;
 /// Marks the container as a database; the value is the engine.
 pub const DATABASE_LABEL: &str = "keelhost.database";
 
-/// The `postgres` user of the Alpine image. Started as that user, the
-/// image needs no capability to change its own.
-const USER: &str = "70:70";
-
 /// Where the volume is mounted. The server's directory is one level below:
-/// it must belong to the server's user, and the mount point does not.
+/// it must belong to the server's user, and the mount point does not. Each
+/// engine has its own there, so one never finds the files of another.
 const MOUNT: &str = "/data";
-const PGDATA: &str = "/data/pgdata";
 
 const CPU_MILLIS: u32 = 1000;
 const PIDS: u32 = 256;
@@ -33,22 +33,12 @@ const PIDS: u32 = 256;
 /// Time for a clean shutdown (a checkpoint) before Docker kills it.
 const STOP_GRACE: Duration = Duration::from_secs(30);
 
-/// `pg_dump` can be silent for long while the server sorts or reads.
+/// A dump can be silent for long while the server sorts or reads.
 const DUMP_SILENCE: Duration = Duration::from_secs(5 * 60);
 /// The longest a dump may take.
 const DUMP_LIMIT: Duration = Duration::from_secs(60 * 60);
-/// Kept of what `pg_dump` says on standard error.
+/// Kept of what the dump command says on standard error.
 const MAX_STDERR: usize = 4 * 1024;
-
-/// What `pg_dump` is run as. It connects over the container's own socket,
-/// so no password is involved.
-const DUMP_COMMAND: [&str; 5] = [
-    "pg_dump",
-    "--format=custom",
-    "--no-password",
-    "--username=app",
-    "--dbname=app",
-];
 
 /// The volume a database runs on.
 #[derive(Debug, Clone, Copy)]
@@ -58,7 +48,7 @@ pub struct Storage<'a> {
     pub size_mib: u64,
 }
 
-/// How the database is doing.
+/// How a database or a Redis is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     pub state: ContainerState,
@@ -69,23 +59,16 @@ pub struct Status {
     pub lines: Vec<LogLine>,
 }
 
-fn environment(req: &RunDatabase) -> Result<Vec<EnvVar>, String> {
-    [
-        ("POSTGRES_USER", RunDatabase::USER),
-        ("POSTGRES_DB", RunDatabase::USER),
-        ("POSTGRES_PASSWORD", req.password.expose()),
-        // For `initdb`: passwords over the network, never sent in clear.
-        ("POSTGRES_INITDB_ARGS", "--auth-host=scram-sha-256"),
-        ("PGDATA", PGDATA),
-    ]
-    .into_iter()
-    .map(|(name, value)| {
+/// Fixed names with values the helper knows, as a container's environment.
+pub(crate) fn environment(pairs: &[(&str, &str)]) -> Result<Vec<EnvVar>, DockerError> {
+    let var = |&(name, value): &(&str, &str)| {
         Ok(EnvVar {
             name: EnvName::parse(name)?,
             value: EnvValue::parse(value)?,
         })
-    })
-    .collect()
+    };
+    let vars: Result<_, String> = pairs.iter().map(var).collect();
+    vars.map_err(DockerError::VerifyFailed)
 }
 
 /// The parts it shares with app containers, handed to `f`.
@@ -94,7 +77,7 @@ fn with_spec<T>(
     storage: Storage<'_>,
     f: impl FnOnce(&Spec<'_>) -> T,
 ) -> Result<T, DockerError> {
-    let env = environment(req).map_err(DockerError::VerifyFailed)?;
+    let env = environment(&engine::environment(req))?;
     let mount = MountPath::parse(MOUNT).map_err(DockerError::VerifyFailed)?;
     Ok(f(&Spec {
         app: &req.app,
@@ -111,40 +94,38 @@ fn with_spec<T>(
 
 pub fn container_config(req: &RunDatabase, storage: Storage<'_>) -> Result<Value, DockerError> {
     let mut c = with_spec(req, storage, |spec| spec.config())?;
-    c["User"] = json!(USER);
-    c["Labels"][DATABASE_LABEL] = json!("postgres");
-    // A quarter of the memory, as PostgreSQL recommends for its own cache.
-    let buffers = format!("shared_buffers={}MB", req.memory_mib / 4);
-    // The log of changes may take 1 GiB by default. On a small volume that
-    // alone would fill it, and a full volume stops the server.
-    let wal = format!("max_wal_size={}MB", (storage.size_mib / 4).clamp(64, 1024));
-    c["Cmd"] = json!([
-        "postgres",
-        "-c",
-        buffers,
-        "-c",
-        wal,
-        "-c",
-        "min_wal_size=32MB",
-        "-c",
-        "max_connections=50"
-    ]);
-    // Over TCP: while the image sets the database up, it only listens on
-    // the socket, and is not ready.
-    c["Healthcheck"] = json!({
-        "Test": ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", RunDatabase::USER],
+    let server = engine::server(req, storage.size_mib);
+    c["User"] = json!(server.user);
+    c["Labels"][DATABASE_LABEL] = json!(req.engine.as_str());
+    c["Cmd"] = json!(server.command);
+    c["Healthcheck"] = health_check(&server.ready);
+    c["HostConfig"]["Tmpfs"][server.run_dir] = json!("rw,noexec,nosuid,nodev,size=1m,mode=1777");
+    keep_running(&mut c, RunDatabase::HOST);
+    Ok(c)
+}
+
+/// Docker's health check: `command` succeeds once the server answers.
+pub(crate) fn health_check(command: &[&str]) -> Value {
+    let test: Vec<&str> = std::iter::once("CMD")
+        .chain(command.iter().copied())
+        .collect();
+    json!({
+        "Test": test,
         "Interval": 10_000_000_000_u64,
         "Timeout": 5_000_000_000_u64,
         "Retries": 3,
         "StartPeriod": 60_000_000_000_u64,
         "StartInterval": 1_000_000_000_u64,
-    });
-    let hc = &mut c["HostConfig"];
+    })
+}
+
+/// Has Docker start the container again, and gives it the name the app
+/// finds it by.
+pub(crate) fn keep_running(config: &mut Value, alias: &str) {
+    let hc = &mut config["HostConfig"];
     hc["RestartPolicy"] = json!({ "Name": "unless-stopped" });
-    hc["Tmpfs"]["/run/postgresql"] = json!("rw,noexec,nosuid,nodev,size=1m,mode=1777");
     let network = hc["NetworkMode"].as_str().unwrap_or_default().to_owned();
-    c["NetworkingConfig"]["EndpointsConfig"][network] = json!({ "Aliases": [RunDatabase::HOST] });
-    Ok(c)
+    config["NetworkingConfig"]["EndpointsConfig"][network] = json!({ "Aliases": [alias] });
 }
 
 pub fn verify_container(
@@ -162,13 +143,21 @@ pub fn verify_container(
 }
 
 /// Whether Docker's health check passes.
-fn is_ready(info: &Value) -> bool {
+pub(crate) fn is_ready(info: &Value) -> bool {
     info.pointer("/State/Health/Status").and_then(Value::as_str) == Some("healthy")
 }
 
 impl DockerApi {
     fn database(&self, app: &AppName) -> Result<Option<(String, Value)>, DockerError> {
-        let name = database_name(app);
+        self.server_container(app, database_name(app))
+    }
+
+    /// The container `name`, which must be this app's.
+    pub(crate) fn server_container(
+        &self,
+        app: &AppName,
+        name: String,
+    ) -> Result<Option<(String, Value)>, DockerError> {
         let Some(info) = self.get_optional(&format!("/containers/{name}/json"))? else {
             return Ok(None);
         };
@@ -205,7 +194,15 @@ impl DockerApi {
     }
 
     pub fn database_status(&self, app: &AppName) -> Result<Status, DockerError> {
-        let Some((name, info)) = self.database(app)? else {
+        self.server_status(self.database(app)?)
+    }
+
+    /// How a server is doing, with its last lines unless it is ready.
+    pub(crate) fn server_status(
+        &self,
+        found: Option<(String, Value)>,
+    ) -> Result<Status, DockerError> {
+        let Some((name, info)) = found else {
             return Ok(Status {
                 state: ContainerState::Missing,
                 ready: false,
@@ -228,21 +225,21 @@ impl DockerApi {
         })
     }
 
-    /// Runs `pg_dump` in the database's container and copies what it
-    /// writes to `out`.
+    /// Runs the engine's dump program in the database's container and
+    /// copies what it writes to `out`.
     pub fn dump_database(&self, app: &AppName, out: &mut dyn Write) -> Result<(), DockerError> {
         let (name, info) = self
             .database(app)?
             .filter(|(_, info)| is_ready(info))
             .ok_or_else(|| DockerError::Conflict("the database is not running".into()))?;
-        let config = info.get("Config");
-        if config
+        let engine = info
+            .get("Config")
             .and_then(|c| c.pointer(&format!("/Labels/{DATABASE_LABEL}")))
-            .is_none()
-        {
-            return Err(DockerError::NotManaged(name));
-        }
-        let exec = json!({ "AttachStdout": true, "AttachStderr": true, "Cmd": DUMP_COMMAND });
+            .and_then(Value::as_str)
+            .and_then(DatabaseEngine::parse)
+            .ok_or_else(|| DockerError::NotManaged(name.clone()))?;
+        let (program, command) = engine::dump_command(engine);
+        let exec = json!({ "AttachStdout": true, "AttachStderr": true, "Cmd": command });
         let created = self.call("POST", &format!("/containers/{name}/exec"), Some(&exec))?;
         let id = created
             .get("Id")
@@ -266,7 +263,7 @@ impl DockerApi {
             code => {
                 let code = code.map_or_else(|| "no exit code".into(), |c| format!("code {c}"));
                 Err(DockerError::Conflict(format!(
-                    "pg_dump failed ({code}): {stderr}"
+                    "{program} failed ({code}): {stderr}"
                 )))
             }
         }
@@ -366,9 +363,15 @@ mod tests {
     };
 
     fn request() -> RunDatabase {
+        request_for(DatabaseEngine::Postgres)
+    }
+
+    fn request_for(engine: DatabaseEngine) -> RunDatabase {
+        let image = format!("{}@sha256:{}", engine.as_str(), "1".repeat(64));
         RunDatabase {
             app: AppName::parse("blog").unwrap(),
-            image: ImageRef::parse(&format!("postgres@sha256:{}", "1".repeat(64))).unwrap(),
+            engine,
+            image: ImageRef::parse(&image).unwrap(),
             password: DbPassword::parse(&"ab".repeat(16)).unwrap(),
             memory_mib: 256,
         }
@@ -407,6 +410,44 @@ mod tests {
                 verify_container(&weak, &request(), STORAGE).is_err(),
                 "{key}"
             );
+        }
+    }
+
+    #[test]
+    fn mariadb_is_hardened_the_same_way() {
+        let req = request_for(DatabaseEngine::Mariadb);
+        let c = container_config(&req, STORAGE).unwrap();
+        assert_eq!(c["User"], "999:999");
+        assert_eq!(c["Labels"]["keelhost.database"], "mariadb");
+        assert_eq!(c["Cmd"][0], "mariadbd");
+        assert_eq!(c["Cmd"][2], "--innodb-buffer-pool-size=64M");
+        assert_eq!(c["Cmd"][3], "--innodb-log-file-size=96M");
+        let env = c["Env"].to_string();
+        // Nobody knows a password for its root account, and the image does
+        // not make one up, which it would print.
+        assert!(env.contains("MARIADB_ROOT_PASSWORD_HASH=*000"), "{env}");
+        assert!(!env.contains("RANDOM") && !env.contains("ALLOW_EMPTY"));
+        let hc = &c["HostConfig"];
+        assert_eq!(hc["PortBindings"], json!({}));
+        assert_eq!(hc["CapDrop"], json!(["ALL"]));
+        assert_eq!(hc["ReadonlyRootfs"], json!(true));
+        assert!(hc["Tmpfs"]["/run/mysqld"].is_string());
+        assert_eq!(
+            c["NetworkingConfig"]["EndpointsConfig"]["kh-net-blog"],
+            json!({"Aliases": ["db"]})
+        );
+        assert!(verify_container(&c, &req, STORAGE).is_ok());
+    }
+
+    #[test]
+    fn dump_commands_are_fixed_and_hold_no_password() {
+        for engine in DatabaseEngine::ALL {
+            let (program, command) = engine::dump_command(engine);
+            assert!(command.iter().any(|c| c.contains(program)));
+            let c = container_config(&request_for(engine), STORAGE).unwrap();
+            for part in command.iter().chain([&c["Cmd"].to_string().as_str()]) {
+                assert!(!part.contains(&"ab".repeat(16)), "{part}");
+            }
         }
     }
 

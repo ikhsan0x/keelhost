@@ -18,7 +18,7 @@ mod message;
 mod task;
 mod types;
 
-pub use database::{DbPassword, ReadDump, RunDatabase};
+pub use database::{DatabaseEngine, DbPassword, ReadDump, RunCache, RunDatabase};
 pub use error::ProtocolError;
 pub use files::{
     FileEntry, FileKind, FileVersion, HexBytes, ListDir, MakeDir, ReadFile, RemovePath, RenamePath,

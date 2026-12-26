@@ -79,7 +79,7 @@ impl Setup {
     fn work(&self, commit: &str, ok: bool) -> i64 {
         let job = self.store.claim_job(100).unwrap().expect("a queued job");
         let id = self.store.create_deployment("blog", 100).unwrap();
-        self.store.start_build(id, commit).unwrap();
+        self.store.start_build(id, Some(commit)).unwrap();
         if !ok {
             self.store.fail_deployment(id, "broken", 100).unwrap();
         }
@@ -114,7 +114,7 @@ async fn a_rollback_is_not_undone() {
     // The owner deploys the next commit by hand and goes back at once.
     *s.branch.0.lock().unwrap() = Some("bbb");
     let second = s.store.create_deployment("blog", 1).unwrap();
-    s.store.start_build(second, "bbb").unwrap();
+    s.store.start_build(second, Some("bbb")).unwrap();
     s.store.create_rollback("blog", first, 1).unwrap();
     assert_eq!(s.check().await, Checked::Unchanged);
     assert_eq!(s.check().await, Checked::Unchanged);

@@ -154,7 +154,7 @@ mod tests {
             container_port: 8080,
         };
         let d1 = s.create_deployment("blog", 1).unwrap();
-        s.start_build(d1, "c0ffee").unwrap();
+        s.start_build(d1, Some("c0ffee")).unwrap();
         assert!(!s.deployment(d1).unwrap().unwrap().can_roll_back());
         s.assign_port(d1, &place, &(20000..=20009)).unwrap();
         s.promote_deployment("blog", d1, 2).unwrap();

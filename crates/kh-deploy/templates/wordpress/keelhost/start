@@ -1,0 +1,42 @@
+#!/bin/sh
+# Starts a WordPress site: puts the files in the volume the first time, sets
+# the site up, then runs its scheduled work and Apache.
+set -eu
+cd /var/www/html
+
+# The image's own way to copy fails here: it changes the mode of the volume's
+# directory, which belongs to another user. The marker is there while copying
+# is not finished, so that a start that was cut off is not taken for a site.
+if [ -e .keelhost-copying ]; then
+	cp -Rf /usr/src/wordpress/. .
+	rm .keelhost-copying
+elif [ ! -e index.php ] && [ ! -e wp-includes/version.php ]; then
+	: >.keelhost-copying
+	cp -Rn /usr/src/wordpress/. .
+	rm .keelhost-copying
+fi
+# Writes wp-config.php with keys of its own, if there is none.
+docker-ensure-installed.sh true
+
+php /usr/local/lib/keelhost/setup.php
+# Only the setup needs these.
+unset KEELHOST_SITE_URL KEELHOST_SITE_TITLE KEELHOST_ADMIN_USER \
+	KEELHOST_ADMIN_EMAIL KEELHOST_ADMIN_PASSWORD
+
+# About 50 MiB for each PHP process, after some for the opcode cache.
+limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+case $limit in
+*[!0-9]* | '') workers=10 ;;
+*) workers=$(((limit / 1048576 - 100) / 50)) ;;
+esac
+if [ "$workers" -lt 3 ]; then workers=3; fi
+if [ "$workers" -gt 150 ]; then workers=150; fi
+export KEELHOST_WORKERS="$workers"
+
+# WordPress usually starts its scheduled work by calling itself on its
+# public address, which a container cannot reach on its own server.
+while sleep 60; do
+	php wp-cron.php || true
+done &
+
+exec apache2-foreground

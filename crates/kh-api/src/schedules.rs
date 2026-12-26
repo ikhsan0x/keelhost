@@ -384,7 +384,7 @@ pub(crate) fn auto_deploy_view(
     slug: &str,
     source: &Source,
 ) -> ApiResult<Option<AutoDeployView>> {
-    if matches!(source, Source::OciImage { .. }) {
+    if !source.is_git() {
         return Ok(None);
     }
     let row = state.store.auto_deploy(slug)?;
