@@ -397,6 +397,11 @@ uninstall() {
 	fi
 	run systemctl disable --now keelhost keelhost-helper keelhost-firewall keelhost-volumes.path keelhost-volumes.service \
 		keelhost-ssh-guard keelhost-hostfw || true
+	# Addresses blocked after failed SSH logins (ADR-0028); the helper that
+	# would lift them is gone.
+	if command -v nft >/dev/null && nft list table inet keelhost_ssh >/dev/null 2>&1; then
+		run nft delete table inet keelhost_ssh
+	fi
 	run rm -f "$UNITS/keelhost.service" "$UNITS/keelhost-helper.service" "$UNITS/keelhost-firewall.service" \
 		"$UNITS/keelhost-volumes.service" "$UNITS/keelhost-volumes.path" "$UNITS/keelhost-ssh-guard.service" \
 		"$UNITS/keelhost-hostfw.service" /etc/modules-load.d/keelhost.conf
