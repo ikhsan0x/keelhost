@@ -5,6 +5,7 @@ import { accountRoutes } from '#lib/demo/account.ts';
 import { appRoutes } from '#lib/demo/apps.ts';
 import { backupVolumeRoutes, restoring } from '#lib/demo/backups.ts';
 import { databaseRoutes } from '#lib/demo/databases.ts';
+import { diskRoutes } from '#lib/demo/disk.ts';
 import { fileRoutes } from '#lib/demo/files.ts';
 import { scheduleRoutes } from '#lib/demo/schedules.ts';
 import { MIB, now } from '#lib/demo/data.ts';
@@ -81,6 +82,7 @@ export const routes: Record<string, Handler> = {
 	...appRoutes,
 	...backupVolumeRoutes,
 	...databaseRoutes,
+	...diskRoutes,
 	...fileRoutes,
 	...scheduleRoutes,
 	'GET /api/jobs': () => ok(state.jobs.slice(0, 50)),

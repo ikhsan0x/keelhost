@@ -27,7 +27,7 @@
 	const links = [
 		{ route: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
 		{ route: '/', label: 'Apps', icon: Layers },
-		{ route: '/volumes', label: 'Volumes', icon: HardDrive },
+		{ route: '/volumes', label: 'Storage', icon: HardDrive },
 		{ route: '/jobs', label: 'Jobs', icon: ListChecks },
 		{ route: '/alerts', label: 'Alerts', icon: Bell },
 		{ route: '/audit', label: 'Audit log', icon: History },
