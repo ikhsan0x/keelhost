@@ -87,6 +87,12 @@ fn app() -> u16 {
             let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
             let first = lines.next().unwrap().unwrap();
             while lines.next().is_some_and(|l| !l.unwrap().is_empty()) {}
+            if first.contains("/ws") {
+                let switch = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                              Connection: Upgrade\r\n\r\nhello";
+                let _ = stream.write_all(switch.as_bytes());
+                continue;
+            }
             let own = if first.contains("/own") {
                 "Strict-Transport-Security: max-age=1\r\nX-Content-Type-Options: own\r\n"
             } else {
@@ -192,6 +198,21 @@ fn protection_through_a_real_caddy() {
     ] {
         assert_eq!(caddy.get(shown).0, 200, "{shown}");
     }
+
+    // Connections that switch protocol, as WebSockets do, get through.
+    let mut ws = TcpStream::connect(("127.0.0.1", caddy.port)).unwrap();
+    ws.write_all(
+        b"GET /ws HTTP/1.1\r\nHost: blog.example.com\r\nConnection: Upgrade\r\n\
+          Upgrade: websocket\r\n\r\n",
+    )
+    .unwrap();
+    ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut text = String::new();
+    ws.read_to_string(&mut text).unwrap();
+    assert!(
+        text.starts_with("HTTP/1.1 101") && text.ends_with("hello"),
+        "{text}"
+    );
 
     // Only named addresses; 127.0.0.1 is who asks here.
     caddy.protect(app, true, &["203.0.113.0/24", "2001:db8::/32"]);

@@ -113,6 +113,39 @@ fn invariant_violations_never_reach_caddy() {
 }
 
 #[test]
+fn web_protection_takes_a_switch_and_a_few_networks_only() {
+    let h = Harness::start(None, vec![]);
+    let mut many = apply(
+        "blog",
+        &["blog.example.com"],
+        Upstream::Loopback { port: 20001 },
+    );
+    let Operation::CaddyApplyRoute(route) = &mut many.op else {
+        unreachable!()
+    };
+    let one = kh_protocol::IpNet::parse("203.0.113.7").unwrap();
+    route.protection.allow_from = vec![one; WebProtection::MAX_FROM + 1];
+    let resp = h.call(&many).unwrap();
+    assert_eq!(err_code(&resp), ErrorCode::InvariantViolation);
+    for protection in [
+        r#"{"enabled":true}"#,
+        r#"{"enabled":true,"allow_from":["{http.request.host}"]}"#,
+        r#"{"enabled":true,"allow_from":["private_ranges"]}"#,
+        r#"{"enabled":true,"allow_from":[],"hidden":["/"]}"#,
+        r#"{"enabled":true,"allow_from":[],"handle":[{"handler":"file_server"}]}"#,
+    ] {
+        let raw = format!(
+            r#"{{"version":13,"id":1,"op":{{"name":"caddy.apply_route","args":{{"app":"blog","hosts":["blog.example.com"],"upstream":{{"kind":"loopback","port":20001}},"protection":{protection}}}}}}}"#
+        );
+        let mut bytes = u32::try_from(raw.len()).unwrap().to_be_bytes().to_vec();
+        bytes.extend(raw.as_bytes());
+        let resp = h.call_raw(&bytes).unwrap();
+        assert_eq!(err_code(&resp), ErrorCode::Malformed, "{protection}");
+    }
+    assert!(h.caddy.requests().is_empty());
+}
+
+#[test]
 fn cannot_steal_a_host_from_another_route() {
     let other = json!({
         "@id": "kh-route-shop",
