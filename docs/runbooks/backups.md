@@ -162,7 +162,8 @@ every account, setting and secret with the ones from the backup.
    The previous `state.db`, its WAL files and `/etc/keelhost/master-key.cred`
    are kept as `*.before-restore-<time>`. Delete them once the panel works.
 5. Sign in with the old account and second factor. Update **Settings →
-   Server addresses** if the IP changed.
+   Server addresses** if the IP changed. API tokens are not restored: make new
+   ones for your scripts ([api.md](api.md)).
 6. For each app with a volume, restore its files on the **Backups** page as
    described above. This creates the volume. Do it before the first deploy,
    or the app starts with an empty one.

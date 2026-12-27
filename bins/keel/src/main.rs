@@ -159,7 +159,7 @@ fn recover() -> anyhow::Result<()> {
     let (token, username) = recovery_token(&db)?;
     println!("{}", token.expose());
     eprintln!(
-        "Every session of {username} is signed out. Open the panel's /recover page \
+        "Every session of {username} is signed out and every API token has ended. Open the panel's /recover page \
          (http://localhost:8470/recover through the SSH tunnel) and paste this within \
          30 minutes. It works once.\n\
          The old password, authenticator, recovery codes and passkeys keep working \

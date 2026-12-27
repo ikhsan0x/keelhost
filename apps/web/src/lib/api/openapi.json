@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Keelhost panel API",
-    "description": "Session-cookie API used by the Keelhost web UI.",
+    "description": "What the Keelhost web UI uses, and scripts with an API token.",
     "license": {
       "name": "GPL-3.0-only",
       "identifier": "GPL-3.0-only"
@@ -15,6 +15,7 @@
         "tags": [
           "account"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "get_account",
         "responses": {
           "200": {
@@ -35,7 +36,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/authenticator": {
@@ -44,6 +50,7 @@
           "account"
         ],
         "summary": "Switches to the new authenticator and ends every other session.",
+        "description": "API tokens cannot use this.",
         "operationId": "confirm_authenticator",
         "requestBody": {
           "content": {
@@ -66,13 +73,19 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "post": {
         "tags": [
           "account"
         ],
         "summary": "Makes a secret for a new authenticator. The current one keeps working\nuntil the new one is confirmed with a code.",
+        "description": "API tokens cannot use this.",
         "operationId": "begin_authenticator",
         "responses": {
           "200": {
@@ -94,7 +107,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/passkeys": {
@@ -102,6 +120,7 @@
         "tags": [
           "account"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "add_passkey",
         "requestBody": {
           "content": {
@@ -151,7 +170,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/passkeys/begin": {
@@ -160,6 +184,7 @@
           "account"
         ],
         "summary": "Starts adding a passkey. The answer goes to `/api/account/passkeys`.",
+        "description": "API tokens cannot use this.",
         "operationId": "begin_adding",
         "responses": {
           "200": {
@@ -200,7 +225,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/passkeys/{id}": {
@@ -208,6 +238,7 @@
         "tags": [
           "account"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_passkey",
         "parameters": [
           {
@@ -242,7 +273,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/password": {
@@ -251,6 +287,7 @@
           "account"
         ],
         "summary": "Also ends every other session.",
+        "description": "API tokens cannot use this.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -292,7 +329,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/recovery-codes": {
@@ -300,6 +342,7 @@
         "tags": [
           "account"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "replace_recovery_codes",
         "responses": {
           "200": {
@@ -321,7 +364,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/sessions": {
@@ -330,6 +378,7 @@
           "account"
         ],
         "summary": "Ends every session but the one that asks.",
+        "description": "API tokens cannot use this.",
         "operationId": "end_other_sessions",
         "responses": {
           "200": {
@@ -341,7 +390,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/account/sessions/{id}": {
@@ -350,6 +404,7 @@
           "account"
         ],
         "summary": "Ending sessions needs no fresh second factor: it only takes access\naway, and it is what the owner does first when something looks wrong.",
+        "description": "API tokens cannot use this.",
         "operationId": "end_session",
         "parameters": [
           {
@@ -373,7 +428,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/alerts": {
@@ -381,6 +441,7 @@
         "tags": [
           "monitoring"
         ],
+        "description": "API tokens need the right `read`. One that is limited to some apps gets only what belongs to them.",
         "operationId": "list_alerts",
         "parameters": [
           {
@@ -426,7 +487,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/apps": {
@@ -434,6 +505,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `read`. One that is limited to some apps gets only what belongs to them.",
         "operationId": "list_apps",
         "responses": {
           "200": {
@@ -457,12 +529,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "post": {
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on every app.",
         "operationId": "create_app",
         "requestBody": {
           "content": {
@@ -522,7 +605,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}": {
@@ -530,6 +623,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `read` on this app.",
         "operationId": "get_app",
         "parameters": [
           {
@@ -561,12 +655,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "put": {
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "update_app",
         "parameters": [
           {
@@ -638,12 +743,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "apps"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_app",
         "parameters": [
           {
@@ -677,7 +793,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/apps/{slug}/auto-deploy": {
@@ -685,6 +806,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "put_auto_deploy",
         "parameters": [
           {
@@ -747,7 +869,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/cache": {
@@ -755,6 +887,7 @@
         "tags": [
           "databases"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "put_cache",
         "parameters": [
           {
@@ -816,12 +949,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "databases"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_cache",
         "parameters": [
           {
@@ -874,7 +1018,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/apps/{slug}/database": {
@@ -882,6 +1031,7 @@
         "tags": [
           "databases"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "put_database",
         "parameters": [
           {
@@ -953,12 +1103,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "databases"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_database",
         "parameters": [
           {
@@ -1011,7 +1172,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/apps/{slug}/database/dump": {
@@ -1019,6 +1185,7 @@
         "tags": [
           "databases"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "download_dump",
         "parameters": [
           {
@@ -1071,12 +1238,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       },
       "post": {
         "tags": [
           "databases"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "make_dump",
         "parameters": [
           {
@@ -1129,7 +1307,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/database/grow": {
@@ -1137,6 +1325,7 @@
         "tags": [
           "databases"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "grow_database",
         "parameters": [
           {
@@ -1209,7 +1398,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/deploy": {
@@ -1217,6 +1416,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `deploy` on this app.",
         "operationId": "deploy_app",
         "parameters": [
           {
@@ -1250,7 +1450,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "deploy"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/deployments/{id}/build-log": {
@@ -1258,6 +1468,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `logs` on this app.",
         "operationId": "build_log",
         "parameters": [
           {
@@ -1300,7 +1511,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "logs"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/deployments/{id}/rollback": {
@@ -1308,6 +1529,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `deploy` on this app.",
         "operationId": "roll_back",
         "parameters": [
           {
@@ -1370,7 +1592,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "deploy"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/domains": {
@@ -1378,6 +1610,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on every app.",
         "operationId": "put_domains",
         "parameters": [
           {
@@ -1449,7 +1682,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/env/{name}": {
@@ -1457,6 +1700,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "put_env",
         "parameters": [
           {
@@ -1500,12 +1744,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "delete_env",
         "parameters": [
           {
@@ -1536,7 +1791,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/files": {
@@ -1544,6 +1809,7 @@
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "list_files",
         "parameters": [
           {
@@ -1624,12 +1890,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "remove_file",
         "parameters": [
           {
@@ -1710,7 +1987,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/files/content": {
@@ -1718,6 +2005,7 @@
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "download_file",
         "parameters": [
           {
@@ -1786,12 +2074,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       },
       "put": {
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "upload_file",
         "parameters": [
           {
@@ -1885,7 +2184,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/files/folder": {
@@ -1893,6 +2202,7 @@
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "make_folder",
         "parameters": [
           {
@@ -1966,7 +2276,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/files/rename": {
@@ -1974,6 +2294,7 @@
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "rename_file",
         "parameters": [
           {
@@ -2047,7 +2368,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/files/text": {
@@ -2055,6 +2386,7 @@
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "read_text",
         "parameters": [
           {
@@ -2123,12 +2455,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       },
       "put": {
         "tags": [
           "files"
         ],
+        "description": "API tokens need the right `data` on this app.",
         "operationId": "save_text",
         "parameters": [
           {
@@ -2208,7 +2551,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "data"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/git-access": {
@@ -2216,6 +2569,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "put_git_access",
         "parameters": [
           {
@@ -2291,12 +2645,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "delete_git_access",
         "parameters": [
           {
@@ -2331,7 +2696,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/logs": {
@@ -2339,6 +2714,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `logs` on this app.",
         "operationId": "runtime_logs",
         "parameters": [
           {
@@ -2410,7 +2786,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "logs"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/restart": {
@@ -2418,6 +2804,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `operate` on this app.",
         "operationId": "restart_app",
         "parameters": [
           {
@@ -2470,7 +2857,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/schedules": {
@@ -2478,6 +2875,7 @@
         "tags": [
           "schedules"
         ],
+        "description": "API tokens need the right `read` on this app.",
         "operationId": "list_schedules",
         "parameters": [
           {
@@ -2512,12 +2910,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "post": {
         "tags": [
           "schedules"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "create_schedule",
         "parameters": [
           {
@@ -2588,7 +2997,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/schedules/{id}": {
@@ -2596,6 +3015,7 @@
         "tags": [
           "schedules"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "update_schedule",
         "parameters": [
           {
@@ -2677,12 +3097,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "schedules"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "delete_schedule",
         "parameters": [
           {
@@ -2728,7 +3159,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/schedules/{id}/run": {
@@ -2736,6 +3177,7 @@
         "tags": [
           "schedules"
         ],
+        "description": "API tokens need the right `operate` on this app.",
         "operationId": "run_schedule",
         "parameters": [
           {
@@ -2798,7 +3240,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/schedules/{id}/runs": {
@@ -2806,6 +3258,7 @@
         "tags": [
           "schedules"
         ],
+        "description": "API tokens need the right `read` on this app.",
         "operationId": "list_runs",
         "parameters": [
           {
@@ -2851,7 +3304,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/schedules/{id}/runs/{run}": {
@@ -2859,6 +3322,7 @@
         "tags": [
           "schedules"
         ],
+        "description": "API tokens need the right `logs` on this app.",
         "operationId": "get_run",
         "parameters": [
           {
@@ -2910,7 +3374,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "logs"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/start": {
@@ -2918,6 +3392,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `operate` on this app.",
         "operationId": "start_app",
         "parameters": [
           {
@@ -2970,7 +3445,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/stop": {
@@ -2978,6 +3463,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `operate` on this app.",
         "operationId": "stop_app",
         "parameters": [
           {
@@ -3030,7 +3516,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/volume": {
@@ -3038,6 +3534,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "put_volume",
         "parameters": [
           {
@@ -3090,12 +3587,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       },
       "delete": {
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "detach_volume",
         "parameters": [
           {
@@ -3148,7 +3656,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/volume/grow": {
@@ -3156,6 +3674,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "grow_volume",
         "parameters": [
           {
@@ -3228,7 +3747,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/apps/{slug}/volume/restore": {
@@ -3236,6 +3765,7 @@
         "tags": [
           "backups"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "restore_volume",
         "parameters": [
           {
@@ -3307,7 +3837,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/apps/{slug}/web-protection": {
@@ -3315,6 +3850,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on this app.",
         "operationId": "put_web_protection",
         "parameters": [
           {
@@ -3376,7 +3912,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
       }
     },
     "/api/assistant": {
@@ -3384,6 +3930,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "get_assistant",
         "responses": {
           "200": {
@@ -3404,7 +3951,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/assistant/enabled": {
@@ -3412,6 +3964,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_enabled",
         "requestBody": {
           "content": {
@@ -3443,7 +3996,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/assistant/plans/{id}/approve": {
@@ -3451,6 +4009,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "approve_plan",
         "parameters": [
           {
@@ -3514,7 +4073,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/assistant/plans/{id}/dismiss": {
@@ -3522,6 +4086,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "dismiss_plan",
         "parameters": [
           {
@@ -3564,7 +4129,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/assistant/provider": {
@@ -3572,6 +4142,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_provider",
         "requestBody": {
           "content": {
@@ -3613,12 +4184,18 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "delete": {
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_provider",
         "responses": {
           "204": {
@@ -3633,7 +4210,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/assistant/provider/test": {
@@ -3641,6 +4223,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "test_provider",
         "responses": {
           "200": {
@@ -3673,7 +4256,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/assistant/runs": {
@@ -3681,6 +4269,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "list_assistant_runs",
         "responses": {
           "200": {
@@ -3696,12 +4285,18 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "post": {
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "start_assistant_run",
         "requestBody": {
           "content": {
@@ -3753,7 +4348,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/assistant/runs/{id}": {
@@ -3761,6 +4361,7 @@
         "tags": [
           "assistant"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "get_assistant_run",
         "parameters": [
           {
@@ -3793,7 +4394,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/audit": {
@@ -3801,6 +4407,7 @@
         "tags": [
           "monitoring"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "audit_log",
         "parameters": [
           {
@@ -3862,7 +4469,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/audit/verify": {
@@ -3870,6 +4482,7 @@
         "tags": [
           "monitoring"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "verify_audit",
         "responses": {
           "200": {
@@ -3890,7 +4503,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/auth/login": {
@@ -3947,7 +4565,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/auth/login/passkey": {
@@ -3976,7 +4597,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/auth/logout": {
@@ -3984,12 +4608,18 @@
         "tags": [
           "auth"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "logout",
         "responses": {
           "204": {
             "description": "Clears the session cookie"
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/auth/me": {
@@ -3997,6 +4627,7 @@
         "tags": [
           "auth"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "whoami",
         "responses": {
           "200": {
@@ -4017,7 +4648,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/auth/step-up": {
@@ -4025,6 +4661,7 @@
         "tags": [
           "auth"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "step_up",
         "requestBody": {
           "content": {
@@ -4073,7 +4710,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/auth/step-up/passkey": {
@@ -4082,6 +4724,7 @@
           "auth"
         ],
         "summary": "Starts a step-up with a passkey. The answer goes to `/api/auth/step-up`.",
+        "description": "API tokens cannot use this.",
         "operationId": "begin_step_up",
         "responses": {
           "200": {
@@ -4111,7 +4754,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/backups": {
@@ -4119,6 +4767,7 @@
         "tags": [
           "backups"
         ],
+        "description": "API tokens need the right `read` on every app.",
         "operationId": "backup_overview",
         "responses": {
           "200": {
@@ -4139,7 +4788,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/backups/run": {
@@ -4147,6 +4806,7 @@
         "tags": [
           "backups"
         ],
+        "description": "API tokens need the right `operate` on every app.",
         "operationId": "run_backup",
         "responses": {
           "202": {
@@ -4185,7 +4845,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       }
     },
     "/api/backups/schedule": {
@@ -4193,6 +4863,7 @@
         "tags": [
           "backups"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_backup_schedule",
         "requestBody": {
           "content": {
@@ -4224,7 +4895,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/backups/snapshots": {
@@ -4232,6 +4908,7 @@
         "tags": [
           "backups"
         ],
+        "description": "API tokens need the right `read` on every app.",
         "operationId": "list_snapshots",
         "responses": {
           "200": {
@@ -4265,7 +4942,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/backups/target": {
@@ -4273,6 +4960,7 @@
         "tags": [
           "backups"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_backup_target",
         "requestBody": {
           "content": {
@@ -4331,12 +5019,18 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "delete": {
         "tags": [
           "backups"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_backup_target",
         "responses": {
           "204": {
@@ -4360,7 +5054,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/backups/volumes": {
@@ -4368,6 +5067,7 @@
         "tags": [
           "backups"
         ],
+        "description": "API tokens need the right `read` on every app.",
         "operationId": "list_volume_snapshots",
         "responses": {
           "200": {
@@ -4401,7 +5101,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/firewall": {
@@ -4409,6 +5119,7 @@
         "tags": [
           "firewall"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "get_firewall",
         "responses": {
           "200": {
@@ -4448,12 +5159,18 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "put": {
         "tags": [
           "firewall"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_firewall",
         "requestBody": {
           "content": {
@@ -4515,7 +5232,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/firewall/confirm": {
@@ -4524,6 +5246,7 @@
           "firewall"
         ],
         "summary": "No step-up: the change it keeps already had one, and a confirmation\nthat waits for a code may come too late.",
+        "description": "API tokens cannot use this.",
         "operationId": "confirm_firewall",
         "requestBody": {
           "content": {
@@ -4565,7 +5288,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/firewall/revert": {
@@ -4573,6 +5301,7 @@
         "tags": [
           "firewall"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "revert_firewall",
         "requestBody": {
           "content": {
@@ -4614,7 +5343,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/firewall/ssh": {
@@ -4622,6 +5356,7 @@
         "tags": [
           "firewall"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "get_ssh_guard",
         "responses": {
           "200": {
@@ -4661,12 +5396,18 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "put": {
         "tags": [
           "firewall"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_ssh_guard",
         "requestBody": {
           "content": {
@@ -4707,7 +5448,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/firewall/ssh/unblock": {
@@ -4715,6 +5461,7 @@
         "tags": [
           "firewall"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "unblock_ssh",
         "requestBody": {
           "content": {
@@ -4765,7 +5512,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/healthz": {
@@ -4784,7 +5536,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/images": {
@@ -4792,6 +5547,7 @@
         "tags": [
           "system"
         ],
+        "description": "API tokens need the right `read` on every app.",
         "operationId": "list_images",
         "responses": {
           "200": {
@@ -4822,7 +5578,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/images/clean": {
@@ -4830,6 +5596,7 @@
         "tags": [
           "system"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "clean_images",
         "responses": {
           "202": {
@@ -4852,7 +5619,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/images/settings": {
@@ -4860,6 +5632,7 @@
         "tags": [
           "system"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_image_settings",
         "requestBody": {
           "content": {
@@ -4893,7 +5666,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/jobs": {
@@ -4901,6 +5679,7 @@
         "tags": [
           "jobs"
         ],
+        "description": "API tokens need the right `read`. One that is limited to some apps gets only what belongs to them.",
         "operationId": "list_jobs",
         "responses": {
           "200": {
@@ -4915,7 +5694,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/jobs/{id}": {
@@ -4923,6 +5712,7 @@
         "tags": [
           "jobs"
         ],
+        "description": "Every API token can use this. One that is limited to some apps gets only what belongs to them.",
         "operationId": "get_job",
         "parameters": [
           {
@@ -4955,7 +5745,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ]
       }
     },
     "/api/metrics/apps/{slug}": {
@@ -4963,6 +5761,7 @@
         "tags": [
           "monitoring"
         ],
+        "description": "API tokens need the right `read` on this app.",
         "operationId": "app_metrics",
         "parameters": [
           {
@@ -5005,7 +5804,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/metrics/host": {
@@ -5013,6 +5822,7 @@
         "tags": [
           "monitoring"
         ],
+        "description": "API tokens need the right `read` on every app.",
         "operationId": "host_metrics",
         "parameters": [
           {
@@ -5056,7 +5866,56 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The description of this API that you are reading, as this version of\nthe panel answers it.",
+        "description": "Every API token can use this. One that is limited to some apps gets only what belongs to them.",
+        "operationId": "openapi_document",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ]
       }
     },
     "/api/overview": {
@@ -5064,6 +5923,7 @@
         "tags": [
           "monitoring"
         ],
+        "description": "API tokens need the right `read`. One that is limited to some apps gets only what belongs to them.",
         "operationId": "overview",
         "responses": {
           "200": {
@@ -5084,7 +5944,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/recover/begin": {
@@ -5123,7 +5993,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/recover/complete": {
@@ -5172,7 +6045,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/settings": {
@@ -5180,6 +6056,7 @@
         "tags": [
           "settings"
         ],
+        "description": "API tokens need the right `read` on every app.",
         "operationId": "get_settings",
         "responses": {
           "200": {
@@ -5200,7 +6077,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/settings/addresses": {
@@ -5208,6 +6095,7 @@
         "tags": [
           "settings"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_addresses",
         "requestBody": {
           "content": {
@@ -5239,7 +6127,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/settings/alerts/webhook": {
@@ -5247,6 +6140,7 @@
         "tags": [
           "settings"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_webhook",
         "requestBody": {
           "content": {
@@ -5280,12 +6174,18 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "delete": {
         "tags": [
           "settings"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_webhook",
         "responses": {
           "204": {},
@@ -5298,7 +6198,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/settings/alerts/webhook/test": {
@@ -5306,6 +6211,7 @@
         "tags": [
           "settings"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "test_webhook",
         "responses": {
           "204": {
@@ -5338,7 +6244,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/settings/cloudflare": {
@@ -5346,6 +6257,7 @@
         "tags": [
           "settings"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "put_cloudflare",
         "requestBody": {
           "content": {
@@ -5388,12 +6300,18 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       },
       "delete": {
         "tags": [
           "settings"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_cloudflare",
         "responses": {
           "204": {},
@@ -5406,7 +6324,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/setup": {
@@ -5425,7 +6348,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/setup/begin": {
@@ -5463,7 +6389,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/setup/complete": {
@@ -5511,7 +6440,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/templates/wordpress": {
@@ -5519,6 +6451,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `configure` on every app.",
         "operationId": "create_wordpress",
         "requestBody": {
           "content": {
@@ -5569,7 +6502,230 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "configure"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/token": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "What the token that asks may do, so a script can check before it starts.",
+        "description": "Every API token can use this. One that is limited to some apps gets only what belongs to them.",
+        "operationId": "get_own_token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Asked from a browser session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/api/tokens": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "description": "API tokens cannot use this.",
+        "operationId": "list_tokens",
+        "responses": {
+          "200": {
+            "description": "Newest first, expired ones too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiTokenView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "tokens"
+        ],
+        "description": "API tokens cannot use this.",
+        "operationId": "create_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The token is shown only in this answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken, or there are 50 tokens",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Ends every token at once, for when one may have leaked.",
+        "description": "API tokens cannot use this.",
+        "operationId": "revoke_tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokensRevoked"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Like ending a session, this needs no fresh second factor: it only takes\naccess away. Work the token already started is finished.",
+        "description": "API tokens cannot use this.",
+        "operationId": "revoke_token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Token id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It stops working at once"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/volumes": {
@@ -5577,6 +6733,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens need the right `read`. One that is limited to some apps gets only what belongs to them.",
         "operationId": "list_volumes",
         "responses": {
           "200": {
@@ -5597,7 +6754,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/api/volumes/{app}/{of}": {
@@ -5605,6 +6772,7 @@
         "tags": [
           "apps"
         ],
+        "description": "API tokens cannot use this.",
         "operationId": "delete_volume",
         "parameters": [
           {
@@ -5672,7 +6840,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     }
   },
@@ -5767,6 +6940,72 @@
           }
         },
         "additionalProperties": false
+      },
+      "ApiRight": {
+        "type": "string",
+        "description": "What a token may do.",
+        "enum": [
+          "read",
+          "logs",
+          "deploy",
+          "operate",
+          "configure",
+          "data"
+        ]
+      },
+      "ApiTokenView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "rights",
+          "created_at",
+          "expires_at",
+          "expired"
+        ],
+        "properties": {
+          "apps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Null for every app. Empty when each app it was for has been deleted."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "To the minute."
+          },
+          "name": {
+            "type": "string"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiRight"
+            }
+          }
+        }
       },
       "AppDetail": {
         "allOf": [
@@ -6491,6 +7730,44 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateToken": {
+        "type": "object",
+        "required": [
+          "name",
+          "rights",
+          "expires_in_days"
+        ],
+        "properties": {
+          "apps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the apps it is for; null for every app, also later ones."
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days until it stops working (1 to 365).",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is for, such as `github-actions`: 1 to 40 letters, digits,\nspaces, dots, dashes and underscores. The audit log shows it."
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiRight"
+            },
+            "description": "At least one."
           }
         },
         "additionalProperties": false
@@ -8879,6 +10156,34 @@
           }
         }
       },
+      "TokenCreated": {
+        "type": "object",
+        "required": [
+          "token",
+          "info"
+        ],
+        "properties": {
+          "info": {
+            "$ref": "#/components/schemas/ApiTokenView"
+          },
+          "token": {
+            "type": "string",
+            "description": "The token itself. Shown once: only its hash is stored."
+          }
+        }
+      },
+      "TokensRevoked": {
+        "type": "object",
+        "required": [
+          "revoked"
+        ],
+        "properties": {
+          "revoked": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "TotpEnrollment": {
         "type": "object",
         "required": [
@@ -9129,6 +10434,19 @@
           }
         }
       }
+    },
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-kh_session",
+        "description": "Set by signing in to the panel in a browser."
+      },
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API token from Settings (ADR-0034). The names after it are the rights the token needs."
+      }
     }
   },
   "tags": [
@@ -9139,6 +10457,10 @@
     {
       "name": "account",
       "description": "Passkeys, authenticator, password and sessions"
+    },
+    {
+      "name": "tokens",
+      "description": "API tokens for scripts"
     },
     {
       "name": "apps",

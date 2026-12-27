@@ -9,6 +9,7 @@ use data_encoding::BASE64;
 use sha2::{Digest, Sha256};
 
 use crate::ApiError;
+use crate::access::bearer;
 
 /// The inline style SvelteKit puts on its route announcer, the hidden live
 /// region that tells screen readers about a navigation. It is the only
@@ -127,10 +128,21 @@ pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     get("sec-fetch-site") == Some("same-origin")
 }
 
+/// True when a script sends an API token. A browser never adds one by
+/// itself, so there is nothing to forge; but no page may use one either,
+/// whichever site it comes from, so requests a browser marks as sent by a
+/// page still go through [`same_origin`].
+fn from_a_script(headers: &HeaderMap) -> bool {
+    bearer(headers).is_some()
+        && !headers.contains_key(header::ORIGIN)
+        && !headers.contains_key("sec-fetch-site")
+}
+
 /// Rejects cross-site state-changing requests to the API.
 pub(crate) async fn origin_guard(req: Request, next: Next) -> Response {
     let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    if !safe && req.uri().path().starts_with("/api/") && !same_origin(req.headers()) {
+    let trusted = same_origin(req.headers()) || from_a_script(req.headers());
+    if !safe && req.uri().path().starts_with("/api/") && !trusted {
         return ApiError::Forbidden("cross-site request refused").into_response();
     }
     next.run(req).await
@@ -166,6 +178,26 @@ mod tests {
             "style-src 'self' 'unsafe-hashes' 'sha256-S8qMpvofolR8Mpjy4kQvEm7m1q8clzU4dfDH0AmvZjo=';"
         ));
         assert!(!csp.contains("'unsafe-inline'"));
+    }
+
+    #[test]
+    fn a_token_does_not_open_the_api_to_pages() {
+        let mut h = HeaderMap::new();
+        h.insert("host", HeaderValue::from_static("panel.example.com"));
+        assert!(!from_a_script(&h));
+        h.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer keelhost_abc"),
+        );
+        assert!(from_a_script(&h));
+        for (name, value) in [
+            ("origin", "https://evil.example"),
+            ("sec-fetch-site", "cross-site"),
+        ] {
+            let mut page = h.clone();
+            page.insert(name, HeaderValue::from_static(value));
+            assert!(!from_a_script(&page) && !same_origin(&page), "{name}");
+        }
     }
 
     #[test]

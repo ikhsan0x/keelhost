@@ -217,6 +217,12 @@ pub(crate) async fn restore(settings: &Settings, wanted: &str, apply: bool) -> a
             dir.display()
         );
     }
+    if installed.tokens_ended > 0 {
+        eprintln!(
+            "  the {} API token(s) in the backup are not restored; make new ones in Settings",
+            installed.tokens_ended
+        );
+    }
     eprintln!(
         "Next: systemctl start keelhost and sign in. For each app with a volume, put its files back on the \
          Backups page. Then deploy each app: its image is not in the backup."

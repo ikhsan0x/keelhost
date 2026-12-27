@@ -5,11 +5,13 @@ use axum::extract::FromRequestParts;
 use axum::http::header::{COOKIE, HeaderValue, SET_COOKIE, USER_AGENT};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
+use kh_policy::token::TokenDenied;
 use kh_secrets::Token;
 use kh_secrets::token::hash_token;
 use kh_store::auth::{Factor, NewSession};
 use serde::Serialize;
 
+use crate::access::bearer;
 use crate::{ApiError, ApiResult, AppState};
 
 /// `__Host-` cookies must be Secure, have Path=/ and no Domain, so a
@@ -22,7 +24,9 @@ pub const STEP_UP_SECS: i64 = 5 * 60;
 /// reads from turning into writes.
 const TOUCH_EVERY: i64 = 60;
 
-/// A signed-in user, extracted from the session cookie.
+/// A signed-in user, extracted from the session cookie. A request with an
+/// API token is refused, also when it carries a cookie; endpoints that are
+/// open to tokens take [`crate::access::Caller`] instead.
 #[derive(Debug, Clone)]
 pub(crate) struct Authed {
     pub(crate) user_id: i64,
@@ -159,6 +163,9 @@ impl FromRequestParts<AppState> for Authed {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        if bearer(&parts.headers).is_some() {
+            return Err(TokenDenied::NotForTokens.into());
+        }
         let token = cookie_token(parts).ok_or(ApiError::Unauthenticated)?;
         let hash = hash_token(&token);
         let row = state

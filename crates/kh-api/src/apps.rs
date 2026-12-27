@@ -10,6 +10,7 @@ use kh_store::apps::{AppLimits, AppRow, AppVolume, DeploymentRow, NewApp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::databases::{CacheView, DatabaseView, cache_view, database_view};
 use crate::error::ErrorBody;
 use crate::git_access::{GitAccessBody, GitAccessView, git_access_view, save_token, try_token};
@@ -422,10 +423,13 @@ pub(crate) fn validate_domains(domains: &[String]) -> ApiResult<Vec<String>> {
     responses((status = 200, body = Vec<AppView>), (status = 401, body = ErrorBody)))]
 pub(crate) async fn list_apps(
     State(state): State<AppState>,
-    _auth: Authed,
+    auth: Caller,
 ) -> ApiResult<Json<Vec<AppView>>> {
     let mut out = Vec::new();
     for s in state.store.app_slugs()? {
+        if !auth.sees(Some(&s)) {
+            continue;
+        }
         if let Some(row) = state.store.app(&s)? {
             out.push(view(&state, row)?);
         }
@@ -440,7 +444,7 @@ pub(crate) async fn list_apps(
         (status = 502, body = ErrorBody, description = "The Git host did not answer")))]
 pub(crate) async fn create_app(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Json(req): Json<CreateApp>,
 ) -> ApiResult<(StatusCode, Json<AppView>)> {
     // Storing a secret asks for the same as an environment variable does.
@@ -480,9 +484,9 @@ pub(crate) async fn create_app(
         volume: volume.as_ref(),
     };
     state.store.create_app(&new, state.now())?;
-    state.audit(&auth.username, "app.create", s.as_str(), &described)?;
+    state.audit(auth.actor(), "app.create", s.as_str(), &described)?;
     if let Some((url, access)) = &token {
-        save_token(&state, &auth, s.as_str(), url, access)?;
+        save_token(&state, auth.actor(), s.as_str(), url, access)?;
     }
     let row = state.store.app(s.as_str())?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(view(&state, row)?)))
@@ -493,7 +497,7 @@ pub(crate) async fn create_app(
     responses((status = 200, body = AppDetail), (status = 404, body = ErrorBody)))]
 pub(crate) async fn get_app(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<Json<AppDetail>> {
     Ok(Json(detail(&state, &raw)?))
@@ -552,7 +556,7 @@ pub(crate) async fn delete_app(
     let row = load(&state, &raw)?;
     let job = enqueue(
         &state,
-        &auth,
+        &auth.username,
         &JobKind::RemoveApp {
             app: slug(&row.slug)?,
         },
@@ -566,14 +570,14 @@ pub(crate) async fn delete_app(
         (status = 403, body = ErrorBody, description = "Step-up required")))]
 pub(crate) async fn deploy_app(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     auth.require(RiskLevel::Medium, state.now())?;
     let row = load(&state, &raw)?;
     let job = enqueue(
         &state,
-        &auth,
+        auth.actor(),
         &JobKind::Deploy {
             app: slug(&row.slug)?,
         },
@@ -589,7 +593,7 @@ pub(crate) async fn deploy_app(
         (status = 409, body = ErrorBody, description = "An existing volume has another size")))]
 pub(crate) async fn put_volume(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<VolumeBody>,
 ) -> ApiResult<Json<AppView>> {
@@ -620,7 +624,7 @@ pub(crate) async fn put_volume(
         .store
         .set_app_volume(&row.slug, &volume, state.now())?;
     state.audit(
-        &auth.username,
+        auth.actor(),
         "app.volume.set",
         &row.slug,
         &format!("{} ({} MiB)", volume.path, volume.size_mib),
@@ -661,7 +665,7 @@ pub(crate) struct VolumeList {
     responses((status = 200, body = VolumeList), (status = 401, body = ErrorBody)))]
 pub(crate) async fn list_volumes(
     State(state): State<AppState>,
-    _auth: Authed,
+    auth: Caller,
 ) -> ApiResult<Json<VolumeList>> {
     let latest = state
         .metrics
@@ -674,7 +678,7 @@ pub(crate) async fn list_volumes(
         }));
     };
     let mut volumes = Vec::with_capacity(usage.len());
-    for u in usage {
+    for u in usage.into_iter().filter(|u| auth.sees(Some(&u.app))) {
         let (has_app, attached) = if u.database {
             let exists = state.store.database(&u.app)?.is_some();
             (exists, exists)
@@ -711,7 +715,7 @@ pub(crate) async fn list_volumes(
         (status = 403, body = ErrorBody)))]
 pub(crate) async fn put_env(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path((raw, name)): Path<(String, String)>,
     Json(body): Json<EnvValueBody>,
 ) -> ApiResult<StatusCode> {
@@ -732,7 +736,7 @@ pub(crate) async fn put_env(
     state
         .store
         .put_secret(&scope, name.as_str(), &sealed, state.now())?;
-    state.audit(&auth.username, "app.env.set", &row.slug, name.as_str())?;
+    state.audit(auth.actor(), "app.env.set", &row.slug, name.as_str())?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -741,7 +745,7 @@ pub(crate) async fn put_env(
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub(crate) async fn delete_env(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path((raw, name)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     auth.require(RiskLevel::Medium, state.now())?;
@@ -749,7 +753,7 @@ pub(crate) async fn delete_env(
     if !state.store.delete_secret(&env_scope(&row.slug), &name)? {
         return Err(ApiError::NotFound);
     }
-    state.audit(&auth.username, "app.env.delete", &row.slug, &name)?;
+    state.audit(auth.actor(), "app.env.delete", &row.slug, &name)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -764,7 +768,7 @@ pub(crate) struct BuildLog {
     responses((status = 200, body = BuildLog), (status = 404, body = ErrorBody, description = "No such deployment, or it was not built here")))]
 pub(crate) async fn build_log(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path((raw, id)): Path<(String, i64)>,
 ) -> ApiResult<Json<BuildLog>> {
     let row = load(&state, &raw)?;

@@ -89,6 +89,8 @@ Working now (alpha):
   an optional list of who can open it, network rules that keep
   containers away from the host and cloud metadata, key-only SSH with
   automatic rollback, and automatic security updates.
+- **API** for your own scripts and CI, with tokens that can do only what you
+  allow (read, deploy, operate...), for every app or some, and always end.
 - **Updates**: `keel update` installs a newer release after checking its
   signature, and goes back by itself when the new version does not start.
 
@@ -397,7 +399,7 @@ Run on the server over SSH. `keel help` prints the same list.
 | Command | What it does |
 | --- | --- |
 | `keel bootstrap-token` | One-time token for first-account setup, valid 30 minutes. Run as `sudo -u keelhost`. |
-| `keel recover` | One-time token to set a new password and authenticator when you are locked out, valid 30 minutes. Signs out every session. Run as `sudo -u keelhost`. |
+| `keel recover` | One-time token to set a new password and authenticator when you are locked out, valid 30 minutes. Signs out every session and ends every API token. Run as `sudo -u keelhost`. |
 | `keel gen-master-key` | Print a new random master key (the installer uses it). |
 | `keel version` | Print the installed version. |
 | `keel update [--check] [--version X.Y.Z] [--from DIR]` | Install a newer signed release (root); `--check` only looks. |
@@ -425,9 +427,9 @@ implemented yet.
 ## Documentation
 
 - [docs/runbooks/](docs/runbooks/README.md): install, update, monitoring and
-  alerts, the assistant, Git builds, backups and restore, volumes and images,
-  SSH, the firewall, and the Caddy and port-scan spikes. Each one says what has
-  and has not been tested.
+  alerts, the assistant, the API for scripts, Git builds, backups and restore,
+  volumes and images, SSH, the firewall, and the Caddy and port-scan spikes.
+  Each one says what has and has not been tested.
 - [docs/adr/](docs/adr/README.md): architecture decisions. Most are still
   `proposed`.
 - [docs/threat-model/helper.md](docs/threat-model/helper.md): the root

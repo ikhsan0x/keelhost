@@ -10,6 +10,7 @@ use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
 use tokio::sync::Notify;
 
+use crate::access::RateLimit;
 use crate::challenges::Challenges;
 use crate::files::Files;
 use crate::uploads::Uploads;
@@ -48,6 +49,8 @@ pub struct Inner {
     /// Wakes the job worker when a job is queued.
     pub(crate) jobs: Arc<Notify>,
     pub(crate) config: ApiConfig,
+    /// Requests of each API token in the current minute.
+    pub(crate) rate: RateLimit,
     /// Passkey requests waiting for the browser's answer.
     pub(crate) challenges: Challenges,
     /// Off-site backups; `None` when the panel runs without them.
@@ -108,6 +111,7 @@ impl AppState {
             clock,
             jobs,
             config,
+            rate: RateLimit::default(),
             challenges: Challenges::default(),
             backups: None,
             logs: None,

@@ -10,6 +10,7 @@ use kh_protocol::EnsureVolume;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::{AppView, latest_volumes, load, slug, template_of, view};
 use crate::error::ErrorBody;
 use crate::jobs::{JobView, enqueue};
@@ -82,7 +83,7 @@ fn check_growth(have: u32, want: u32) -> ApiResult<()> {
         (status = 409, body = ErrorBody, description = "The app has no volume")))]
 pub(crate) async fn grow_volume(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<GrowBody>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
@@ -97,7 +98,10 @@ pub(crate) async fn grow_volume(
         database: false,
         size_mib: body.size_mib,
     };
-    Ok((StatusCode::ACCEPTED, Json(enqueue(&state, &auth, &kind)?)))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(enqueue(&state, auth.actor(), &kind)?),
+    ))
 }
 
 #[utoipa::path(post, path = "/api/apps/{slug}/database/grow", tag = "databases",
@@ -109,7 +113,7 @@ pub(crate) async fn grow_volume(
         (status = 409, body = ErrorBody, description = "The app has no database")))]
 pub(crate) async fn grow_database(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<GrowBody>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
@@ -124,7 +128,10 @@ pub(crate) async fn grow_database(
         database: true,
         size_mib: body.size_mib,
     };
-    Ok((StatusCode::ACCEPTED, Json(enqueue(&state, &auth, &kind)?)))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(enqueue(&state, auth.actor(), &kind)?),
+    ))
 }
 
 #[utoipa::path(delete, path = "/api/apps/{slug}/volume", tag = "apps",
@@ -136,7 +143,7 @@ pub(crate) async fn grow_database(
         (status = 409, body = ErrorBody, description = "The app has no volume, or comes from a template that needs it")))]
 pub(crate) async fn detach_volume(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
 ) -> ApiResult<Json<AppView>> {
     auth.require(RiskLevel::Medium, state.now())?;
@@ -150,7 +157,7 @@ pub(crate) async fn detach_volume(
     if !state.store.detach_volume(&app.slug, state.now())? {
         return Err(ApiError::Conflict("the app has no volume".into()));
     }
-    state.audit(&auth.username, "app.volume.detach", &app.slug, "")?;
+    state.audit(auth.actor(), "app.volume.detach", &app.slug, "")?;
     Ok(Json(view(&state, load(&state, &raw)?)?))
 }
 
@@ -191,7 +198,11 @@ pub(crate) async fn delete_volume(
     if let Some(activity) = state.backups.as_ref().and_then(|b| b.activity()) {
         return Err(kh_deploy::backup::BackupError::Busy(activity).into());
     }
-    let job = enqueue(&state, &auth, &JobKind::DestroyVolume { app, database })?;
+    let job = enqueue(
+        &state,
+        &auth.username,
+        &JobKind::DestroyVolume { app, database },
+    )?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -200,7 +211,7 @@ pub(crate) async fn delete_volume(
         (status = 502, body = ErrorBody, description = "The helper or Docker did not answer")))]
 pub(crate) async fn list_images(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
 ) -> ApiResult<Json<ImagesView>> {
     let images = state
         .images
@@ -247,6 +258,6 @@ pub(crate) async fn clean_images(
     auth: Authed,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
     auth.require(RiskLevel::Medium, state.now())?;
-    let job = enqueue(&state, &auth, &JobKind::CleanImages)?;
+    let job = enqueue(&state, &auth.username, &JobKind::CleanImages)?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }

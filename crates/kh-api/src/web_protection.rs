@@ -9,10 +9,10 @@ use kh_store::web_protection::WebProtectionRow;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::{load, slug};
 use crate::error::ErrorBody;
 use crate::jobs::{JobView, enqueue};
-use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -59,7 +59,7 @@ fn networks(raw: &[String]) -> ApiResult<Vec<String>> {
         (status = 404, body = ErrorBody)))]
 pub(crate) async fn put_web_protection(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<AppWebProtection>,
 ) -> ApiResult<(StatusCode, Json<JobView>)> {
@@ -80,7 +80,7 @@ pub(crate) async fn put_web_protection(
     };
     let on = if new.enabled { "on" } else { "off" };
     let detail = format!("{on}, open to {from}");
-    state.audit(&auth.username, "app.web_protection", &row.slug, &detail)?;
-    let job = enqueue(&state, &auth, &JobKind::ApplyRoute { app })?;
+    state.audit(auth.actor(), "app.web_protection", &row.slug, &detail)?;
+    let job = enqueue(&state, auth.actor(), &JobKind::ApplyRoute { app })?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
