@@ -8,6 +8,7 @@ use kh_core::source::BuildHints;
 use super::manifest::Manifest;
 use super::{Project, Serve, Step, manager};
 use crate::source::detect::dockerfile::{BUILD, Dockerfile};
+use crate::source::detect::start::note;
 use crate::source::detect::{CADDYFILE, DEPS, Recipe};
 use crate::source::tree::{Tree, join};
 
@@ -249,11 +250,7 @@ impl Project {
         }
         d.line("USER 1000:1000").cmd(&words);
         let port = hints.port.or_else(|| start.port()).unwrap_or(PORT);
-        notes.push(format!(
-            "it starts with `{}` and has to listen on port {port}, which is also in the PORT \
-             variable",
-            start.shown()
-        ));
+        notes.push(note(&start.shown(), port));
         port
     }
 }

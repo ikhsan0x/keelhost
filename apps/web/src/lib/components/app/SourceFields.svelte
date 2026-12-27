@@ -44,8 +44,8 @@
 {/if}
 {#if form.kind === 'git_auto'}
 	<p class="muted">
-		Keelhost builds it with its Dockerfile. Without one, it finds out how to build and start an app for Node.js or
-		Bun, or serves the pages. The build log says what it found.
+		Keelhost builds it with its Dockerfile. Without one, it finds out how to build and start an app for Node.js,
+		Bun, Python or Go, or serves the pages. The build log says what it found.
 	</p>
 	<details open={customized}>
 		<summary class="cursor-pointer">Build settings</summary>

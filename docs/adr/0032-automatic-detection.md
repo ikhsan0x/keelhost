@@ -49,9 +49,13 @@ for a shell. The other sources stay as they are.
 In the app's folder, the first that fits:
 
 1. `Dockerfile`: used after the usual check. The folder is the build context.
-2. `package.json`: Node.js or Bun, below.
-3. `index.html`: the files are served as they are.
-4. Otherwise the deploy fails and says what was looked for, which language
+2. `go.mod`: Go, below.
+3. `requirements.txt`, `pyproject.toml`, `Pipfile`, `setup.py`, or a lone
+   `main.py` or `app.py`: Python, below. If there is a `package.json` too, only
+   when a Python app is found that starts.
+4. `package.json`: Node.js or Bun, below.
+5. `index.html`: the files are served as they are.
+6. Otherwise the deploy fails and says what was looked for, which language
    it seems to be, or in which folders an app was found.
 
 Nothing of the repository runs to find this out. The panel only reads files,
@@ -84,17 +88,55 @@ with a size limit, and never through a symbolic link.
   the owner made, and written down as the app's port after the build. A
   Dockerfile counts with its first `EXPOSE`, or 8080.
 
+### Python
+
+- **Tool:** by the lock file (uv, Poetry, PDM, Pipenv), then
+  `requirements.txt` with the lists it includes, then the packages in
+  `pyproject.toml`. The packages go into `/opt/venv`, outside the app.
+- **Version:** `.python-version`, `runtime.txt`, `.tool-versions`,
+  `requires-python` and the like. Otherwise 3.13 and not the newest, because
+  most packages have a ready build for it, also in the versions of an older
+  lock file.
+- **Start:** the `web` line of a `Procfile`; Django with its `wsgi` or `asgi`
+  module; the file with `app = FastAPI()`, `Flask(...)` or another known
+  class, or with a `create_app` function; Streamlit; then `main.py`, `app.py`
+  and the like as a program. ASGI apps run on Uvicorn and WSGI apps on
+  Gunicorn with one worker and 8 threads. If the project does not bring the
+  server, it is added.
+- **Django:** `collectstatic` runs in the build if the settings have a
+  `STATIC_ROOT`. Migrations do not run by themselves: they change data, so the
+  owner decides. The build log says so.
+- **Port:** 8000, or the one a plain program names itself.
+
+### Go
+
+- **Module:** the `go.mod` of the folder, or further up if the folder is a
+  program of a larger module. Workspaces (`go.work`) and `replace` with a
+  folder of the repository work; `vendor` is used if it is there.
+- **Program:** the top folder, or the only one in `cmd`, or the one there
+  that is called like the module. With several the deploy asks for the
+  folder.
+- **Version:** the newest release line, or the one `go.mod` asks for if that
+  is newer. The image is the Alpine one. A module that is known to need a C
+  compiler, such as `go-sqlite3`, gets the Debian one, which has it.
+- **Port:** 8080, or the only one the program names itself without reading
+  `PORT`.
+- The standard library and the packages that `go.mod` names are compiled in
+  steps of their own, before the app comes in. On one CPU a program that uses
+  Gin took 152 seconds the first time and 15 after a change.
+
 ### The Dockerfile it writes
 
 One stage, in this order: base image, package manager, `COPY deps/`, install,
 `COPY app/`, build, `USER 1000:1000`, `CMD`. `deps/` holds only what an
 install reads: the lock file, its settings, patches, and each `package.json`
-without its scripts. So a new commit that changes no dependency reuses the
+without its scripts, or `go.mod` and `go.sum`, or the lists of `pip`. So a new commit that changes no dependency reuses the
 installed ones.
 
 One stage, because the usual two would lose exactly that: the first stage is
 an image without a name, which the cleanup after a deploy removes. The price
-is a larger image, with the development dependencies in it.
+is a larger image, with the development dependencies in it, or for Go the
+toolchain. Apps for the same language share the largest part of it.
 
 If an install fails, it is tried once more with a compiler, Python and Git,
 which a few packages need and the slim images lack.
@@ -130,5 +172,9 @@ with a Dockerfile, within the limits of a build and of a container.
 - The newest LTS line is a constant in the code and changes with a release
   of Keelhost. An app without a version of its own then moves with it on its
   next deploy.
-- Python and Go follow in a second step. PHP, Ruby, Java and others need a
-  Dockerfile.
+- The Go compiler is told to keep to 600 MiB. Without that, a few packages
+  need more than a build gets; one that Gin uses is among them.
+- How a Python app starts is read from its text, not from running it. An app
+  that is put together in an unusual way needs a `Procfile` or a start
+  command.
+- PHP, Ruby, Java, Rust and others need a Dockerfile.

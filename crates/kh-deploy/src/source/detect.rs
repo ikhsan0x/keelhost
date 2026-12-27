@@ -4,10 +4,15 @@
 //! Only files are read here; nothing of the repository runs before the
 //! build does, in its container. The result is a [`Recipe`]: a Dockerfile,
 //! the few files the dependencies are installed from, and what to tell the
-//! owner. Order: the folder's own Dockerfile, JavaScript, plain files.
+//! owner. Order: the folder's own Dockerfile, Go, Python, JavaScript, plain
+//! files.
 
 mod dockerfile;
+mod go;
 mod js;
+mod python;
+mod settings;
+mod start;
 mod version;
 
 use std::collections::BTreeMap;
@@ -71,6 +76,12 @@ pub(crate) fn detect(tree: Tree<'_>, hints: &BuildHints, web_image: &str) -> Res
     if tree.is_file(&path) {
         return own_dockerfile(&read_in_tree(tree, &path)?, hints);
     }
+    if let Some(recipe) = go::detect(tree, hints)? {
+        return Ok(Found::Recipe(Box::new(recipe)));
+    }
+    if let Some(recipe) = python::detect(tree, hints)? {
+        return Ok(Found::Recipe(Box::new(recipe)));
+    }
     if let Some(recipe) = js::detect(tree, hints, web_image)? {
         return Ok(Found::Recipe(Box::new(recipe)));
     }
@@ -103,12 +114,7 @@ fn own_dockerfile(text: &str, hints: &BuildHints) -> Result<Found, String> {
 }
 
 /// Files that give away a language Keelhost has no recipe for yet.
-const OTHER_LANGUAGES: [(&str, &str); 14] = [
-    ("go.mod", "Go"),
-    ("requirements.txt", "Python"),
-    ("pyproject.toml", "Python"),
-    ("Pipfile", "Python"),
-    ("setup.py", "Python"),
+const OTHER_LANGUAGES: [(&str, &str); 9] = [
     ("composer.json", "PHP"),
     ("index.php", "PHP"),
     ("Gemfile", "Ruby"),
@@ -135,9 +141,15 @@ fn nothing_found(tree: Tree<'_>, folder: &str) -> String {
         f => format!("the folder {f}"),
     };
     let apps = folders_with(tree, folder, |f| {
-        ["Dockerfile", "package.json", "index.html"]
-            .iter()
-            .any(|name| tree.is_file(&join(f, name)))
+        const FILES: [&str; 6] = [
+            "Dockerfile",
+            "go.mod",
+            "requirements.txt",
+            "pyproject.toml",
+            "package.json",
+            "index.html",
+        ];
+        FILES.iter().any(|name| tree.is_file(&join(f, name)))
     });
     let look = match apps.is_empty() {
         true => "add a Dockerfile to the repository".to_owned(),
@@ -147,8 +159,8 @@ fn nothing_found(tree: Tree<'_>, folder: &str) -> String {
         ),
     };
     format!(
-        "Keelhost cannot tell how to build this repository: {place} has no Dockerfile, \
-         package.json or index.html; {look}"
+        "Keelhost cannot tell how to build this repository: {place} has no Dockerfile, and \
+         nothing of an app for Node.js, Bun, Python or Go; {look}"
     )
 }
 

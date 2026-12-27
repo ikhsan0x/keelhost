@@ -2,6 +2,7 @@
 
 use super::manifest::Manifest;
 use crate::source::detect::dockerfile::{Dockerfile, Image};
+use crate::source::detect::settings::{first_line, tool_version};
 use crate::source::detect::version::{Version, choose};
 use crate::source::tree::{Tree, join};
 
@@ -75,7 +76,7 @@ pub(crate) fn node_version(
     };
     let asked = file(".node-version")
         .or_else(|| file(".nvmrc"))
-        .or_else(|| tool_version(tree, folders))
+        .or_else(|| tool_version(tree, folders, &["node", "nodejs"]))
         .or_else(|| field(&["volta", "node"]))
         .or_else(|| field(&["devEngines", "runtime", "version"]))
         .or_else(|| field(&["engines", "node"]));
@@ -92,30 +93,6 @@ pub(crate) fn node_version(
             )),
         ),
     }
-}
-
-/// The first line that is not a comment.
-fn first_line(text: &str) -> String {
-    let mut lines = text.lines().map(str::trim);
-    lines
-        .find(|l| !l.is_empty() && !l.starts_with('#'))
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// `nodejs 22.11.0` in `.tool-versions`, `node = "22"` in `mise.toml`.
-fn tool_version(tree: Tree<'_>, folders: [&str; 2]) -> Option<String> {
-    let files = [".tool-versions", "mise.toml", ".mise.toml"];
-    let mut texts = folders
-        .iter()
-        .flat_map(|f| files.iter().filter_map(|n| tree.small(&join(f, n))));
-    texts.find_map(|text| {
-        text.lines().find_map(|line| {
-            let (name, version) = line.trim().split_once([' ', '='])?;
-            let version = version.trim_matches([' ', '=', '"', '\'']);
-            matches!(name.trim_matches('"'), "node" | "nodejs").then(|| version.to_owned())
-        })
-    })
 }
 
 fn by_name(asked: &str) -> Option<Version> {

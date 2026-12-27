@@ -107,6 +107,37 @@ impl<'a> Tree<'a> {
         out.sort();
         out
     }
+
+    /// Paths of the files below `folder`, seen from there, whose name is
+    /// wanted. Leaves out folders that hold what was installed or hidden.
+    pub(crate) fn files_below(&self, folder: &str, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        const MAX_DEPTH: usize = 6;
+        const MAX_FILES: usize = 2000;
+        const SKIPPED: [&str; 5] = ["node_modules", "vendor", "venv", "testdata", "__pycache__"];
+        let mut out = Vec::new();
+        let mut open = vec![(String::new(), 0)];
+        while let Some((at, depth)) = open.pop() {
+            for (name, is_dir) in self.list(&join(folder, &at)) {
+                let path = join(&at, &name);
+                if !is_dir {
+                    if wanted(&name) {
+                        out.push(path);
+                    }
+                } else if depth < MAX_DEPTH
+                    && !name.starts_with('.')
+                    && !SKIPPED.contains(&name.as_str())
+                {
+                    open.push((path, depth + 1));
+                }
+            }
+            if out.len() >= MAX_FILES {
+                break;
+            }
+        }
+        out.sort_by_key(|path| (path.matches('/').count(), path.clone()));
+        out.truncate(MAX_FILES);
+        out
+    }
 }
 
 #[cfg(test)]

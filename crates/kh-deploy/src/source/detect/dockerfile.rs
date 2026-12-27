@@ -44,10 +44,12 @@ impl Dockerfile {
         Self(format!("FROM {}\n", image.0))
     }
 
-    /// An instruction that is the same for every app.
+    /// An instruction that is the same for every app; none if it is empty.
     pub(crate) fn line(&mut self, text: &'static str) -> &mut Self {
-        self.0.push_str(text);
-        self.0.push('\n');
+        if !text.is_empty() {
+            self.0.push_str(text);
+            self.0.push('\n');
+        }
         self
     }
 
@@ -104,6 +106,19 @@ impl Dockerfile {
             f => format!("{HOME}/{f}/{bin}:"),
         };
         let _ = writeln!(self.0, "ENV PATH={own}{HOME}/{bin}:$PATH");
+        self
+    }
+
+    /// Lets Python import from the app's folder, and from `src` in it.
+    pub(crate) fn python_path(&mut self, folder: &str, src: bool) -> &mut Self {
+        let slash = if folder.is_empty() { "" } else { "/" };
+        let own = format!("{HOME}{slash}{folder}");
+        let more = if src {
+            format!(":{own}/src")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(self.0, "ENV PYTHONPATH={own}{more}");
         self
     }
 

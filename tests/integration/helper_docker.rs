@@ -652,7 +652,7 @@ fn static_site_and_dockerfile_builds_against_real_docker() {
 /// root, nothing writable but `/tmp`. The projects have no dependencies, so
 /// only the base images are downloaded.
 #[test]
-#[ignore = "needs a Docker daemon that can pull the Node, Bun and Caddy images; set KEELHOST_TEST_DOCKER and pass --ignored"]
+#[ignore = "needs a Docker daemon that can pull the Node, Bun, Go, Python and Caddy images; set KEELHOST_TEST_DOCKER and pass --ignored"]
 fn detected_apps_build_and_run_against_real_docker() {
     let socket = std::env::var("KEELHOST_TEST_DOCKER").expect("KEELHOST_TEST_DOCKER");
     let h = Harness::start_with(Some(vec![current_uid()]), vec![], |c| {
@@ -711,6 +711,53 @@ fn detected_apps_build_and_run_against_real_docker() {
     let page = bun[0].as_deref().expect("the Bun app did not answer");
     assert!(
         page.contains(" 200 ") && page.contains("Bun string"),
+        "{page}"
+    );
+
+    let go = build_with_panel_packer(
+        &h,
+        &format!("g{pid}"),
+        detect(),
+        &[
+            ("go.mod", "module example.com/shop\n\ngo 1.22\n"),
+            (
+                "cmd/shop/main.go",
+                "package main\n\nimport \"net/http\"\n\nfunc main() {\n\
+                 \thttp.HandleFunc(\"/\", func(w http.ResponseWriter, _ *http.Request) {\n\
+                 \t\tw.Write([]byte(\"a Go app\"))\n\t})\n\
+                 \thttp.ListenAndServe(\":8080\", nil)\n}\n",
+            ),
+        ],
+        29878,
+        &["/"],
+    );
+    let page = go[0].as_deref().expect("the Go app did not answer");
+    assert!(
+        page.contains(" 200 ") && page.contains("a Go app"),
+        "{page}"
+    );
+
+    let python = build_with_panel_packer(
+        &h,
+        &format!("y{pid}"),
+        detect(),
+        &[(
+            "main.py",
+            "from http.server import HTTPServer, SimpleHTTPRequestHandler\n\
+             import sys\n\n\
+             class Handler(SimpleHTTPRequestHandler):\n\
+             \x20   def do_GET(self):\n\
+             \x20       self.send_response(200)\n\
+             \x20       self.end_headers()\n\
+             \x20       self.wfile.write(sys.prefix.encode())\n\n\
+             HTTPServer(('', 8080), Handler).serve_forever()\n",
+        )],
+        29879,
+        &["/"],
+    );
+    let page = python[0].as_deref().expect("the Python app did not answer");
+    assert!(
+        page.contains(" 200 ") && page.contains("/opt/venv"),
         "{page}"
     );
 

@@ -22,8 +22,8 @@ use self::framework::{Framework, Output};
 use self::manager::{Kind, Manager};
 use self::manifest::Manifest;
 use self::runtime::Runtime;
-use self::start::Start;
 use super::Recipe;
+use super::start::Start;
 use crate::source::tree::{Tree, join};
 
 /// Where the built pages are looked for when the framework's own folder has

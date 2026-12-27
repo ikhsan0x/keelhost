@@ -38,8 +38,9 @@ pub enum PackError {
 pub enum Filter {
     /// Everything but `.git`.
     Repository,
-    /// The same without `node_modules`: the build installs its own, and
-    /// one from a laptop may hold programs for another system.
+    /// The same without installed packages, such as `node_modules`: the
+    /// build installs its own, and those from a laptop may hold programs
+    /// for another system.
     Packages,
     /// No dotfiles at all, except `.well-known`: a static site serves every
     /// file it is given, and `.env` or `.htpasswd` must not become public.
@@ -52,7 +53,10 @@ impl Filter {
     fn keeps(self, name: &str, top: bool) -> bool {
         match self {
             Filter::Repository => !(top && name == ".git"),
-            Filter::Packages => !(top && name == ".git") && name != "node_modules",
+            Filter::Packages => {
+                !(top && name == ".git")
+                    && !matches!(name, "node_modules" | ".venv" | "__pycache__")
+            }
             Filter::StaticSite => !name.starts_with('.') || name == ".well-known",
         }
     }
