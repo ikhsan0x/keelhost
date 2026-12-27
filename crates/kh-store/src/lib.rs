@@ -23,6 +23,7 @@ pub mod jobs;
 pub mod kv;
 pub mod metrics;
 pub mod passkeys;
+pub mod push_webhooks;
 pub mod schedules;
 pub mod web_protection;
 
@@ -129,6 +130,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
     (
         "0018_api_tokens",
         include_str!("../../../migrations/state/0018_api_tokens.sql"),
+    ),
+    (
+        "0020_push_webhooks",
+        include_str!("../../../migrations/state/0020_push_webhooks.sql"),
     ),
 ];
 

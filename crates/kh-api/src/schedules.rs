@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use crate::access::Caller;
 use crate::apps::{AppView, load, view};
 use crate::error::ErrorBody;
+use crate::push::{PushWebhookView, webhook_view};
 use crate::runtime::LogLineView;
 use crate::{ApiError, ApiResult, AppState};
 
@@ -371,6 +372,8 @@ pub(crate) struct AutoDeployView {
     pub(crate) checked_at: Option<i64>,
     /// Why the last look for new commits failed.
     pub(crate) error: Option<String>,
+    /// What the Git host calls after a push, if it was set up.
+    pub(crate) webhook: Option<PushWebhookView>,
 }
 
 /// `None` for an app that does not come from Git.
@@ -387,13 +390,14 @@ pub(crate) fn auto_deploy_view(
         enabled: row.enabled,
         checked_at: row.checked_at,
         error: row.error,
+        webhook: webhook_view(state, slug)?,
     }))
 }
 
 #[utoipa::path(put, path = "/api/apps/{slug}/auto-deploy", tag = "apps",
     params(("slug" = String, Path, description = "App slug")),
     request_body = AutoDeployBody,
-    responses((status = 200, body = AppView, description = "While on, the branch is looked at every 5 minutes"),
+    responses((status = 200, body = AppView, description = "While on, the branch is looked at every 5 minutes, and when the webhook reports a push"),
         (status = 403, body = ErrorBody, description = "Step-up required"),
         (status = 404, body = ErrorBody),
         (status = 409, body = ErrorBody, description = "The app does not come from Git")))]

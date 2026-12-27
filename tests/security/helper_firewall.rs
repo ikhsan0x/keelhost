@@ -95,6 +95,7 @@ fn unsafe_rules_never_reach_the_kernel() {
         // when hidden in a range or limited to one address.
         on(vec![open(8470, 8470, &[])], vec![]),
         on(vec![open(8470, 8470, &["203.0.113.7"])], vec![]),
+        on(vec![open(8471, 8471, &[])], vec![]),
         on(vec![open(2000, 2100, &[])], vec![]),
         on(vec![open(2375, 2375, &["203.0.113.7"])], vec![]),
         on(vec![open(20001, 20001, &[])], vec![]),

@@ -133,7 +133,7 @@ pub(crate) async fn create_wordpress(
     let app = slug(&req.slug)?;
     kh_deploy::app_name(&app).map_err(|e| ApiError::bad(e.to_string()))?;
     let template = Template::Wordpress;
-    let domains = validate_domains(&req.domains)?;
+    let domains = validate_domains(&state, &req.domains)?;
     let site = domains
         .first()
         .ok_or_else(|| ApiError::bad("give a domain"))?;

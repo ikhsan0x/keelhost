@@ -38,6 +38,7 @@ One file per decision. Status: `proposed` (suggested, not decided yet),
 | [0031](0031-image-cleanup.md) | Removing old images | proposed |
 | [0032](0032-automatic-detection.md) | Building a repository without a Dockerfile | proposed |
 | [0034](0034-api-tokens.md) | API tokens with limited rights | proposed |
+| [0035](0035-deploy-on-push.md) | Deploying on a push, through one public address | proposed |
 
 To accept an ADR: change its status to `accepted`, fill in the date and the
 "Decision" section, then commit with the message `docs(adr): accept ADR-XXXX`.

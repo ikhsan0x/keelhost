@@ -37,6 +37,8 @@ pub enum ApiError {
     Conflict(String),
     #[error("{0}")]
     Upstream(String),
+    #[error("too many requests at once; try again shortly")]
+    Busy,
     #[error("internal error")]
     Internal(String),
 }
@@ -72,6 +74,7 @@ impl ApiError {
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             ApiError::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream"),
+            ApiError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }

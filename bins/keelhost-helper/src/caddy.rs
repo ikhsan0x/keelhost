@@ -1,11 +1,12 @@
 //! `caddy.apply_route` and `caddy.remove_route`: manage one app's route
 //! through the Caddy admin API, which listens on a 0600 Unix socket that only
-//! root and the `caddy` user can open.
+//! root and the `caddy` user can open. The route to the panel itself is in
+//! [`crate::public_api`].
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kh_protocol::{AppName, ApplyRoute, RouteChange};
+use kh_protocol::{AppName, ApplyRoute, Hostname, RouteChange};
 use serde_json::{Value, json};
 
 use crate::http1::{self, HttpError};
@@ -119,12 +120,22 @@ impl CaddyAdmin {
         serde_json::from_slice(&resp.body).map_err(|e| CaddyError::BadJson(e.to_string()))
     }
 
-    /// Creates or replaces the app's route, refusing to steal a host that
-    /// another route already serves, then reads the route back to verify it.
+    /// Creates or replaces the app's route.
     pub fn apply_route(&self, req: &ApplyRoute) -> Result<(String, RouteChange), CaddyError> {
         let id = route_id(&req.app);
-        let desired = route_json(req);
+        debug_assert!(id.starts_with(ROUTE_ID_PREFIX));
+        let change = self.put_route(&id, &req.hosts, &route_json(req))?;
+        Ok((id, change))
+    }
 
+    /// Creates or replaces one route, refusing to steal a host that another
+    /// route already serves, then reads the route back to verify it.
+    pub(crate) fn put_route(
+        &self,
+        id: &str,
+        hosts: &[Hostname],
+        desired: &Value,
+    ) -> Result<RouteChange, CaddyError> {
         let server = self.call("GET", &self.server_path(), None)?;
         let Some(routes) = server.get("routes").and_then(Value::as_array) else {
             return Err(CaddyError::NotBootstrapped(self.server.clone()));
@@ -141,7 +152,7 @@ impl CaddyAdmin {
                 continue;
             }
             for host in route_hosts(route) {
-                if req.hosts.iter().any(|h| h.as_str() == host) {
+                if hosts.iter().any(|h| h.as_str() == host) {
                     return Err(CaddyError::HostConflict {
                         host: host.to_owned(),
                         route_id: other_id.to_owned(),
@@ -152,30 +163,32 @@ impl CaddyAdmin {
 
         self.set_limits(&server)?;
         let change = if exists {
-            self.call("PATCH", &format!("/id/{id}"), Some(&desired))?;
+            self.call("PATCH", &format!("/id/{id}"), Some(desired))?;
             RouteChange::Replaced
         } else {
             // Insert at the front: the bootstrap config ends with a catch-all
             // 404 route that must stay last.
-            self.call("PUT", &format!("{}/0", self.routes_path()), Some(&desired))?;
+            self.call("PUT", &format!("{}/0", self.routes_path()), Some(desired))?;
             RouteChange::Created
         };
 
-        debug_assert!(id.starts_with(ROUTE_ID_PREFIX));
         let actual = self.call("GET", &format!("/id/{id}"), None)?;
-        if actual != desired {
+        if actual != *desired {
             return Err(CaddyError::VerifyFailed(format!(
                 "route {id} in Caddy differs from what was applied"
             )));
         }
-        Ok((id, change))
+        Ok(change)
     }
 }
 
 impl CaddyAdmin {
     /// Deletes the app's route. Returns whether it existed.
     pub fn remove_route(&self, app: &AppName) -> Result<bool, CaddyError> {
-        let id = route_id(app);
+        self.delete_route(&route_id(app))
+    }
+
+    pub(crate) fn delete_route(&self, id: &str) -> Result<bool, CaddyError> {
         let resp = http1::request(
             &self.socket,
             "DELETE",
@@ -214,7 +227,7 @@ fn route_hosts(route: &Value) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kh_protocol::{AppName, Hostname, Upstream, WebProtection};
+    use kh_protocol::{Upstream, WebProtection};
 
     #[test]
     fn route_json_shape() {

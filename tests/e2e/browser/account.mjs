@@ -1,6 +1,7 @@
 // Signing in and account security in a real browser (ADR-0021): setup, a
 // passkey on a virtual device, step-up, a new authenticator, sessions, API
-// tokens (ADR-0034) and `keel recover`. run.sh starts the panel and sets the environment:
+// tokens (ADR-0034), the public address (ADR-0035) and `keel recover`. run.sh
+// starts the panel and sets the environment:
 //
 //   PANEL_URL    http://localhost:<port>
 //   SETUP_TOKEN  from `keel bootstrap-token`
@@ -10,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { authenticator } from '../lib/totp.mjs';
@@ -206,6 +208,34 @@ await step('make an API token and use it in a script', async () => {
 	await page.getByText(/^last used /).waitFor();
 	assert.ok(!(await page.content()).includes(apiToken));
 	await look('tokens');
+});
+
+await step('open and close the public address', async () => {
+	const card = page.locator('section', { has: page.getByRole('heading', { name: 'Public address' }) });
+	const outside = (path, method = 'POST') =>
+		new Promise((done, fail) => {
+			const headers = { host: 'hooks.example.com', authorization: `Bearer ${apiToken}` };
+			request({ host: '127.0.0.1', port: 8471, path, method, headers }, (r) => {
+				r.resume();
+				done(r.statusCode);
+			})
+				.on('error', fail)
+				.end();
+		});
+	await card.getByText('Closed', { exact: true }).waitFor();
+	assert.equal(await outside('/api/apps/blog/deploy'), 404);
+	await card.getByLabel('A name that no app uses').fill('hooks.example.com');
+	await button('Open address').click();
+	await card.getByText('https://hooks.example.com').waitFor();
+	await look('public-address');
+	// The token may only read, so a deploy is refused, and nothing else is there.
+	assert.equal(await outside('/api/apps/blog/deploy'), 403);
+	assert.equal(await outside('/api/apps', 'GET'), 404);
+	assert.equal(await outside('/login', 'GET'), 404);
+	await card.getByRole('button', { name: 'Close', exact: true }).click();
+	await button('Close it').click();
+	await card.getByText('Closed', { exact: true }).waitFor();
+	assert.equal(await outside('/api/apps/blog/deploy'), 404);
 });
 
 await step('keel recover replaces every way in', async () => {

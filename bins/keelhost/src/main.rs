@@ -1,7 +1,9 @@
 //! `keelhost`: the non-root control plane.
 //!
 //! Listens on loopback only. The panel is reached through an SSH tunnel,
-//! Cloudflare Access or WireGuard; it is never public by default.
+//! Cloudflare Access or WireGuard; it is never public by default. A second
+//! listener on 127.0.0.1:8471 answers webhooks and deploys with an API
+//! token, once the owner opens a public address for them (ADR-0035).
 //!
 //! `keelhost openapi` prints the OpenAPI document and exits.
 //!
@@ -24,12 +26,13 @@
 //! Backups stage in `$KEELHOST_STATE_DIR/backup-staging` and keep restic's
 //! cache in `$KEELHOST_STATE_DIR/restic-cache`.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use kh_deploy::auto_deploy::Pushes;
 use kh_deploy::backup::Backups;
 use kh_deploy::backup::restic::{Restic, ResticConfig};
 use kh_deploy::source::{GitConfig, GitFetcher};
@@ -40,6 +43,7 @@ use kh_deploy::{
 use kh_metrics::HostCollector;
 use kh_secrets::MasterKey;
 use kh_store::{MetricsDb, Store};
+use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:8470";
@@ -131,11 +135,13 @@ async fn main() -> anyhow::Result<()> {
         work_dir: cfg.state_dir.join("checkouts"),
         ..GitConfig::default()
     });
+    let pushes = Arc::new(Pushes::default());
     let auto_deploy = AutoDeploy {
         store: store.clone(),
         key: key.clone(),
         fetcher: fetcher.clone(),
         jobs: jobs.clone(),
+        pushes: pushes.clone(),
         clock: clock(),
     };
     let repos = Arc::new(fetcher.clone());
@@ -183,8 +189,13 @@ async fn main() -> anyhow::Result<()> {
     };
     let worker = kh_jobs::Worker::new(store.clone(), Arc::new(deployer), jobs.clone(), clock());
 
+    let listener = TcpListener::bind(cfg.listen)
+        .await
+        .with_context(|| format!("binding {}", cfg.listen))?;
+    let public = bind_public().await;
     let config = kh_api::ApiConfig {
         web_dir: cfg.web_dir.clone(),
+        public_api: public.is_some(),
         ..kh_api::ApiConfig::default()
     };
     let notifier = Arc::new(WebhookNotifier {
@@ -228,6 +239,10 @@ async fn main() -> anyhow::Result<()> {
         store: store.clone(),
         helper: helper.clone(),
     };
+    let settle = {
+        let (store, helper, listening) = (store.clone(), helper.clone(), public.is_some());
+        async move { kh_deploy::settle_public_api(&store, &*helper, listening).await }
+    };
     let state = kh_api::AppState::new(store, metrics, key, clock(), jobs, config)
         .with_backups(backups.clone())
         .with_logs(helper.clone())
@@ -236,6 +251,7 @@ async fn main() -> anyhow::Result<()> {
         .with_repos(repos)
         .with_firewall(helper.clone())
         .with_plan_signal(plans.approved.clone())
+        .with_pushes(pushes)
         .with_files(helper, cfg.state_dir.join("uploads"))
         .context("preparing the upload directory")?;
 
@@ -246,6 +262,12 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(tasks.run_schedule(stopped(stop_rx.clone()))),
         tokio::spawn(auto_deploy.run(stopped(stop_rx.clone()))),
         tokio::spawn(plans.run(stopped(stop_rx.clone()))),
+        tokio::spawn(settle),
+        tokio::spawn(serve_public(
+            public,
+            state.clone(),
+            stopped(stop_rx.clone()),
+        )),
     ];
     let worker_task = tokio::spawn(async move {
         if let Err(e) = worker.run(stopped(stop_rx)).await {
@@ -253,9 +275,6 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let listener = tokio::net::TcpListener::bind(cfg.listen)
-        .await
-        .with_context(|| format!("binding {}", cfg.listen))?;
     tracing::info!(listen = %cfg.listen, web = cfg.web_dir.is_some(), "keelhost listening");
     kh_api::serve(listener, state, shutdown_signal())
         .await
@@ -267,6 +286,31 @@ async fn main() -> anyhow::Result<()> {
         let _ = l.await;
     }
     Ok(())
+}
+
+/// The listener behind the public address. The panel also runs without it:
+/// when another program has the port, only that address stays closed.
+async fn bind_public() -> Option<TcpListener> {
+    let at = SocketAddr::from((Ipv4Addr::LOCALHOST, kh_api::PUBLIC_PORT));
+    match TcpListener::bind(at).await {
+        Ok(l) => Some(l),
+        Err(e) => {
+            tracing::error!(listen = %at, error = %e, "the public address stays closed");
+            None
+        }
+    }
+}
+
+async fn serve_public(
+    listener: Option<TcpListener>,
+    state: kh_api::AppState,
+    stop: impl Future<Output = ()> + Send + 'static,
+) {
+    if let Some(listener) = listener
+        && let Err(e) = kh_api::serve_public(listener, state, stop).await
+    {
+        tracing::error!(error = %e, "the public address stopped answering");
+    }
 }
 
 /// Resolves when the panel shuts down.

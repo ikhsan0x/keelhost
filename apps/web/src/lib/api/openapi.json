@@ -831,7 +831,7 @@
         },
         "responses": {
           "200": {
-            "description": "While on, the branch is looked at every 5 minutes",
+            "description": "While on, the branch is looked at every 5 minutes, and when the webhook reports a push",
             "content": {
               "application/json": {
                 "schema": {
@@ -1431,7 +1431,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Deploy queued",
+            "description": "Deploy queued, or the one that is waiting already",
             "content": {
               "application/json": {
                 "schema": {
@@ -2795,6 +2795,112 @@
             "token": [
               "logs"
             ]
+          }
+        ]
+      }
+    },
+    "/api/apps/{slug}/push-webhook": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Makes a webhook for the app, in place of an earlier one. It does\nsomething only while automatic deploys are on.",
+        "description": "API tokens cannot use this.",
+        "operationId": "create_push_webhook",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The secret is shown only in this answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushWebhookCreated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app does not come from Git, or there is no public address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Ends the app's webhook. New commits are still found every 5 minutes.",
+        "description": "API tokens cannot use this.",
+        "operationId": "delete_push_webhook",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "App slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It stops working at once"
+          },
+          "404": {
+            "description": "No such app, or it has no webhook",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
           }
         ]
       }
@@ -6332,6 +6438,107 @@
         ]
       }
     },
+    "/api/settings/public-api": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Opens the public address, or moves it. Webhooks have the new address\nright away; the Git hosts have to be told.",
+        "description": "API tokens cannot use this.",
+        "operationId": "put_public_api",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicApiBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Saved; the job sets DNS and the route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An app has this name, or the port behind it is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Closes the public address. It only takes access away, so it needs no\nfresh second factor. Webhooks stay, and work again under a new address.",
+        "description": "API tokens cannot use this.",
+        "operationId": "delete_public_api",
+        "responses": {
+          "202": {
+            "description": "The panel answers nothing there from now on; the job removes the route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "It was not open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/setup": {
       "get": {
         "tags": [
@@ -7536,6 +7743,17 @@
               "null"
             ],
             "description": "Why the last look for new commits failed."
+          },
+          "webhook": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PushWebhookView",
+                "description": "What the Git host calls after a push, if it was set up."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9207,6 +9425,70 @@
           }
         }
       },
+      "PublicApiBody": {
+        "type": "object",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "A name of its own, such as `hooks.example.com`. No app may have it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PushWebhookCreated": {
+        "type": "object",
+        "required": [
+          "url",
+          "secret"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "For the secret field at the Git host. Shown once."
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PushWebhookView": {
+        "type": "object",
+        "required": [
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the Git host last sent something with the right secret, to the\nminute."
+          },
+          "last_refused_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When something with a wrong secret, or none, last came."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null while there is no public address."
+          }
+        }
+      },
       "RecoverBegin": {
         "type": "object",
         "required": [
@@ -9562,6 +9844,13 @@
               "cloudflare_configured": {
                 "type": "boolean",
                 "description": "True when a Cloudflare token is stored. The token is never returned."
+              },
+              "public_api_host": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The name under which the internet reaches webhooks and deploys with\nan API token. Null while that is closed."
               }
             }
           }

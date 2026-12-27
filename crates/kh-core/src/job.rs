@@ -77,6 +77,9 @@ pub enum JobKind {
     },
     /// Removes images that no app needs, also not for a rollback.
     CleanImages,
+    /// Opens, moves or closes the panel's public address (ADR-0035), as the
+    /// settings say.
+    ApplyPublicApi,
     /// Removes the app's route and containers, then its records.
     RemoveApp {
         app: AppSlug,
@@ -103,7 +106,7 @@ impl JobKind {
             | JobKind::GrowVolume { app, .. }
             | JobKind::DestroyVolume { app, .. }
             | JobKind::RemoveApp { app } => Some(app),
-            JobKind::CleanImages => None,
+            JobKind::CleanImages | JobKind::ApplyPublicApi => None,
         }
     }
 }
