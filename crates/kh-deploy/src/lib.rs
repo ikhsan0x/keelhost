@@ -39,7 +39,7 @@ pub use plans::PlanRunner;
 pub use probe::{HttpProbe, Probe, check_once};
 pub use tasks::{TaskError, TaskStarter, Tasks};
 pub use template::WORDPRESS_SETUP;
-pub use workflow::{Deployer, DeployerConfig, env_scope, settings};
+pub use workflow::{Deployer, DeployerConfig, env_scope, settings, settle_public_api};
 
 use kh_core::AppSlug;
 use kh_protocol::{AppName, Hostname};

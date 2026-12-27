@@ -22,6 +22,8 @@ mod jobs;
 mod mcp;
 mod monitoring;
 mod passkeys;
+mod public_api;
+mod push;
 mod runtime;
 mod schedules;
 mod security;
@@ -49,6 +51,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use error::{ApiError, ApiResult, ErrorBody};
+pub use public_api::{PUBLIC_PORT, public_router, serve_public};
 pub use session::{COOKIE_NAME, IDLE_SECS, STEP_UP_SECS};
 pub use state::{ApiConfig, AppState, Clock, Inner};
 
@@ -115,6 +118,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(disk::grow_database))
         .routes(routes!(schedules::put_auto_deploy))
         .routes(routes!(
+            push::create_push_webhook,
+            push::delete_push_webhook
+        ))
+        .routes(routes!(
             schedules::list_schedules,
             schedules::create_schedule
         ))
@@ -149,6 +156,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(
             settings::put_cloudflare,
             settings::delete_cloudflare
+        ))
+        .routes(routes!(
+            public_api::put_public_api,
+            public_api::delete_public_api
         ))
         .routes(routes!(monitoring::put_webhook, monitoring::delete_webhook))
         .routes(routes!(monitoring::test_webhook))
@@ -271,7 +282,15 @@ pub async fn serve(
     state: AppState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(state))
+    serve_router(listener, router(state), shutdown).await
+}
+
+async fn serve_router(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    axum::serve(listener, router)
         .with_graceful_shutdown(shutdown)
         .await
 }

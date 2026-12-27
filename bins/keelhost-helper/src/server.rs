@@ -34,6 +34,7 @@ use crate::files::{FileError, VolumeFiles};
 use crate::firewall::{Firewall, FirewallError};
 use crate::invariants;
 use crate::peer::{self, PeerCred};
+use crate::public_api::{self, Changed};
 use crate::task::Running;
 use crate::volume::{VolumeError, VolumeId, Volumes};
 
@@ -279,6 +280,18 @@ impl Server {
                 invariants::check_app(&args.app).map_err(violation)?;
                 let existed = self.caddy.remove_route(&args.app).map_err(caddy_err)?;
                 Ok(OkDetail::RouteRemoved { existed })
+            }
+            Operation::CaddySetPublicApi(args) => {
+                invariants::check_public_api(args).map_err(violation)?;
+                Ok(
+                    match public_api::set(&self.caddy, args).map_err(caddy_err)? {
+                        Changed::Opened(change) => OkDetail::RouteApplied {
+                            route_id: public_api::ROUTE_ID.to_owned(),
+                            change,
+                        },
+                        Changed::Closed(existed) => OkDetail::RouteRemoved { existed },
+                    },
+                )
             }
             Operation::DockerPullImage(args) => {
                 invariants::check_pull(&args.image).map_err(violation)?;

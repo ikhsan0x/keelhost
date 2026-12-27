@@ -5,7 +5,9 @@ Code: `kh-policy` (`token`), `kh-api` (`access`, `tokens`, `security`),
 
 A token lies outside the server: in a CI system, a script, another machine.
 The panel still listens on loopback, so whoever finds one also needs a way to
-that port. This table does not count on it.
+that port, except for deploying: that also works at the public address, once
+the owner opens it ([public-api.md](public-api.md)). This table does not count
+on either.
 
 | Threat | Control | Status |
 | --- | --- | --- |

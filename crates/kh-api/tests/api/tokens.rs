@@ -78,7 +78,7 @@ pub(super) async fn step_up(h: &mut Harness) {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
 }
 
-async fn add_app(h: &mut Harness, slug: &str) {
+pub(super) async fn add_app(h: &mut Harness, slug: &str) {
     let mut body = app_body();
     body["slug"] = json!(slug);
     body["domains"] = json!([format!("{slug}.example.com")]);

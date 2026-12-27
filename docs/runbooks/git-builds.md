@@ -90,7 +90,8 @@ Automatic cleanup of old builds is not in this version.
 
 The switch is in the app's Settings tab. While it is on, the panel asks for
 the branch's newest commit every 5 minutes and deploys one it has not dealt
-with. The tab shows when it last looked and why that failed.
+with. The tab shows when it last looked and why that failed. To deploy right
+after a push instead, add a webhook: see [deploy-on-push.md](deploy-on-push.md).
 
 - **A new commit is not deployed**: it was tried once and failed (see
   Deployments), the app is stopped, or another job is under way. Press

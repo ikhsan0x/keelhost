@@ -93,6 +93,8 @@
 		{#if app.source.kind === 'git_dockerfile' || app.source.kind === 'static_site'}
 			<GitAccess slug={app.slug} access={app.git_access} {onchange} />
 		{/if}
-		{#if app.auto_deploy}<AutoDeploy slug={app.slug} auto={app.auto_deploy} {onchange} />{/if}
+		{#if app.auto_deploy && 'url' in app.source}
+			<AutoDeploy slug={app.slug} repository={app.source.url} auto={app.auto_deploy} {onchange} />
+		{/if}
 	</div>
 </div>
