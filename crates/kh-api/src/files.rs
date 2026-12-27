@@ -24,9 +24,9 @@ use kh_protocol::{
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::access::Caller;
 use crate::apps::{load, slug};
 use crate::error::ErrorBody;
-use crate::session::Authed;
 use crate::uploads::{Uploads, too_large};
 use crate::{ApiError, ApiResult, AppState};
 
@@ -166,7 +166,7 @@ fn target<'a>(state: &'a AppState, raw: &str) -> ApiResult<Target<'a>> {
 }
 
 /// Like [`target`], for a change.
-fn writable<'a>(state: &'a AppState, auth: &Authed, raw: &str) -> ApiResult<Target<'a>> {
+fn writable<'a>(state: &'a AppState, auth: &Caller, raw: &str) -> ApiResult<Target<'a>> {
     auth.require(RiskLevel::Medium, state.now())?;
     target(state, raw)
 }
@@ -302,7 +302,7 @@ pub(crate) async fn download(
         (status = 502, body = ErrorBody, description = "The volume is not mounted or the helper did not answer")))]
 pub(crate) async fn list_files(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path(raw): Path<String>,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<FileList>> {
@@ -364,7 +364,7 @@ fn attachment(name: &str) -> HeaderValue {
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn download_file(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Query(q): Query<FileQuery>,
 ) -> ApiResult<Response> {
@@ -374,12 +374,7 @@ pub(crate) async fn download_file(
     let (app, wanted) = (t.app.clone(), file.clone());
     let op = move |offset| read_op(&app, &wanted, offset);
     download(t.files.access.clone(), &name, op, || {
-        state.audit(
-            &auth.username,
-            "app.file.read",
-            t.app.as_str(),
-            file.as_str(),
-        )
+        state.audit(auth.actor(), "app.file.read", t.app.as_str(), file.as_str())
     })
     .await
 }
@@ -415,7 +410,7 @@ async fn store_upload(
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn upload_file(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Query(q): Query<UploadQuery>,
     headers: HeaderMap,
@@ -442,7 +437,7 @@ pub(crate) async fn upload_file(
         WriteMode::Create
     };
     state.audit(
-        &auth.username,
+        auth.actor(),
         "app.file.write",
         t.app.as_str(),
         file.as_str(),
@@ -460,7 +455,7 @@ pub(crate) async fn upload_file(
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn read_text(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Query(q): Query<FileQuery>,
 ) -> ApiResult<Json<TextFile>> {
@@ -485,12 +480,7 @@ pub(crate) async fn read_text(
         .ok()
         .filter(|t| !t.contains('\0'))
         .ok_or_else(|| ApiError::Conflict("this is not a text file; download it instead".into()))?;
-    state.audit(
-        &auth.username,
-        "app.file.read",
-        t.app.as_str(),
-        file.as_str(),
-    )?;
+    state.audit(auth.actor(), "app.file.read", t.app.as_str(), file.as_str())?;
     Ok(Json(TextFile { text, version }))
 }
 
@@ -505,7 +495,7 @@ pub(crate) async fn read_text(
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn save_text(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<SaveText>,
 ) -> ApiResult<Json<SavedFile>> {
@@ -524,7 +514,7 @@ pub(crate) async fn save_text(
     upload.write(body.text.as_bytes()).await?;
     upload.finish().await?;
     state.audit(
-        &auth.username,
+        auth.actor(),
         "app.file.write",
         t.app.as_str(),
         file.as_str(),
@@ -536,13 +526,13 @@ pub(crate) async fn save_text(
 /// Records a change that has no answer besides success, then runs it.
 async fn change(
     state: &AppState,
-    auth: &Authed,
+    auth: &Caller,
     t: &Target<'_>,
     op: FileOp,
     action: &str,
     detail: &str,
 ) -> ApiResult<StatusCode> {
-    state.audit(&auth.username, action, t.app.as_str(), detail)?;
+    state.audit(auth.actor(), action, t.app.as_str(), detail)?;
     match run(&*t.files.access, op).await? {
         OkDetail::PathChanged => Ok(StatusCode::NO_CONTENT),
         _ => Err(unexpected()),
@@ -560,7 +550,7 @@ async fn change(
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn make_folder(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<NewFolder>,
 ) -> ApiResult<StatusCode> {
@@ -585,7 +575,7 @@ pub(crate) async fn make_folder(
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn rename_file(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Json(body): Json<RenameFile>,
 ) -> ApiResult<StatusCode> {
@@ -610,7 +600,7 @@ pub(crate) async fn rename_file(
         (status = 502, body = ErrorBody)))]
 pub(crate) async fn remove_file(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
     Path(raw): Path<String>,
     Query(q): Query<RemoveQuery>,
 ) -> ApiResult<StatusCode> {

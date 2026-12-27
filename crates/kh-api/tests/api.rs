@@ -43,6 +43,8 @@ mod passkeys;
 mod schedules;
 #[path = "api/templates.rs"]
 mod templates;
+#[path = "api/tokens.rs"]
+mod tokens;
 
 const HOST: &str = "panel.example.com";
 const ORIGIN: &str = "https://panel.example.com";
@@ -663,6 +665,10 @@ async fn openapi_lists_every_route() {
         "/api/firewall/revert",
         "/api/firewall/ssh",
         "/api/firewall/ssh/unblock",
+        "/api/tokens",
+        "/api/tokens/{id}",
+        "/api/token",
+        "/api/openapi.json",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }
