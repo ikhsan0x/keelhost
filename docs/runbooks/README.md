@@ -6,6 +6,7 @@ Operations and spikes:
 - [spike-real-caddy.md](spike-real-caddy.md): the helper against a real Caddy.
 - [install.md](install.md): install Keelhost on a VPS with the phase 1 installer.
 - [account.md](account.md): passkeys, a new phone, lost devices, and getting back in with `keel recover`.
+- [api.md](api.md): API tokens for scripts and CI: making one, calling the API, errors, and a token that leaked.
 - [update.md](update.md): `keel update`, going back, and what to do when an update fails.
 - [release.md](release.md): for the maintainer: the release key, publishing a release, changing the key.
 - [assistant.md](assistant.md): checks, setting up an AI provider, approving plans and `keel ai off`.

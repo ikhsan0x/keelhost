@@ -13,6 +13,7 @@ use kh_metrics::{AlertKind, Signal};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::access::Caller;
 use crate::error::ErrorBody;
 use crate::session::Authed;
 use crate::{ApiError, ApiResult, AppState};
@@ -147,9 +148,15 @@ impl From<kh_store::alerts::AlertRow> for AlertView {
     responses((status = 200, body = Overview), (status = 401, body = ErrorBody)))]
 pub(crate) async fn overview(
     State(state): State<AppState>,
-    _auth: Authed,
+    auth: Caller,
 ) -> ApiResult<Json<Overview>> {
-    Ok(Json(snapshot(&state)?))
+    let mut all = snapshot(&state)?;
+    if auth.only_apps().is_some() {
+        all.host = None;
+        all.apps.retain(|a| auth.sees(Some(&a.slug)));
+        all.open_alerts.retain(|a| auth.sees(Some(&a.subject)));
+    }
+    Ok(Json(all))
 }
 
 /// The latest samples and open alerts.
@@ -214,7 +221,7 @@ pub(crate) fn snapshot(state: &AppState) -> ApiResult<Overview> {
     responses((status = 200, body = Vec<HostPointView>), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody)))]
 pub(crate) async fn host_metrics(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Query(q): Query<RangeQuery>,
 ) -> ApiResult<Json<Vec<HostPointView>>> {
     let (since, step) = q.window(state.now());
@@ -241,7 +248,7 @@ pub(crate) async fn host_metrics(
     responses((status = 200, body = Vec<AppPointView>), (status = 404, body = ErrorBody)))]
 pub(crate) async fn app_metrics(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
     Path(raw): Path<String>,
     Query(q): Query<RangeQuery>,
 ) -> ApiResult<Json<Vec<AppPointView>>> {
@@ -276,12 +283,20 @@ pub(crate) struct AlertsQuery {
     responses((status = 200, body = Vec<AlertView>), (status = 401, body = ErrorBody)))]
 pub(crate) async fn list_alerts(
     State(state): State<AppState>,
-    _auth: Authed,
+    auth: Caller,
     Query(q): Query<AlertsQuery>,
 ) -> ApiResult<Json<Vec<AlertView>>> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let rows = state.store.alerts(q.open.unwrap_or(false), limit)?;
-    Ok(Json(rows.into_iter().map(AlertView::from).collect()))
+    // Alerts of other apps must not use up the limit.
+    let read = match auth.only_apps() {
+        None => limit,
+        Some(_) => u32::MAX,
+    };
+    let rows = state.store.alerts(q.open.unwrap_or(false), read)?;
+    let seen = rows.into_iter().filter(|a| auth.sees(Some(&a.subject)));
+    Ok(Json(
+        seen.take(limit as usize).map(AlertView::from).collect(),
+    ))
 }
 
 #[derive(Debug, Serialize, ToSchema)]

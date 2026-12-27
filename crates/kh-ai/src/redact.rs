@@ -103,6 +103,7 @@ const SECRET_NAMES: &[&str] = &[
 
 /// How the tokens of well-known services begin.
 const PREFIXES: &[&str] = &[
+    "keelhost_",
     "sk-",
     "sk_",
     "pk_",
@@ -397,6 +398,7 @@ mod tests {
             ("GET /reset?code=99 200", "GET /reset?[query] 200"),
             ("key sk-abcdefghijklmnopqrst", "key [secret]"),
             ("got ghp_abcdefghijklmnopqrstuv.", "got [secret]"),
+            ("got keelhost_abcdefghijklmnopqrstuv.", "got [secret]"),
             ("id 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b", "id [secret]"),
             ("/reset/9f86d081884c7d659a2feaa0c55ad015", "/reset/[secret]"),
             ("mail to jo@example.com failed", "mail to [email] failed"),

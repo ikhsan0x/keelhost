@@ -15,6 +15,7 @@ use kh_store::backups::{BackupRun, BackupTrigger, VolumeBackup};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::access::Caller;
 use crate::apps::{load, slug};
 use crate::error::ErrorBody;
 use crate::jobs::{JobView, enqueue};
@@ -229,7 +230,7 @@ pub(crate) struct RestoreBody {
     responses((status = 200, body = BackupOverview), (status = 401, body = ErrorBody)))]
 pub(crate) async fn backup_overview(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
 ) -> ApiResult<Json<BackupOverview>> {
     let backups = service(&state)?;
     let runs = state.store.backup_runs(20)?;
@@ -321,11 +322,11 @@ pub(crate) async fn put_backup_schedule(
         (status = 403, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub(crate) async fn run_backup(
     State(state): State<AppState>,
-    auth: Authed,
+    auth: Caller,
 ) -> ApiResult<(StatusCode, Json<RunStarted>)> {
     auth.require(RiskLevel::Medium, state.now())?;
     let run_id = service(&state)?.start(BackupTrigger::Manual)?;
-    state.audit(&auth.username, "backup.run", &run_id.to_string(), "")?;
+    state.audit(auth.actor(), "backup.run", &run_id.to_string(), "")?;
     Ok((StatusCode::ACCEPTED, Json(RunStarted { run_id })))
 }
 
@@ -334,7 +335,7 @@ pub(crate) async fn run_backup(
         (status = 400, body = ErrorBody), (status = 502, body = ErrorBody)))]
 pub(crate) async fn list_snapshots(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
 ) -> ApiResult<Json<Vec<SnapshotView>>> {
     let list = service(&state)?.snapshots().await?;
     Ok(Json(
@@ -352,7 +353,7 @@ pub(crate) async fn list_snapshots(
         (status = 400, body = ErrorBody), (status = 502, body = ErrorBody)))]
 pub(crate) async fn list_volume_snapshots(
     State(state): State<AppState>,
-    _auth: Authed,
+    _auth: Caller,
 ) -> ApiResult<Json<Vec<VolumeSnapshotView>>> {
     let list = service(&state)?.volume_snapshots().await?;
     let mut restorable = std::collections::BTreeMap::new();
@@ -410,6 +411,6 @@ pub(crate) async fn restore_volume(
         delete_first: req.delete_first,
         start_after: live.is_some() && !app.stopped,
     };
-    let job = enqueue(&state, &auth, &kind)?;
+    let job = enqueue(&state, &auth.username, &kind)?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
