@@ -38,15 +38,25 @@ pub enum PackError {
 pub enum Filter {
     /// Everything but `.git`.
     Repository,
+    /// The same without installed packages, such as `node_modules`: the
+    /// build installs its own, and those from a laptop may hold programs
+    /// for another system.
+    Packages,
     /// No dotfiles at all, except `.well-known`: a static site serves every
     /// file it is given, and `.env` or `.htpasswd` must not become public.
     StaticSite,
 }
 
 impl Filter {
-    fn keeps(self, name: &str) -> bool {
+    /// Whether an entry goes in; `top` is the first level of the tree, the
+    /// only one where `.git` is Git's.
+    fn keeps(self, name: &str, top: bool) -> bool {
         match self {
-            Filter::Repository => name != ".git",
+            Filter::Repository => !(top && name == ".git"),
+            Filter::Packages => {
+                !(top && name == ".git")
+                    && !matches!(name, "node_modules" | ".venv" | "__pycache__")
+            }
             Filter::StaticSite => !name.starts_with('.') || name == ".well-known",
         }
     }
@@ -86,7 +96,15 @@ impl<W: Write> Packer<W> {
 
     /// Adds the tree under `root` (not `root` itself).
     pub fn add_tree(&mut self, root: &Path) -> Result<(), PackError> {
-        self.walk(root, "")
+        self.walk(root, "", true)
+    }
+
+    /// Adds the tree under `root` as the folder `name`.
+    pub fn add_folder(&mut self, name: &str, root: &Path) -> Result<(), PackError> {
+        self.count_file(0)?;
+        let prefix = format!("{name}/");
+        self.header(&prefix, b'5', 0o755, 0)?;
+        self.walk(root, &prefix, true)
     }
 
     /// Adds one generated file, such as a Dockerfile.
@@ -104,7 +122,7 @@ impl<W: Write> Packer<W> {
         Ok((self.packed, self.out))
     }
 
-    fn walk(&mut self, dir: &Path, prefix: &str) -> Result<(), PackError> {
+    fn walk(&mut self, dir: &Path, prefix: &str, top: bool) -> Result<(), PackError> {
         let mut entries: Vec<(String, fs::DirEntry)> = Vec::new();
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
@@ -112,13 +130,7 @@ impl<W: Write> Packer<W> {
                 .file_name()
                 .into_string()
                 .map_err(|_| PackError::BadName)?;
-            // Only the top level is filtered for repositories (`.git`);
-            // static sites drop dotfiles at every depth.
-            let filtered = match self.filter {
-                Filter::Repository => prefix.is_empty() && !self.filter.keeps(&name),
-                Filter::StaticSite => !self.filter.keeps(&name),
-            };
-            if !filtered {
+            if self.filter.keeps(&name, top) {
                 entries.push((name, entry));
             }
         }
@@ -131,7 +143,7 @@ impl<W: Write> Packer<W> {
             if ft.is_dir() {
                 self.count_file(0)?;
                 self.header(&format!("{path}/"), b'5', 0o755, 0)?;
-                self.walk(&entry.path(), &format!("{path}/"))?;
+                self.walk(&entry.path(), &format!("{path}/"), false)?;
             } else if ft.is_file() {
                 let meta = entry.metadata()?;
                 let mode = if meta.permissions().mode() & 0o111 != 0 {

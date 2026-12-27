@@ -296,6 +296,8 @@ fn advice_for(error: &str, last: &DeploymentFacts) -> String {
         "Check the Cloudflare token in Settings, and that it covers the domain's zone.".into()
     } else if has(&["source: "]) {
         "Check the repository address, the branch, and that the repository can be read.".into()
+    } else if has(&["repository: "]) {
+        "Change what the message names, in the repository or in the app's Settings tab, then deploy again.".into()
     } else if has(&["pull"]) {
         "Check the image's name and tag, and that it is public.".into()
     } else if has(&["build"]) {

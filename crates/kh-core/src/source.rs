@@ -5,7 +5,64 @@
 //! purpose: only `https://` URLs on public DNS names, no credentials, no
 //! option-looking values and no path that could leave the repository.
 
+use serde::{Deserialize, Serialize};
+
 use crate::CoreError;
+
+/// What the owner decides about an app whose build is worked out from its
+/// repository (ADR-0032). What is empty is up to the repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildHints {
+    /// The app's folder in the repository; empty for the top one.
+    #[serde(default)]
+    pub folder: String,
+    /// Replaces the build step: a program and its arguments.
+    #[serde(default)]
+    pub build_command: Vec<String>,
+    /// Replaces the command that starts the app.
+    #[serde(default)]
+    pub start_command: Vec<String>,
+    /// The port the app listens on, for one that ignores `PORT`.
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+impl BuildHints {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if !self.folder.is_empty() {
+            check_repo_path(&self.folder)?;
+        }
+        for command in [&self.build_command, &self.start_command] {
+            if !command.is_empty() {
+                check_command(command)?;
+            }
+        }
+        if self.port == Some(0) {
+            return Err(CoreError::InvalidSource("a port is 1 to 65535".into()));
+        }
+        Ok(())
+    }
+}
+
+/// A program and its arguments. Nothing splits, expands or quotes them on
+/// the way to the process, so there is no shell unless the owner names one.
+pub fn check_command(args: &[String]) -> Result<(), CoreError> {
+    const MAX_ARGS: usize = 32;
+    const MAX_BYTES: usize = 4096;
+    let err = |why: &str| Err(CoreError::InvalidSource(why.into()));
+    if args.first().is_none_or(|program| {
+        program.is_empty() || program.starts_with('-') || program.contains(char::is_whitespace)
+    }) {
+        return err("a command starts with a program name, without spaces or a leading dash");
+    }
+    if args.len() > MAX_ARGS || args.iter().map(String::len).sum::<usize>() > MAX_BYTES {
+        return err("a command has at most 32 arguments and 4096 bytes");
+    }
+    if args.iter().any(|a| a.contains(char::is_control)) {
+        return err("a command cannot contain control characters");
+    }
+    Ok(())
+}
 
 /// A repository URL the panel may clone: `https://host[:port]/path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,6 +300,53 @@ mod tests {
         ] {
             assert!(check_branch(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn hints() {
+        let cmd = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        assert!(BuildHints::default().validate().is_ok());
+        let good = BuildHints {
+            folder: "apps/web".into(),
+            build_command: cmd(&["npm", "run", "build:web"]),
+            start_command: cmd(&["sh", "-c", "exec node server.js --port \"$PORT\""]),
+            port: Some(4000),
+        };
+        assert!(good.validate().is_ok());
+        let long = "x".repeat(5000);
+        for bad in [
+            &[""][..],
+            &["-c", "id"],
+            &["npm run build"],
+            &["npm", "run\nRUN id"],
+            &["npm", &long],
+            &["a"; 33],
+        ] {
+            let build = BuildHints {
+                build_command: cmd(bad),
+                ..BuildHints::default()
+            };
+            let start = BuildHints {
+                start_command: cmd(bad),
+                ..BuildHints::default()
+            };
+            assert!(
+                build.validate().is_err() && start.validate().is_err(),
+                "{bad:?}"
+            );
+        }
+        for folder in ["/", "..", "a/../b", "a b", "a/", "$HOME", "a\nRUN id"] {
+            let bad = BuildHints {
+                folder: folder.into(),
+                ..BuildHints::default()
+            };
+            assert!(bad.validate().is_err(), "{folder}");
+        }
+        let zero = BuildHints {
+            port: Some(0),
+            ..BuildHints::default()
+        };
+        assert!(zero.validate().is_err());
     }
 
     #[test]

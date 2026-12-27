@@ -118,8 +118,8 @@ async fn dockerfile_repository_is_packed_with_its_commit() {
         .await
         .unwrap();
     assert_eq!(got.commit.len(), 40);
-    assert_eq!(got.dockerfile, "docker/web.Dockerfile");
-    assert_eq!(got.packed.skipped_links, 2);
+    assert_eq!(got.context.dockerfile, "docker/web.Dockerfile");
+    assert_eq!(got.context.packed.skipped_links, 2);
     let tar = std::fs::read(&req.dest).unwrap();
     let names = tar_names(&tar);
     assert!(names.contains(&".env".to_owned()), "{names:?}");
@@ -193,7 +193,7 @@ async fn static_sites_get_a_generated_dockerfile_and_no_dotfiles() {
         .clone_and_pack(&req, local_clone(src.path()))
         .await
         .unwrap();
-    assert_eq!(got.dockerfile, STATIC_DOCKERFILE);
+    assert_eq!(got.context.dockerfile, STATIC_DOCKERFILE);
     let tar = std::fs::read(&req.dest).unwrap();
     let names = tar_names(&tar);
     assert!(!names.contains(&".env".to_owned()), "{names:?}");

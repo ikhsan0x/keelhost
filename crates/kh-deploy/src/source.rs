@@ -15,49 +15,33 @@
 //! The checkout is then packed into a tar ([`tarball`]) under the build
 //! directory, where the helper picks it up. For a Dockerfile build the
 //! Dockerfile is checked first ([`lint`]); a static site gets a generated
-//! Dockerfile that serves its files.
+//! Dockerfile that serves its files; and for the rest one is written for
+//! what the repository holds (`detect`).
 
 pub mod access;
+mod detect;
 pub mod lint;
+mod package;
 pub mod tarball;
+mod tree;
 
 use std::ffi::OsString;
 use std::future::Future;
-use std::io::Read;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use kh_core::source::GitUrl;
+use kh_core::source::{BuildHints, GitUrl};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 
 pub use access::RepoAccess;
+pub use package::{STATIC_DOCKERFILE, package, static_site_dockerfile};
 pub use tarball::Packed;
 
 /// How long a Git host may take to name a branch's commit.
 const LS_REMOTE_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Where a static site's generated Dockerfile sits in the context.
-pub const STATIC_DOCKERFILE: &str = ".keelhost.Dockerfile";
-
-/// The Dockerfile for a static site: Caddy's file server on port 8080, as
-/// an unprivileged listener in a read-only container (`/tmp` is the only
-/// writable place, so Caddy keeps its state there).
-pub fn static_site_dockerfile(base_image: &str) -> String {
-    format!(
-        "FROM {base_image}\n\
-         COPY . /srv\n\
-         ENV XDG_CONFIG_HOME=/tmp XDG_DATA_HOME=/tmp\n\
-         EXPOSE {port}\n\
-         CMD [\"caddy\", \"file-server\", \"--root\", \"/srv\", \"--listen\", \":{port}\"]\n",
-        port = kh_core::Source::STATIC_SITE_PORT,
-    )
-}
-
-/// Keeps the generated files out of what the site serves.
-const STATIC_DOCKERIGNORE: &str = ".keelhost.Dockerfile\n.dockerignore\n";
 
 /// What a build needs from the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +50,8 @@ pub enum ContextKind {
     Dockerfile(String),
     /// Serve the repository's files.
     StaticSite,
+    /// Find out from the files, with what the owner decided (ADR-0032).
+    Detect(BuildHints),
 }
 
 #[derive(Debug, Clone)]
@@ -84,9 +70,19 @@ pub struct FetchRequest {
 pub struct Fetched {
     /// The commit that was built.
     pub commit: String,
+    pub context: Packaged,
+}
+
+/// A build context, ready for the helper.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Packaged {
     /// The Dockerfile's path inside the context.
     pub dockerfile: String,
     pub packed: Packed,
+    /// The port the app is expected on, if that was found out.
+    pub port: Option<u16>,
+    /// What was found, for the top of the build log.
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Error)]
@@ -460,16 +456,12 @@ impl GitFetcher {
         let kind = req.kind.clone();
         let dest = req.dest.clone();
         let config = self.config.clone();
-        let (dockerfile, packed) =
+        let context =
             tokio::task::spawn_blocking(move || package(&checkout, &kind, &dest, &config))
                 .await
                 .map_err(|e| FetchError::Io(e.to_string()))??;
         drop(scratch);
-        Ok(Fetched {
-            commit,
-            dockerfile,
-            packed,
-        })
+        Ok(Fetched { commit, context })
     }
 }
 
@@ -497,94 +489,6 @@ impl Fetcher for GitFetcher {
             .map_err(|_| FetchError::Timeout(LS_REMOTE_TIMEOUT))??;
         parse_ls_remote(&out, branch)
     }
-}
-
-/// Checks the Dockerfile (or writes one) and packs the checkout into
-/// `dest`. Returns the Dockerfile's path in the context.
-pub fn package(
-    checkout: &Path,
-    kind: &ContextKind,
-    dest: &Path,
-    config: &GitConfig,
-) -> Result<(String, Packed), FetchError> {
-    let io = |e: std::io::Error| FetchError::Io(e.to_string());
-    let (filter, dockerfile) = match kind {
-        ContextKind::Dockerfile(path) => {
-            let text = read_in_tree(checkout, path)?;
-            lint::check(&text).map_err(FetchError::Source)?;
-            (tarball::Filter::Repository, path.clone())
-        }
-        ContextKind::StaticSite => (tarball::Filter::StaticSite, STATIC_DOCKERFILE.to_owned()),
-    };
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(io)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
-    }
-    // A leftover from an interrupted attempt goes first; `create_new`
-    // (O_EXCL) then never follows a link that might sit in its place.
-    match std::fs::remove_file(dest) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
-        _ => {}
-    }
-    let file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(dest)
-            .map_err(io)?
-    };
-    let mut packer = tarball::Packer::new(std::io::BufWriter::new(file), filter, config.limits);
-    let packed = (|| {
-        packer.add_tree(checkout)?;
-        if *kind == ContextKind::StaticSite {
-            packer.add_bytes(".dockerignore", STATIC_DOCKERIGNORE.as_bytes(), 0o644)?;
-            let df = static_site_dockerfile(&config.static_base_image);
-            packer.add_bytes(STATIC_DOCKERFILE, df.as_bytes(), 0o644)?;
-        }
-        packer.finish().map(|(p, _)| p)
-    })();
-    match packed {
-        Ok(p) => Ok((dockerfile, p)),
-        Err(e) => {
-            let _ = std::fs::remove_file(dest);
-            Err(match e {
-                tarball::PackError::Io(e) => FetchError::Io(e.to_string()),
-                other => FetchError::Source(other.to_string()),
-            })
-        }
-    }
-}
-
-/// Reads a file of the checkout without following symbolic links on the
-/// way, so `docker -> /etc` in a repository cannot make the panel read
-/// a file outside it.
-fn read_in_tree(root: &Path, rel: &str) -> Result<String, FetchError> {
-    let missing = || FetchError::Source(format!("{rel} was not found in the repository"));
-    let mut path = root.to_path_buf();
-    for component in rel.split('/') {
-        path.push(component);
-        let meta = std::fs::symlink_metadata(&path).map_err(|_| missing())?;
-        if meta.file_type().is_symlink() {
-            return Err(FetchError::Source(format!(
-                "{rel} goes through a symbolic link, which is not supported"
-            )));
-        }
-    }
-    let meta = std::fs::symlink_metadata(&path).map_err(|_| missing())?;
-    if !meta.is_file() {
-        return Err(missing());
-    }
-    if meta.len() > lint::MAX_DOCKERFILE_BYTES {
-        return Err(FetchError::Source(format!("{rel} is too large")));
-    }
-    let mut text = String::new();
-    std::fs::File::open(&path)
-        .and_then(|f| f.take(lint::MAX_DOCKERFILE_BYTES).read_to_string(&mut text))
-        .map_err(|_| FetchError::Source(format!("{rel} is not a UTF-8 text file")))?;
-    Ok(text)
 }
 
 /// What a failed `git` call comes to, without the token.
