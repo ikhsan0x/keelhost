@@ -182,17 +182,26 @@ impl Fetcher for FakeFetcher {
         }
         std::fs::create_dir_all(req.dest.parent().unwrap()).unwrap();
         std::fs::write(&req.dest, b"tar").unwrap();
-        let dockerfile = match &req.kind {
-            ContextKind::Dockerfile(p) => p.clone(),
-            ContextKind::StaticSite => crate::source::STATIC_DOCKERFILE.to_owned(),
+        let (dockerfile, port, notes) = match &req.kind {
+            ContextKind::Dockerfile(p) => (p.clone(), None, vec![]),
+            ContextKind::StaticSite => (crate::source::STATIC_DOCKERFILE.to_owned(), None, vec![]),
+            ContextKind::Detect(hints) => (
+                "Dockerfile".to_owned(),
+                hints.port.or(Some(3000)),
+                vec!["found an app for Node.js 26".to_owned()],
+            ),
         };
         Ok(Fetched {
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
-            dockerfile,
-            packed: crate::source::Packed {
-                files: 3,
-                bytes: 100,
-                skipped_links: 1,
+            context: crate::source::Packaged {
+                dockerfile,
+                packed: crate::source::Packed {
+                    files: 3,
+                    bytes: 100,
+                    skipped_links: 1,
+                },
+                port,
+                notes,
             },
         })
     }
@@ -461,6 +470,70 @@ async fn static_sites_build_the_generated_dockerfile() {
         panic!("expected build")
     };
     assert_eq!(b.dockerfile.as_str(), crate::source::STATIC_DOCKERFILE);
+}
+
+const AUTO: &str =
+    r#"{"kind":"git_auto","url":"https://git.example.com/team/shop.git","branch":"main"}"#;
+
+/// The value of `PORT` in the last container that was started.
+fn port_told(helper: &FakeHelper) -> Vec<String> {
+    let ops = helper.ops.lock().unwrap();
+    let run = ops.iter().rev().find_map(|op| match op {
+        Operation::DockerRunApp(run) => Some(run),
+        _ => None,
+    });
+    let env = &run.unwrap().env;
+    env.iter()
+        .filter(|e| e.name.as_str() == "PORT")
+        .map(|e| e.value.expose().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_port_that_was_found_out_is_used_and_told() {
+    let (d, store, helper, fetcher, _builds) = setup_with(true, AUTO);
+    // The owner's own value would point the app somewhere else.
+    let sealed = d.key.seal(&env_scope("blog"), "PORT", b"9999").unwrap();
+    store
+        .put_secret(&env_scope("blog"), "PORT", &sealed, 1)
+        .unwrap();
+    d.run(&deploy()).await.unwrap();
+    assert_eq!(
+        fetcher.requests.lock().unwrap()[0].kind,
+        ContextKind::Detect(kh_core::source::BuildHints::default())
+    );
+    let live = store.live_deployment("blog").unwrap().unwrap();
+    assert_eq!(live.container_port, Some(3000));
+    assert_eq!(store.app("blog").unwrap().unwrap().internal_port, 3000);
+    assert_eq!(port_told(&helper), ["3000"]);
+    let log = store.build_log("blog", live.id).unwrap().unwrap();
+    assert!(
+        log.starts_with("note: found an app for Node.js 26\n"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn other_sources_keep_their_own_port_variable() {
+    let (d, store, helper, _, _builds) = setup_with(true, GIT_SOURCE);
+    let sealed = d.key.seal(&env_scope("blog"), "PORT", b"9999").unwrap();
+    store
+        .put_secret(&env_scope("blog"), "PORT", &sealed, 1)
+        .unwrap();
+    d.run(&deploy()).await.unwrap();
+    assert_eq!(port_told(&helper), ["9999"]);
+    assert_eq!(store.app("blog").unwrap().unwrap().internal_port, 8080);
+}
+
+#[tokio::test]
+async fn a_build_without_enough_memory_says_so() {
+    let (d, _, helper, _, _builds) = setup_with(true, AUTO);
+    *helper.build_error.lock().unwrap() = Some(format!(
+        "image build failed: The command 'x' returned a non-zero code: 137{}Killed",
+        OkDetail::BUILD_LOG_MARKER
+    ));
+    let err = d.run(&deploy()).await.unwrap_err();
+    assert!(err.message.contains("1024 MiB"), "{}", err.message);
 }
 
 #[tokio::test]

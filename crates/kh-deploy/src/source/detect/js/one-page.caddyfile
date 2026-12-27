@@ -1,0 +1,14 @@
+# Serves a front end that handles its own addresses: what is not a file gets
+# the page itself.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+	try_files {path} {path}/index.html {path}.html /200.html /index.html
+	file_server
+}

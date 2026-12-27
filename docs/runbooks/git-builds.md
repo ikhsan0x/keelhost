@@ -1,7 +1,8 @@
 # Runbook: apps built from Git
 
-Applies to apps whose source is "Git repository with a Dockerfile" or
-"Static site from Git" (ADR-0010), public or private (ADR-0020).
+Applies to apps whose source is "Git repository" (ADR-0032), "Git repository
+with a Dockerfile elsewhere" or "Static site from Git" (ADR-0010), public or
+private (ADR-0020).
 
 ## What a deploy does
 
@@ -17,6 +18,53 @@ Applies to apps whose source is "Git repository with a Dockerfile" or
 
 The deployments table on the app page shows the commit, and **Build log**
 shows the last lines of the build output.
+
+## What Keelhost finds out
+
+For the source **Git repository**, the first of these that is in the app's
+folder decides:
+
+1. **`Dockerfile`**: it is used as it is. The app has to listen on the port
+   of its first `EXPOSE` line, or on 8080 without one.
+2. **`package.json`**: an app for Node.js or Bun.
+   - The package manager is that of the `packageManager` field or of the lock
+     file: npm, pnpm, Yarn or Bun. Commit the lock file.
+   - The version of Node.js comes from `.nvmrc`, `.node-version` or `engines`,
+     otherwise it is the newest LTS version.
+   - It runs the `build` script, then the `start` script. Without a `start`
+     script it uses what the framework needs, or a file such as `server.js`.
+   - If the build only makes pages, as with Vite or Astro, they are served
+     without Node.js.
+3. **`index.html`**: the files are served as they are.
+
+The first lines of the **Build log** say what was found:
+
+```
+note: found Next.js with Node.js 26, pnpm 9
+note: it starts with `next start` and has to listen on port 3000, which is also in the PORT variable
+```
+
+If it is wrong, open **Build settings** in the app's Settings tab:
+
+- **Folder of the app**, for a repository with several, such as `apps/web`.
+- **Build command** and **Start command**, one argument per line. There is no
+  shell: for a line with `&&`, make a script in `package.json` and run that.
+- **Port**, only for an app that ignores the `PORT` variable.
+
+Good to know:
+
+- The app has to listen on `0.0.0.0`, not on `localhost`. `HOST` is set to
+  that for the frameworks that read it.
+- `PORT` is always the port Keelhost looks for the app on. A variable of that
+  name in the Environment tab is not used.
+- It cannot write next to its own files, only to `/tmp` and to its volume.
+- The variables of the Environment tab are there when the app runs, not
+  while it is built. Settings that a front end takes in at build time
+  (`VITE_*`, `NEXT_PUBLIC_*`) belong in a file such as `.env.production` in
+  the repository. They are public anyway: every visitor gets them.
+- SvelteKit needs `@sveltejs/adapter-node` or `adapter-static`.
+- The first deploy installs the dependencies. The next ones reuse them until
+  a `package.json` or the lock file changes.
 
 ## Private repositories
 
@@ -48,6 +96,22 @@ Good to know:
 
 ## A build failed
 
+- **"Keelhost cannot tell how to build this repository"**: the folder has
+  none of the files above. The message names folders that do; enter one
+  under **Build settings**.
+- **"this looks like a … project, which Keelhost cannot build by itself
+  yet"**: add a Dockerfile.
+- **"cannot tell how to start this app"**: add a `start` script to
+  `package.json`, or enter a start command.
+- **"it was stopped, most likely because it needed more than the 1024 MiB"**:
+  a build gets 1 GiB of memory, whatever the app's own limit is. Build the
+  image elsewhere, for example with GitHub Actions, and deploy it as a
+  **Container image**.
+- **The install fails with "lock file" or "frozen" in the log**: the lock
+  file does not fit `package.json`. Run the install on your computer and
+  commit the lock file.
+- **"did not answer on its port"** after a good build: compare the port in
+  the first lines of the build log with the one the app's own log names.
 - **"only https:// Git URLs are supported" / "invalid Git URL"**: the source
   must be an `https://` URL. SSH addresses (`git@...`) do not work.
 - **"a Git URL may not contain a user name or token"**: enter the token under
@@ -69,8 +133,8 @@ Good to know:
 - **The build log ends in an error from a `RUN` step**: the project itself
   failed to build. Reproduce it locally with
   `docker build --network=bridge --memory=1g .`.
-- **Build timed out**: the helper stops a build after 20 minutes. Raise the
-  app's memory limit, or build a smaller image.
+- **Build timed out**: the helper stops a build after 20 minutes. Build a
+  smaller image, or build it elsewhere and deploy it as a container image.
 
 Symlinks in the repository are skipped; the build log says how many. A
 project that needs them must replace them with real files.

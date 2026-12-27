@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use kh_core::{DeploymentId, JobKind, RiskLevel};
+use kh_core::{DeploymentId, JobKind, RiskLevel, Source};
 use kh_store::app_edit::AppSettings;
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -22,8 +22,8 @@ use crate::{ApiError, ApiResult, AppState};
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateApp {
     pub(crate) source: SourceBody,
-    /// Port the app listens on inside its container. Static sites always
-    /// use 8080, so this is ignored for them.
+    /// Port the app listens on inside its container. Ignored for static
+    /// sites, which use 8080, and for `git_auto`, which has a port of its own.
     #[serde(default)]
     pub(crate) internal_port: Option<u16>,
     pub(crate) limits: Limits,
@@ -61,7 +61,14 @@ pub(crate) async fn update_app(
             "an app cannot be changed to or from a template; create a new one".into(),
         ));
     }
-    let internal_port = container_port(&source, body.internal_port)?;
+    let mut internal_port = container_port(&source, body.internal_port)?;
+    // What the last deploy found out stays true until the next one.
+    if let Source::GitAuto { hints, .. } = &source
+        && hints.port.is_none()
+        && row.source_json.contains("\"git_auto\"")
+    {
+        internal_port = row.internal_port;
+    }
     let limits = body.limits.validate()?;
     let source_json =
         serde_json::to_string(&source).map_err(|e| ApiError::Internal(e.to_string()))?;
