@@ -32,6 +32,7 @@ AI provider <──> AI app ──SSH──> keel mcp ──token, loopback─�
 | The AI app gets hold of the token and uses the API directly, without the limits here | With `keel mcp` it stays on the server in a file with mode 0600. The token still has only its rights | Done + tests. Residual: with the HTTP address the token is on the owner's computer |
 | The AI app uses the owner's SSH key to open a shell | The guide has a key that can run only `keel mcp` | Documented; tried with a real SSH server |
 | A web page in the owner's browser calls the endpoint | A token is needed, and requests that a browser marks as sent by another page are refused | Done + tests |
+| The endpoint becomes reachable from the internet through the public address (ADR-0035) | That address has a router of its own, without `/api/mcp` | Done + tests |
 | Another program on the server takes the panel's port while it is down and gets the token | Not prevented; the same holds for every script that uses a token on the server | Residual risk |
 | Nobody notices what the AI did | Changes, plans and log reading are in the audit log as `token:NAME (id) over MCP` | Done + tests |
 | The owner wants it to stop | Revoke the token, or `keel ai off`, which is checked before each call | Done + tests |

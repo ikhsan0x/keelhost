@@ -392,6 +392,31 @@ async fn it_speaks_http_as_the_protocol_asks() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
+/// The public address (ADR-0035) is for webhooks and deploys. It must not
+/// turn into a way in for an AI, or for whoever holds its token.
+#[tokio::test]
+async fn the_public_address_does_not_lead_here() {
+    let mut h = two_apps().await;
+    let token = make(&mut h, "claude", &["read", "logs"], None).await;
+    let host = kh_deploy::settings::PUBLIC_API_HOST;
+    h.store.set_setting(host, "hooks.example.com").unwrap();
+    for (uri, expected) in [
+        // It is open, and knows the token.
+        ("/api/apps/blog/deploy", StatusCode::FORBIDDEN),
+        (URI, StatusCode::NOT_FOUND),
+    ] {
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+        let req = Request::post(uri)
+            .header(header::HOST, "hooks.example.com")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(ping.to_string()))
+            .unwrap();
+        let r = h.public.clone().oneshot(req).await.unwrap();
+        assert_eq!(r.status(), expected, "{uri}");
+    }
+}
+
 #[tokio::test]
 async fn an_ai_in_a_loop_is_slowed_down() {
     let mut h = two_apps().await;

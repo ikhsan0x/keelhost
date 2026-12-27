@@ -44,9 +44,10 @@ AI app.
 - 1b is what Claude on the web and on a phone needs. They connect from
   Anthropic's servers and sign in with OAuth. That is an authorization server
   and the panel on the internet, for an owner who has SSH. Deploying on a push
-  (ADR-0035) needs an address from outside; if this is wanted later it should
-  use that way in and not open a second one. 1c would need a release for each
-  operating system and the token on the computer.
+  (ADR-0035) has one address from outside, which does not lead to `/api/mcp`.
+  If this is wanted later it should use that way in and not open a second one.
+  1c would need a release for each operating system and the token on the
+  computer.
 
 ### Tools and rights
 
