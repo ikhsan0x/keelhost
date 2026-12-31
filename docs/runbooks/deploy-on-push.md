@@ -85,10 +85,11 @@ on GitHub, *Recent events* on GitLab.
 | --- | --- |
 | 202 `accepted` | Keelhost looks at the branch. If nothing is deployed, the app's page says why under **Automatic deploys** |
 | 200 `ignored` | The message says why: another branch, not a push, or automatic deploys are off |
-| 400 | The body is larger than 2 MiB. The 5-minute check finds the commit |
+| 400 | The body did not arrive within 10 seconds. The 5-minute check finds the commit |
 | 403 | Wrong secret. Press **New secret** and enter both values again |
 | 404 with JSON | The webhook was removed or replaced, or the address is closed |
 | 404 without JSON | The name leads to this server, but the address is not open, or the path is wrong |
+| 413 | The body is larger than 2 MiB. The 5-minute check finds the commit |
 | 503 | Too many requests at once. The 5-minute check finds the commit |
 | No answer | DNS, or ports 80 and 443 of the server or your provider's firewall |
 

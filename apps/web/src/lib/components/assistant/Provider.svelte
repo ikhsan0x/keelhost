@@ -57,7 +57,7 @@
 		act(async () => {
 			const done = await perform(
 				() => api.PUT('/api/assistant/enabled', { body: { enabled } }),
-				enabled ? 'AI turned on.' : 'AI turned off. Nothing more is sent.'
+				enabled ? 'AI turned on.' : 'AI turned off. Nothing more is sent, and AI apps connected over MCP get no answer.'
 			);
 			if (done?.data) show(done.data);
 		});
@@ -108,10 +108,16 @@
 				<button class="danger" onclick={remove} disabled={busy}>Remove</button>
 			</div>
 		</div>
-	{:else if info && !info.enabled}
+	{:else if info}
 		<div class="row">
-			<p class="muted">AI features were turned off.</p>
-			<button onclick={() => toggle(true)} disabled={busy}>Turn on</button>
+			<p class="muted">
+				{info.enabled
+					? 'AI apps that you connect over MCP can use this server within the rights of their API token.'
+					: 'AI features were turned off, also for AI apps connected over MCP.'}
+			</p>
+			<button onclick={() => toggle(!info?.enabled)} disabled={busy}>
+				{info.enabled ? 'Turn AI off' : 'Turn on'}
+			</button>
 		</div>
 	{/if}
 	<form class="card" onsubmit={save}>

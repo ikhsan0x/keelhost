@@ -240,6 +240,11 @@ impl RateLimit {
     }
 }
 
+/// Marks a request that the MCP endpoint makes for a client (ADR-0036). It
+/// travels as an extension, which nothing that arrives from outside has.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OverMcp;
+
 /// A token that was found, is not expired and keeps to its rate limit.
 #[derive(Debug, Clone)]
 pub(crate) struct TokenAuth {
@@ -253,6 +258,11 @@ impl TokenAuth {
     /// name one after the other.
     fn actor(&self) -> String {
         format!("token:{} ({})", self.row.name, self.row.public_id)
+    }
+
+    /// The same for what an AI did with the token.
+    pub(crate) fn mcp_actor(&self) -> String {
+        format!("{} over MCP", self.actor())
     }
 }
 
@@ -373,8 +383,12 @@ impl FromRequestParts<AppState> for Caller {
         // to it never adds rights.
         if let Some(presented) = bearer(&parts.headers).map(str::to_owned) {
             let token = admit(parts, state, &presented).await?;
+            let over_mcp = parts.extensions.get::<OverMcp>().is_some();
             return Ok(Self {
-                actor: token.actor(),
+                actor: match over_mcp {
+                    true => token.mcp_actor(),
+                    false => token.actor(),
+                },
                 who: Who::Token(token),
             });
         }

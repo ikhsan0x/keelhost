@@ -135,6 +135,10 @@ pub const STATE_MIGRATIONS: &[(&str, &str)] = &[
         "0020_push_webhooks",
         include_str!("../../../migrations/state/0020_push_webhooks.sql"),
     ),
+    (
+        "0021_mcp_proposals",
+        include_str!("../../../migrations/state/0021_mcp_proposals.sql"),
+    ),
 ];
 
 /// Versioned migrations for `metrics.db`, applied in order.

@@ -24,6 +24,8 @@ One token per script: then you can revoke one without stopping the others.
 
 The panel listens on `127.0.0.1:8470` of the server only.
 
+An AI app such as Claude has its own way in: [mcp.md](mcp.md).
+
 - **On the server itself**, such as from cron: call
   `http://127.0.0.1:8470/api/...`.
 - **From another machine**: open an SSH tunnel first.

@@ -268,7 +268,7 @@ fn means_missing(error: &str) -> bool {
 }
 
 /// Knows every secret the panel stores, so that none can be sent.
-pub(super) fn scrubber(state: &AppState) -> ApiResult<Scrubber> {
+pub(crate) fn scrubber(state: &AppState) -> ApiResult<Scrubber> {
     // Values that are public anyway. Hiding an app's own name would leave
     // the model unable to speak about it.
     let mut public: HashSet<String> = HashSet::new();

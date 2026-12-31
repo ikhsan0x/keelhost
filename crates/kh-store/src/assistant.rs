@@ -1,6 +1,6 @@
 //! The assistant's runs, plans and token count (ADR-0025).
 
-use rusqlite::{OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 
 use crate::{Result, Store};
 
@@ -23,6 +23,9 @@ pub struct RunRow {
     pub model: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+    /// The API token that proposed a plan over MCP (ADR-0036), as its public
+    /// id and name.
+    pub token: Option<(String, String)>,
 }
 
 /// What a run came to. `error` marks it as failed; the report stays, since
@@ -91,11 +94,14 @@ fn run(r: &Row<'_>) -> rusqlite::Result<RunRow> {
         model: r.get(7)?,
         created_at: r.get(8)?,
         finished_at: r.get(9)?,
+        token: r
+            .get::<_, Option<String>>(10)?
+            .zip(r.get::<_, Option<String>>(11)?),
     })
 }
 
 const RUN: &str = "SELECT id, question, app_slug, state, report_json, answer, error, model, \
-     created_at, finished_at FROM assistant_runs";
+     created_at, finished_at, token_id, token_name FROM assistant_runs";
 
 fn plan(r: &Row<'_>) -> rusqlite::Result<PlanRow> {
     Ok(PlanRow {
@@ -118,6 +124,17 @@ fn plan(r: &Row<'_>) -> rusqlite::Result<PlanRow> {
 
 const PLAN: &str = "SELECT id, run_id, origin, finding, plan_json, plan_hash, state, \
      approval_json, approved_by, started_at, step, job_id, error, created_at FROM assistant_plans";
+
+/// Keeps the last [`KEEP_RUNS`] and those with a plan under way.
+fn drop_old_runs(conn: &Connection, newest: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM assistant_runs WHERE id <= ?1 AND NOT EXISTS (
+             SELECT 1 FROM assistant_plans p
+             WHERE p.run_id = assistant_runs.id AND p.state = 'running')",
+        [newest - KEEP_RUNS],
+    )?;
+    Ok(())
+}
 
 fn short(error: &str) -> String {
     error.chars().take(1000).collect()
@@ -151,13 +168,36 @@ impl Store {
             )
             .optional()?;
         if let Some(id) = id {
-            let id: i64 = id;
-            conn.execute(
-                "DELETE FROM assistant_runs WHERE id <= ?1 AND NOT EXISTS (
-                     SELECT 1 FROM assistant_plans p
-                     WHERE p.run_id = assistant_runs.id AND p.state = 'running')",
-                [id - KEEP_RUNS],
-            )?;
+            drop_old_runs(&conn, id)?;
+        }
+        Ok(id)
+    }
+
+    /// Records that a token proposed something over MCP, as a run that is
+    /// already over. Returns `None` while `most` plans of tokens wait for
+    /// the owner since `since`.
+    pub fn add_mcp_run(
+        &self,
+        (token_id, token_name): (&str, &str),
+        app: Option<&str>,
+        (most, since): (u32, i64),
+        now: i64,
+    ) -> Result<Option<i64>> {
+        let conn = self.conn();
+        let id = conn
+            .query_row(
+                "INSERT INTO assistant_runs
+                     (app_slug, state, created_at, finished_at, token_id, token_name)
+                 SELECT ?1, 'done', ?2, ?2, ?3, ?4 WHERE (
+                     SELECT count(*) FROM assistant_plans p JOIN assistant_runs r ON r.id = p.run_id
+                     WHERE r.token_id IS NOT NULL AND p.state = 'proposed' AND p.created_at > ?5
+                 ) < ?6 RETURNING id",
+                (app, now, token_id, token_name, since, most),
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = id {
+            drop_old_runs(&conn, id)?;
         }
         Ok(id)
     }
@@ -386,6 +426,29 @@ mod tests {
         assert_eq!(left.last().unwrap().id, first);
         s.start_assistant_run(None, None, 9).unwrap().unwrap();
         assert_eq!(s.fail_interrupted_assistant_runs(10).unwrap(), 1);
+    }
+
+    #[test]
+    fn only_so_many_plans_of_tokens_wait_at_once() {
+        let s = Store::open_in_memory().unwrap();
+        let add = |now| s.add_mcp_run(("t1", "claude"), Some("blog"), (2, now - 60), now);
+        let first = add(5).unwrap().unwrap();
+        let row = s.assistant_run(first).unwrap().unwrap();
+        assert_eq!(row.token, Some(("t1".into(), "claude".into())));
+        assert_eq!((row.state.as_str(), row.finished_at), ("done", Some(5)));
+        let plan = proposed(&s, first);
+        let second = add(5).unwrap().unwrap();
+        proposed(&s, second);
+        assert_eq!(add(6).unwrap(), None);
+        // The owner answered one, or it is too old to be approved.
+        assert!(s.dismiss_plan(plan, 7).unwrap());
+        assert!(add(8).unwrap().is_some());
+        proposed(&s, second);
+        assert_eq!(add(9).unwrap(), None);
+        assert!(add(70).unwrap().is_some());
+        // The owner's own runs are neither counted nor held up.
+        let own = s.start_assistant_run(None, None, 9).unwrap().unwrap();
+        assert_eq!(s.assistant_run(own).unwrap().unwrap().token, None);
     }
 
     #[test]

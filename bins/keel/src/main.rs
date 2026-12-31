@@ -2,6 +2,7 @@
 //!
 //! `lockdown` comes in a later phase; the rest works today.
 
+mod mcp;
 mod restore;
 mod ssh;
 mod update;
@@ -47,15 +48,23 @@ commands:
                    try again (root)
   lockdown         revoke sessions and MCP tokens, disable AI, freeze deploys
   ai off           turn every AI feature off at once; nothing more is sent
-                   to the provider and no plan of the AI starts another step
+                   to the provider, `keel mcp` answers nothing, and no plan
+                   of an AI starts another step
   ai on            turn them on again
   ai status        show whether they are on
+  mcp              connect an AI app such as Claude, which starts this over
+                   SSH (docs/runbooks/mcp.md)
+  mcp token        store the API token that `keel mcp` uses
   help             show this message
 
 environment:
   KEELHOST_STATE_DIR  where state.db lives (default /var/lib/keelhost)
   KEELHOST_ETC_DIR    where master-key.cred lives (default /etc/keelhost)
   KEELHOST_RESTIC     the restic binary (default /usr/bin/restic)
+  KEELHOST_LISTEN     where the panel listens (default 127.0.0.1:8470; mcp)
+  KEELHOST_MCP_TOKEN_FILE
+                      the token of `keel mcp` (default
+                      ~/.config/keelhost/mcp-token)
 
   snapshots and restore read the repository from KEELHOST_BACKUP_ENDPOINT,
   KEELHOST_BACKUP_BUCKET, KEELHOST_BACKUP_PREFIX, KEELHOST_BACKUP_REGION,
@@ -215,6 +224,7 @@ fn run(words: &[&str]) -> anyhow::Result<ExitCode> {
         ["firewall", word @ ("status" | "on" | "off")] => firewall(&[word]),
         ["firewall", "unblock", address] => firewall(&["unblock", address]),
         ["ai", word @ ("on" | "off" | "status")] => ai(word).map(|()| ExitCode::SUCCESS),
+        ["mcp"] | ["mcp", "token"] => block_on(mcp::run(&words[1..])).map(|()| ExitCode::SUCCESS),
         ["lockdown"] => {
             eprintln!("keel {}: not implemented yet", words.join(" "));
             Ok(ExitCode::from(2))

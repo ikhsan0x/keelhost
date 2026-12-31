@@ -12,10 +12,11 @@ anyhow.workspace = true
 hex.workspace = true
 kh-core.workspace = true
 kh-deploy.workspace = true
+kh-mcp.workspace = true
 kh-secrets.workspace = true
 kh-store.workspace = true
 reqwest.workspace = true
-rustix = { workspace = true, features = ["param"] }
+rustix = { workspace = true, features = ["param", "termios"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

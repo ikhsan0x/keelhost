@@ -35,6 +35,9 @@ repeat what matters from an earlier one.
 A model on this server or in your private network does not work: the address
 must be public.
 
+To let an AI app on your own computer, such as Claude Code, look at the server
+instead, see [mcp.md](mcp.md). It needs no provider here.
+
 ## Turn it off
 
 In **Settings → AI assistant**, or on the server:
@@ -46,7 +49,8 @@ sudo -u keelhost keel ai on
 ```
 
 Off means that nothing more is sent, open plans of the AI cannot be approved,
-and a running one stops before its next step. Checks keep working.
+and a running one stops before its next step. AI apps that are connected over
+[MCP](mcp.md) get no answer. Checks keep working.
 
 ## When it does not answer
 

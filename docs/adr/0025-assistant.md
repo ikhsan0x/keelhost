@@ -99,6 +99,8 @@ Not in this work. It needs tokens with scopes, their own page and a way to
 reach a panel that listens on loopback only (ADR-0018). The tools here are
 the ones it would offer; approval would stay in the panel.
 
+Built since, with API tokens: [ADR-0036](0036-mcp-server.md).
+
 ## Decision
 
 (Filled in when the status becomes `accepted`.)
